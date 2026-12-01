@@ -72,6 +72,9 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "TextAlign" => return text_align(value),
         "TimingFunction" => return each(timing_function),
         "GridLine" => return grid_line(value),
+        "GridTemplateComponent" => return grid_template(value),
+        "ImplicitGridTracks" => return implicit_tracks(value),
+        "GridTemplateAreas" => return grid_template_areas(value),
         "Position" => return position(value),
         "AspectRatio" => return aspect_ratio(value),
         "AnimationName" => return each(animation_name),
@@ -103,6 +106,27 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "FontLanguageOverride" => return font_language_override(value),
         "MathDepth" => return math_depth(value),
         "Quotes" => return quotes(value),
+        "AnimationTimeline" => return each(animation_timeline),
+        "AnimationRangeStart" => return each(|v| animation_range(v, 0.0)),
+        "AnimationRangeEnd" => return each(|v| animation_range(v, 1.0)),
+        // Stylo `WritingModeProperty` (Servo build: no `sideways-*`), with its aliases.
+        "WritingModeProperty" => {
+            return Specified::Parsed(keyword_enum(info, WRITING_MODES, value));
+        }
+        // Not exposed to web content (Stylo `enabled_in = ""`).
+        "XLang" => return Specified::Parsed(None),
+        "ClipRectOrAuto" => return clip(value),
+        "LineClamp" => return line_clamp(value),
+        "FontVariantAlternates" => return font_variant_alternates(value),
+        "FontSizeAdjust" => return font_size_adjust(value),
+        "OverflowClipMargin" => return overflow_clip_margin(value),
+        "TextDecorationInset" => return text_decoration_inset(value),
+        "CornerShape" => return corner_shape(value),
+        "BorderImageSlice" => return border_image_slice(value),
+        "BorderImageWidth" => return border_image_width(value),
+        "NonNegativeLengthOrNumberRect" => return border_image_outset(value),
+        "BorderImageRepeat" => return border_image_repeat(value),
+        "Content" => return content(value),
         "Cursor" => return cursor(value),
         "ListStyleType" => return list_style_type(value),
         "CounterIncrement" => return counters(value, 1, false),
@@ -199,6 +223,13 @@ fn or_math(parsed: Specified, value: &str, kind: values::CalcKind) -> Specified 
         parsed => parsed,
     }
 }
+
+/// `writing-mode` keywords and their legacy aliases (Stylo `logical_geometry.rs`).
+const WRITING_MODES: &[(&str, &[&str])] = &[
+    ("horizontal-tb", &["lr", "lr-tb", "rl", "rl-tb"]),
+    ("vertical-rl", &["tb", "tb-rl"]),
+    ("vertical-lr", &[]),
+];
 
 /// A keyword enum value type (generated from Stylo's `#[derive(Parse)]` enums): one of its
 /// keywords or their aliases, serialized as the keyword; a comma-separated list for list

@@ -189,6 +189,148 @@ pub fn aspect_ratio(value: &str) -> super::Specified {
     }
 }
 
+/// `corner-*-shape`: a shape keyword or `superellipse(<number> | infinity | -infinity)`
+/// (Stylo `CornerShape`, ported from `values/specified/corner_shape.rs`).
+pub fn corner_shape(value: &str) -> super::Specified {
+    use super::Specified;
+    const KEYWORDS: &[&str] = &["round", "scoop", "bevel", "notch", "square", "squircle"];
+    let mut parser = cssparser::Parser::new(value);
+    let parsed = match parser.next().cloned() {
+        Ok(cssparser::Token::Ident(word)) => {
+            let word = word.to_ascii_lowercase();
+            KEYWORDS.contains(&word.as_str()).then_some(word)
+        }
+        Ok(cssparser::Token::Function(name)) if name.eq_ignore_ascii_case("superellipse") => {
+            let arg = parser.parse_nested_block(|p| {
+                let token = p.next()?.clone();
+                p.expect_exhausted()?;
+                Ok::<_, cssparser::ParseError<()>>(token)
+            });
+            match arg {
+                Ok(cssparser::Token::Ident(word)) => ["infinity", "-infinity"]
+                    .into_iter()
+                    .find(|k| word.eq_ignore_ascii_case(k))
+                    .map(|k| format!("superellipse({k})")),
+                Ok(cssparser::Token::Number { value, .. }) => {
+                    use cssparser::ToCss;
+                    Some(format!("superellipse({})", value.to_css_string()))
+                }
+                Ok(cssparser::Token::Function(_)) => return Specified::Unported,
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
+}
+
+/// `overflow-clip-margin`: a visual box and a non-negative length, in either order;
+/// `padding-box` is omitted and so is a zero length after another box (Stylo
+/// `OverflowClipMargin`, ported from `values/{specified,generics}/box.rs`).
+pub fn overflow_clip_margin(value: &str) -> super::Specified {
+    use super::Specified;
+    let Some(parts) = super::components(value) else {
+        return Specified::Parsed(None);
+    };
+    let (mut offset, mut visual_box) = (None, None);
+    for part in &parts {
+        let lower = part.to_ascii_lowercase();
+        if ["content-box", "padding-box", "border-box"].contains(&lower.as_str()) {
+            if visual_box.replace(lower).is_some() {
+                return Specified::Parsed(None);
+            }
+            continue;
+        }
+        match super::length_percentage(part, &[], false, false) {
+            Specified::Parsed(Some(v)) if offset.is_none() => offset = Some(v),
+            Specified::Unported if part.contains('(') => return Specified::Unported,
+            _ => return Specified::Parsed(None),
+        }
+    }
+    if parts.is_empty() || parts.len() > 2 {
+        return Specified::Parsed(None);
+    }
+    let offset = offset.unwrap_or_else(|| "0px".into());
+    let zero = offset.trim_start_matches(['-', '+']).starts_with('0')
+        && offset
+            .trim_start_matches(['-', '+', '0', '.'])
+            .starts_with(char::is_alphabetic);
+    Specified::Parsed(Some(match visual_box.as_deref() {
+        None | Some("padding-box") => offset,
+        Some(b) if zero => b.to_owned(),
+        Some(b) => format!("{b} {offset}"),
+    }))
+}
+
+/// `line-clamp`: `none`, or a positive line count and/or `auto`, a block ellipsis
+/// (`ellipsis`, `no-ellipsis` or a `<string>`) and `-webkit-legacy`, which is not
+/// serialized while its preference is off (Stylo `LineClamp`, from
+/// `values/{specified,generics}/box.rs`).
+pub fn line_clamp(value: &str) -> super::Specified {
+    use super::Specified;
+    use cssparser::Token;
+    let mut parser = cssparser::Parser::new(value);
+    if parser
+        .try_parse(|p| p.expect_ident_matching("none"))
+        .is_ok()
+    {
+        return Specified::Parsed(parser.is_exhausted().then(|| "none".into()));
+    }
+    let (mut lines, mut auto, mut ellipsis) = (None, false, None);
+    let mut legacy = false;
+    // The line count and `auto` form one group, before or after the ellipsis.
+    let mut group_closed = false;
+    while !parser.is_exhausted() {
+        let token = parser.next().cloned();
+        let open = !legacy && !group_closed;
+        match token {
+            Ok(Token::Number {
+                int_value: Some(n), ..
+            }) if open && lines.is_none() && n >= 1 => lines = Some(n),
+            Ok(Token::Ident(w)) if open && !auto && w.eq_ignore_ascii_case("auto") => auto = true,
+            Ok(Token::Ident(w))
+                if !legacy
+                    && ellipsis.is_none()
+                    && (w.eq_ignore_ascii_case("ellipsis")
+                        || w.eq_ignore_ascii_case("no-ellipsis")) =>
+            {
+                group_closed = lines.is_some() || auto;
+                ellipsis = Some(w.to_ascii_lowercase())
+            }
+            Ok(Token::QuotedString(s)) if !legacy && ellipsis.is_none() => {
+                let mut out = String::new();
+                if cssparser::serialize_string(&s, &mut out).is_err() {
+                    return Specified::Parsed(None);
+                }
+                group_closed = lines.is_some() || auto;
+                ellipsis = Some(out)
+            }
+            Ok(Token::Ident(w))
+                if !legacy
+                    && w.eq_ignore_ascii_case("-webkit-legacy")
+                    && (lines.is_some() || auto || ellipsis.is_some()) =>
+            {
+                legacy = true
+            }
+            Ok(Token::Function(_)) => return Specified::Unported,
+            _ => return Specified::Parsed(None),
+        }
+    }
+    if lines.is_none() && !auto && ellipsis.is_none() {
+        return Specified::Parsed(None);
+    }
+    let mut out = Vec::new();
+    match lines {
+        Some(n) => out.push(n.to_string()),
+        None => auto = true,
+    }
+    if auto {
+        out.push("auto".to_owned());
+    }
+    out.extend(ellipsis.filter(|e| e != "ellipsis"));
+    Specified::Parsed(Some(out.join(" ")))
+}
+
 #[cfg(test)]
 mod display_tests {
     use super::display;

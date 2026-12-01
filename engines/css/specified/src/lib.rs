@@ -8,6 +8,7 @@ use cssparser::Parser;
 
 mod align;
 mod background;
+mod border_image;
 mod box_values;
 mod calc;
 mod color;
@@ -17,12 +18,14 @@ mod effects;
 mod flags;
 mod font;
 mod grid;
+mod grid_template;
 mod length;
 mod names;
 mod number;
 mod position;
 mod svg;
 mod text;
+mod timeline;
 mod transform;
 mod ui;
 
@@ -30,21 +33,27 @@ pub use align::{Axis, Grammar, alignment};
 pub use background::{
     background_clip, background_repeat, background_size, image, position_component,
 };
-pub use box_values::{aspect_ratio, display, flex_wrap};
+pub use border_image::{
+    border_image_outset, border_image_repeat, border_image_slice, border_image_width,
+};
+pub use box_values::{
+    aspect_ratio, corner_shape, display, flex_wrap, line_clamp, overflow_clip_margin,
+};
 pub use calc::{CalcKind, math_function};
 pub use color::{caret_color, color, color_scheme, scrollbar_color};
-pub use content::{counters, list_style_type, quotes};
+pub use content::{content, counters, list_style_type, quotes};
 pub use easing::timing_function;
-pub use effects::{filters, shadows};
+pub use effects::{clip, filters, shadows};
 pub use flags::{
     CONTAIN, CONTAINER_TYPE, FONT_VARIANT_EAST_ASIAN, FONT_VARIANT_LIGATURES, FONT_VARIANT_NUMERIC,
     Flags, TEXT_DECORATION_LINE, TEXT_TRANSFORM, TEXT_UNDERLINE_POSITION, TOUCH_ACTION, flags,
 };
 pub use font::{
-    font_family, font_language_override, font_settings, font_size, font_style, font_weight,
-    font_width, line_height, math_depth,
+    font_family, font_language_override, font_settings, font_size, font_size_adjust, font_style,
+    font_variant_alternates, font_weight, font_width, line_height, math_depth,
 };
 pub use grid::{grid_auto_flow, grid_line};
+pub use grid_template::{grid_template, grid_template_areas, implicit_tracks};
 pub use length::{border_spacing, corner_radius, length_percentage};
 pub use names::{
     animation_name, container_name, view_transition_class, view_transition_name, will_change,
@@ -54,7 +63,8 @@ pub use number::{
 };
 pub use position::{MATH_FUNCTIONS, NotPorted, position, position_xy, serialize_position};
 pub use svg::{dash_array, svg_length, svg_paint};
-pub use text::{text_align, text_overflow};
+pub use text::{text_align, text_decoration_inset, text_overflow};
+pub use timeline::{animation_range, animation_timeline};
 pub use transform::{individual, rotate, scale, transform, transform_origin, translate};
 pub use ui::cursor;
 

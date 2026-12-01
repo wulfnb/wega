@@ -1,9 +1,9 @@
-//! Generated content values: quotes, counters and list markers.
+//! Generated content values: `content`, quotes, counters and list markers.
 //!
 //! Ported from Stylo `values/specified/list.rs` (`Quotes`, `ListStyleType`),
-//! `values/{specified,generics}/counters.rs` (`CounterPair`) and `counter_style/`
+//! `values/{specified,generics}/counters.rs` (`CounterPair`, `Content`) and `counter_style/`
 //! (`CounterStyle`, the predefined names) (MPL-2.0).
-use super::{Specified, custom_ident};
+use super::{Specified, custom_ident, image};
 use cssparser::{Parser, Token};
 
 /// `quotes`: `auto`, `none` or pairs of opening and closing `<string>`s.
@@ -152,12 +152,132 @@ pub fn list_style_type(value: &str) -> Specified {
             cssparser::serialize_string(&s, &mut out).ok().map(|_| out)
         }
         Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("none") => Some("none".into()),
-        Ok(Token::Ident(i)) => match PREDEFINED.iter().find(|n| i.eq_ignore_ascii_case(n)) {
-            Some(name) => Some((*name).to_owned()),
-            None => custom_ident(&i, &["none"]),
-        },
+        Ok(Token::Ident(i)) => counter_style_name(&i),
         Ok(Token::Function(_)) => return Specified::Unported,
         _ => None,
     };
     Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
+}
+
+/// A `<counter-style-name>`: predefined names lowercase, others as a `<custom-ident>`.
+fn counter_style_name(ident: &str) -> Option<String> {
+    match PREDEFINED.iter().find(|n| ident.eq_ignore_ascii_case(n)) {
+        Some(name) => Some((*name).to_owned()),
+        None => custom_ident(ident, &["none"]),
+    }
+}
+
+/// The arguments of `counter()` / `counters()`, serialized, or `Err(true)` when unported.
+fn counter_function(p: &mut Parser<'_>, separator: bool) -> Result<String, bool> {
+    let name = p.expect_ident().map_err(|_| false)?.clone();
+    let mut out = custom_ident(&name, &[]).ok_or(false)?;
+    if separator {
+        p.expect_comma().map_err(|_| false)?;
+        let string = p.expect_string().map_err(|_| false)?.clone();
+        out.push_str(", ");
+        cssparser::serialize_string(&string, &mut out).map_err(|_| false)?;
+    }
+    if p.try_parse(|p| p.expect_comma()).is_ok() {
+        let style = match p.next().cloned() {
+            Ok(Token::Ident(i)) => counter_style_name(&i).ok_or(false)?,
+            Ok(Token::Function(_)) => return Err(true),
+            _ => return Err(false),
+        };
+        if style != "decimal" {
+            out.push_str(", ");
+            out.push_str(&style);
+        }
+    }
+    if !p.is_exhausted() {
+        return Err(false);
+    }
+    Ok(out)
+}
+
+/// `content`: `normal`, `none`, or strings, images, counters and quote keywords, with
+/// strings and counters as alternative text after a `/`.
+pub fn content(value: &str) -> Specified {
+    let mut parser = Parser::new(value);
+    if let Ok(word) = parser.try_parse(|p| {
+        let word = p.expect_ident()?.to_ascii_lowercase();
+        match word.as_str() {
+            "normal" | "none" => Ok(word),
+            _ => Err(p.new_error_for_next_token::<()>()),
+        }
+    }) {
+        return Specified::Parsed(parser.is_exhausted().then_some(word));
+    }
+    let mut items: Vec<String> = Vec::new();
+    let mut alt_start = None;
+    loop {
+        let start = parser.position();
+        let Ok(token) = parser.next().cloned() else {
+            break;
+        };
+        let alt = alt_start.is_some();
+        let item = match token {
+            Token::QuotedString(s) => {
+                let mut out = String::new();
+                cssparser::serialize_string(&s, &mut out).ok().map(|_| out)
+            }
+            Token::UnquotedUrl(_) if !alt => match image(parser.slice_from(start)) {
+                Specified::Parsed(parsed) => parsed,
+                Specified::Unported => return Specified::Unported,
+            },
+            Token::Function(name) if !alt => {
+                let name = name.to_ascii_lowercase();
+                let nested = parser.parse_nested_block(|p| {
+                    Ok::<_, cssparser::ParseError<()>>(match name.as_str() {
+                        "counter" => counter_function(p, false).map(|a| format!("counter({a})")),
+                        "counters" => counter_function(p, true).map(|a| format!("counters({a})")),
+                        _ => {
+                            while p.next().is_ok() {}
+                            Err(true)
+                        }
+                    })
+                });
+                match nested {
+                    Ok(Ok(item)) => Some(item),
+                    Ok(Err(false)) | Err(_) => None,
+                    Ok(Err(true)) if name == "url" => match image(parser.slice_from(start)) {
+                        Specified::Parsed(parsed) => parsed,
+                        Specified::Unported => return Specified::Unported,
+                    },
+                    // Gradients and other images.
+                    Ok(Err(true)) => return Specified::Unported,
+                }
+            }
+            Token::Ident(word) if !alt => {
+                let word = word.to_ascii_lowercase();
+                matches!(
+                    word.as_str(),
+                    "open-quote" | "close-quote" | "no-open-quote" | "no-close-quote"
+                )
+                .then_some(word)
+            }
+            Token::Delim('/') if !alt && !items.is_empty() => {
+                alt_start = Some(items.len());
+                continue;
+            }
+            _ => None,
+        };
+        let Some(item) = item else {
+            return Specified::Parsed(None);
+        };
+        items.push(item);
+    }
+    if items.is_empty() {
+        return Specified::Parsed(None);
+    }
+    let mut out = String::new();
+    for (i, item) in items.iter().enumerate() {
+        if Some(i) == alt_start {
+            out.push_str(" /");
+        }
+        if i != 0 {
+            out.push(' ');
+        }
+        out.push_str(item);
+    }
+    Specified::Parsed(Some(out))
 }

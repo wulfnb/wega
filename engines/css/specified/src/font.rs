@@ -279,3 +279,119 @@ pub fn math_depth(value: &str) -> Specified {
     };
     Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
 }
+
+/// `font-size-adjust`: `none`, or an optional basis keyword (`ex-height` omitted when
+/// serialized) and a non-negative number or `from-font` (Stylo `FontSizeAdjust`).
+pub fn font_size_adjust(value: &str) -> Specified {
+    let factor = |token: Token<'_>| match token {
+        Token::Number { value, .. } if value >= 0.0 => Ok(Some(value.to_css_string())),
+        Token::Ident(i) if i.eq_ignore_ascii_case("from-font") => Ok(Some("from-font".into())),
+        Token::Function(_) => Err(()),
+        _ => Ok(None),
+    };
+    let mut parser = cssparser::Parser::new(value);
+    let Ok(first) = parser.next().cloned() else {
+        return Specified::Parsed(None);
+    };
+    let (prefix, token) = match &first {
+        Token::Ident(i) if i.eq_ignore_ascii_case("none") => {
+            return Specified::Parsed(parser.is_exhausted().then(|| "none".into()));
+        }
+        Token::Ident(i) => {
+            let basis = i.to_ascii_lowercase();
+            if ![
+                "ex-height",
+                "cap-height",
+                "ch-width",
+                "ic-width",
+                "ic-height",
+            ]
+            .contains(&basis.as_str())
+            {
+                // `from-font` alone.
+                (String::new(), first.clone())
+            } else {
+                let Ok(token) = parser.next().cloned() else {
+                    return Specified::Parsed(None);
+                };
+                let prefix = if basis == "ex-height" {
+                    String::new()
+                } else {
+                    basis + " "
+                };
+                (prefix, token)
+            }
+        }
+        _ => (String::new(), first.clone()),
+    };
+    match factor(token) {
+        Err(()) => Specified::Unported,
+        Ok(f) => Specified::Parsed(f.filter(|_| parser.is_exhausted()).map(|f| prefix + &f)),
+    }
+}
+
+/// `font-variant-alternates`: `normal`, or at most one each of `historical-forms` and the
+/// `stylistic()`, `styleset()`, `character-variant()`, `swash()`, `ornaments()` and
+/// `annotation()` functions, serialized in that canonical order.
+pub fn font_variant_alternates(value: &str) -> Specified {
+    const ORDER: &[&str] = &[
+        "stylistic",
+        "historical-forms",
+        "styleset",
+        "character-variant",
+        "swash",
+        "ornaments",
+        "annotation",
+    ];
+    let mut parser = cssparser::Parser::new(value);
+    if parser
+        .try_parse(|p| p.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Specified::Parsed(parser.is_exhausted().then(|| "normal".into()));
+    }
+    let mut found: Vec<Option<String>> = vec![None; ORDER.len()];
+    while !parser.is_exhausted() {
+        let item = match parser.next().cloned() {
+            Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("historical-forms") => {
+                Some((1, "historical-forms".to_owned()))
+            }
+            Ok(Token::Function(name)) => {
+                let name = name.to_ascii_lowercase();
+                let list = matches!(name.as_str(), "styleset" | "character-variant");
+                let index = ORDER
+                    .iter()
+                    .position(|n| *n == name && *n != "historical-forms");
+                parser
+                    .parse_nested_block(|p| {
+                        let mut idents = Vec::new();
+                        loop {
+                            let ident = p.expect_ident()?.clone();
+                            idents.push(
+                                super::custom_ident(&ident, &[])
+                                    .ok_or_else(|| p.new_error_for_next_token::<()>())?,
+                            );
+                            if !list || p.is_exhausted() {
+                                break;
+                            }
+                            p.expect_comma()?;
+                        }
+                        p.expect_exhausted()?;
+                        Ok(idents)
+                    })
+                    .ok()
+                    .zip(index)
+                    .map(|(idents, i)| (i, format!("{name}({})", idents.join(", "))))
+            }
+            _ => None,
+        };
+        let Some((index, css)) = item else {
+            return Specified::Parsed(None);
+        };
+        if found[index].replace(css).is_some() {
+            return Specified::Parsed(None);
+        }
+    }
+    let items: Vec<String> = found.into_iter().flatten().collect();
+    Specified::Parsed((!items.is_empty()).then(|| items.join(" ")))
+}

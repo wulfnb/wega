@@ -1,4 +1,4 @@
-//! Shadows and filters: `box-shadow`, `text-shadow`, `filter`, `backdrop-filter`.
+//! Shadows, filters and `clip`: `box-shadow`, `text-shadow`, `filter`, `backdrop-filter`.
 //!
 //! Ported from Stylo `values/{specified,generics}/effects.rs` (MPL-2.0), Servo build (no
 //! `url()` filters). Math functions and color functions are not ported yet.
@@ -204,4 +204,48 @@ pub fn filters(value: &str) -> Specified {
         return Specified::Parsed(None);
     }
     Specified::Parsed(Some(out.join(" ")))
+}
+
+/// `clip`: `auto` or `rect()` with four lengths or `auto`, separated by commas or by
+/// spaces, serialized with commas (Stylo `ClipRectOrAuto`, from `values/specified/mod.rs`
+/// and `values/generics/mod.rs`).
+pub fn clip(value: &str) -> Specified {
+    let mut parser = Parser::new(value);
+    let parsed = match parser.next().cloned() {
+        Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("auto") => Some("auto".to_owned()),
+        Ok(Token::Function(f)) if f.eq_ignore_ascii_case("rect") => {
+            let inner = parser.parse_nested_block(|p| {
+                let start = p.position();
+                while p.next().is_ok() {}
+                Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
+            });
+            let Ok(inner) = inner else {
+                return Specified::Parsed(None);
+            };
+            let commas = inner.contains(',');
+            let args: Vec<String> = if commas {
+                inner.split(',').map(|a| a.trim().to_owned()).collect()
+            } else {
+                components(&inner).unwrap_or_default()
+            };
+            if args.len() != 4
+                || args
+                    .iter()
+                    .any(|a| a.is_empty() || (commas && a.contains(' ')))
+            {
+                return Specified::Parsed(None);
+            }
+            let mut sides = Vec::new();
+            for arg in &args {
+                match length_percentage(arg, &["auto"], true, false) {
+                    Specified::Parsed(Some(v)) => sides.push(v),
+                    Specified::Unported if arg.contains('(') => return Specified::Unported,
+                    _ => return Specified::Parsed(None),
+                }
+            }
+            Some(format!("rect({})", sides.join(", ")))
+        }
+        _ => None,
+    };
+    Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
 }

@@ -1,4 +1,4 @@
-//! Text values: alignment and overflow.
+//! Text values: alignment, overflow and decoration insets.
 //!
 //! Ported from Stylo `values/specified/text.rs` (MPL-2.0), Servo build.
 use super::{Specified, components, single_token};
@@ -58,4 +58,33 @@ pub fn text_overflow(value: &str) -> Specified {
             .map(|(a, b)| format!("{a} {b}")),
         _ => None,
     })
+}
+
+/// `text-decoration-inset`: `auto` or one or two lengths (percentages are behind a
+/// preference that is off), the second written only when it differs.
+pub fn text_decoration_inset(value: &str) -> Specified {
+    if let Some(Token::Ident(i)) = single_token(value)
+        && i.eq_ignore_ascii_case("auto")
+    {
+        return Specified::Parsed(Some("auto".into()));
+    }
+    let Some(parts) = components(value) else {
+        return Specified::Parsed(None);
+    };
+    let lengths: Vec<Specified> = parts
+        .iter()
+        .map(|p| super::length_percentage(p, &[], true, false))
+        .collect();
+    match lengths.as_slice() {
+        [Specified::Parsed(Some(a))] => Specified::Parsed(Some(a.clone())),
+        [Specified::Parsed(Some(a)), Specified::Parsed(Some(b))] => {
+            Specified::Parsed(Some(if a == b {
+                a.clone()
+            } else {
+                format!("{a} {b}")
+            }))
+        }
+        [_] | [_, _] if lengths.contains(&Specified::Unported) => Specified::Unported,
+        _ => Specified::Parsed(None),
+    }
 }

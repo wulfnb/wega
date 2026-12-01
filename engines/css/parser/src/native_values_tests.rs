@@ -274,3 +274,17 @@ fn shadows_and_filters_are_native() {
     );
     assert_eq!(one("box-shadow", "1px 2px -3px"), None);
 }
+
+/// `writing-mode` is behind a Stylo preference Wega leaves off, so the differential test
+/// against Stylo cannot cover it.
+#[test]
+fn writing_mode_keywords_and_aliases() {
+    let engine = NativeFirst(Never);
+    let one = |v: &str| engine.parse("writing-mode", v).map(|v| v[0].1.clone());
+    assert_eq!(one("VERTICAL-LR").as_deref(), Some("vertical-lr"));
+    assert_eq!(one("tb-rl").as_deref(), Some("vertical-rl"));
+    assert_eq!(one("lr").as_deref(), Some("horizontal-tb"));
+    assert_eq!(one("sideways-rl"), None);
+    assert_eq!(one("horizontal-tb vertical-lr"), None);
+    assert_eq!(engine.parse("-x-lang", "en"), None);
+}
