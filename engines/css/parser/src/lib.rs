@@ -15,6 +15,7 @@ mod properties;
 pub mod properties_table;
 mod rules;
 mod shorthand;
+mod shorthands;
 mod stylesheet;
 mod supports;
 mod typed;

@@ -5,6 +5,7 @@
 //! type here changes no output.
 use crate::generated::properties::KEYWORD_TYPES;
 use crate::properties_table::longhand;
+use crate::shorthands::{Shorthand, parse_shorthand, serialize_shorthand};
 use crate::{ValueEngine, properties_table::Longhand};
 use cssparser::Parser;
 use wega_css_specified::{self as values, Specified};
@@ -14,6 +15,9 @@ pub struct NativeFirst<F: ValueEngine>(pub F);
 
 impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
     fn parse(&self, property: &str, value: &str) -> Option<Vec<(String, String)>> {
+        if let Shorthand::Parsed(parsed) = parse_shorthand(property, value) {
+            return parsed;
+        }
         if let Some(info) = longhand(property) {
             match parse_longhand(info, value) {
                 Specified::Parsed(parsed) => {
@@ -26,11 +30,14 @@ impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
     }
 
     fn serialize_shorthand(&self, shorthand: &str, longhands: &[&str]) -> Option<String> {
+        if let Some(serialized) = serialize_shorthand(shorthand, longhands) {
+            return serialized;
+        }
         self.0.serialize_shorthand(shorthand, longhands)
     }
 }
 
-fn parse_longhand(info: &Longhand, value: &str) -> Specified {
+pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
     use values::*;
     if !info.keywords.is_empty() {
         return Specified::Parsed(keywords(info, value));

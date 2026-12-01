@@ -44,7 +44,7 @@ pub use names::{animation_name, container_name, will_change};
 pub use number::{
     animation_iteration_count, column_count, length_or_number, number, opacity, svg_opacity, time,
 };
-pub use position::position;
+pub use position::{MATH_FUNCTIONS, NotPorted, position, position_xy, serialize_position};
 pub use svg::{dash_array, svg_length, svg_paint};
 pub use text::{text_align, text_overflow};
 pub use transform::{individual, rotate, scale, transform, transform_origin, translate};
@@ -65,7 +65,7 @@ impl From<Option<String>> for Specified {
 }
 
 /// A single token of `value`, or `None` if there are more (or none).
-pub(crate) fn single_token(value: &str) -> Option<cssparser::Token<'_>> {
+pub fn single_token(value: &str) -> Option<cssparser::Token<'_>> {
     let mut parser = Parser::new(value);
     let token = parser.next().ok()?.clone();
     parser.is_exhausted().then_some(token)
@@ -73,7 +73,7 @@ pub(crate) fn single_token(value: &str) -> Option<cssparser::Token<'_>> {
 
 /// The top-level components of `value` (a function or block is one component), trimmed,
 /// or `None` on a tokenizer error.
-pub(crate) fn components(value: &str) -> Option<Vec<String>> {
+pub fn components(value: &str) -> Option<Vec<String>> {
     let mut parser = Parser::new(value);
     let mut parts = Vec::new();
     while !parser.is_exhausted() {

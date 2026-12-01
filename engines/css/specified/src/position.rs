@@ -134,36 +134,104 @@ fn parse(c: &mut Cursor) -> Option<(Component, Component)> {
 
 /// A `<position>`, serialized as Stylo does.
 pub fn position(value: &str) -> Specified {
+    match position_xy(value, false) {
+        Ok(Some((x, y))) => Specified::Parsed(Some(serialize_position(&x, &y))),
+        Ok(None) => Specified::Parsed(None),
+        Err(NotPorted) => Specified::Unported,
+    }
+}
+
+/// Math functions, whose results may be lengths (Stylo `MathFunction`).
+pub const MATH_FUNCTIONS: &[&str] = &[
+    "calc",
+    "-webkit-calc",
+    "min",
+    "max",
+    "clamp",
+    "round",
+    "mod",
+    "rem",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "pow",
+    "sqrt",
+    "hypot",
+    "log",
+    "exp",
+    "abs",
+    "sign",
+    "progress",
+    "sibling-count",
+    "sibling-index",
+];
+
+/// A value with math functions, which are not ported yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotPorted;
+
+/// The horizontal and vertical components of a `<position>`, each serialized as Stylo's
+/// `PositionComponent` (`center`, a length-percentage, or a side with an optional offset),
+/// or `Ok(None)` if invalid. `three_value` allows the three-value syntax (as
+/// `background-position` does; `Position::parse` rejects it). `Err(NotPorted)` for math functions,
+/// which are not ported.
+pub fn position_xy(value: &str, three_value: bool) -> Result<Option<(String, String)>, NotPorted> {
+    use cssparser::Token;
     let Some(raw) = components(value) else {
-        return Specified::Parsed(None);
+        return Ok(None);
     };
     let mut parts = Vec::new();
     for part in &raw {
         let lower = part.to_ascii_lowercase();
-        parts.push(
-            if ["center", "left", "right", "top", "bottom"].contains(&lower.as_str()) {
-                Part::Word(lower)
-            } else if matches!(super::single_token(part), Some(cssparser::Token::Ident(_))) {
-                Part::Other
-            } else {
+        if ["center", "left", "right", "top", "bottom"].contains(&lower.as_str()) {
+            parts.push(Part::Word(lower));
+            continue;
+        }
+        parts.push(match super::single_token(part) {
+            Some(Token::Function(name))
+                if MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) =>
+            {
+                return Err(NotPorted);
+            }
+            Some(Token::Dimension { .. } | Token::Percentage { .. } | Token::Number { .. }) => {
                 match length_percentage(part, &[], true, true) {
                     Specified::Parsed(Some(l)) => Part::Length(l),
-                    Specified::Parsed(None) => Part::Other,
-                    Specified::Unported => return Specified::Unported,
+                    // Unitless numbers other than zero are lengths only in quirks mode, and
+                    // unknown units are no lengths.
+                    _ => Part::Other,
                 }
-            },
-        );
+            }
+            _ => Part::Other,
+        });
     }
     let mut cursor = Cursor { parts, at: 0 };
     let Some((x, y)) = parse(&mut cursor) else {
-        return Specified::Parsed(None);
+        return Ok(None);
     };
-    if cursor.at != cursor.parts.len() || x.count() != y.count() {
-        return Specified::Parsed(None);
+    if cursor.at != cursor.parts.len() || (!three_value && x.count() != y.count()) {
+        return Ok(None);
     }
-    Specified::Parsed(Some(match (&x, &y) {
-        (Component::Side(_, Some(_)), Component::Length(ylp)) => format!("{} top {ylp}", x.css()),
-        (Component::Length(xlp), Component::Side(_, Some(_))) => format!("left {xlp} {}", y.css()),
-        _ => format!("{} {}", x.css(), y.css()),
-    }))
+    Ok(Some((x.css(), y.css())))
+}
+
+/// A position from its serialized components, as Stylo's `ToCss for Position`: a side with
+/// an offset next to a plain length-percentage gets the other axis's start side.
+pub fn serialize_position(x: &str, y: &str) -> String {
+    const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
+    let side_offset = |c: &str| {
+        c.split_once(' ')
+            .is_some_and(|(side, _)| SIDES.contains(&side))
+    };
+    let plain_length = |c: &str| !side_offset(c) && c != "center" && !SIDES.contains(&c);
+    if side_offset(x) && plain_length(y) {
+        format!("{x} top {y}")
+    } else if plain_length(x) && side_offset(y) {
+        format!("left {x} {y}")
+    } else {
+        format!("{x} {y}")
+    }
 }
