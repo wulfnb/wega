@@ -391,14 +391,15 @@ Values go through `NativeFirst`: keyword properties are native, other value type
 Stylo (`StyloValues`) until ported. `parsing/` suites and `css/cssom`: 68 more subtests
 pass, none lost against the previous commit.
 
-Part 2, value types (2026-12-01): every longhand value type is native except
-`clip-path`, `offset-path`, `d`, `position-area` and `position-try-fallbacks` (in progress),
-and most shorthands parse and serialize natively (not yet `grid`/`grid-template`). Ported
+Part 2, value types (2026-12-01): every longhand value type has a native parser (parts of
+some grammars, such as math functions inside colors, still fall back to Stylo), and most
+shorthands parse and serialize natively (not yet `grid`/`grid-template`). Ported
 from Stylo 0.22.0, each module naming its source:
 - **Crates:** `wega-css-syntax` (the `Specified` result and token helpers),
   `wega-css-calc` (math functions, lengths, numbers), `wega-css-color` (every color
   function, relative colors, `color-mix()`, `light-dark()`), `wega-css-layout-values`
-  (display, alignment, grid templates, positions, transforms) and `wega-css-specified`
+  (display, alignment, grid templates, positions, transforms), `wega-css-shapes`
+  (`clip-path`, `offset-path`, `d`) and `wega-css-specified`
   (the rest, re-exporting the others); shorthands live in `css/parser/src/shorthands`.
 - **Checks:** `native_values_serialize_as_stylo_does` and `native_shorthands_match_stylo`
   compare every longhand and shorthand over a corpus of edge cases with Stylo, with the
