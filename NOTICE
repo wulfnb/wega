@@ -18,6 +18,8 @@ The native CSSOM value parsers and serializers in engines/css/{syntax,calc,color
 layout-values,specified} and engines/css/parser/src/shorthands are ported
 from the MPL-2.0 sources of the vendored Stylo 0.22.0 (values/specified,
 values/generics and properties/shorthands.rs); each module names its source.
+The shape value parsers in engines/css/shapes (clip-path, offset-path and d) are
+likewise ported from Stylo 0.22.0's values/specified and values/generics modules.
 The embedded Servo browser runtime and SpiderMonkey are not included in the
 current dependency graph. Licenses of other third-party components appear in
 the generated desktop and engine third-party notices shipped with binaries.

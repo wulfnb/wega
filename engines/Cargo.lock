@@ -6890,6 +6890,7 @@ dependencies = [
  "cssparser 0.38.0",
  "wega-css-cache",
  "wega-css-selectors",
+ "wega-css-shapes",
  "wega-css-specified",
  "wega-css-values",
 ]
@@ -6900,6 +6901,14 @@ version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
  "wega-dom",
+]
+
+[[package]]
+name = "wega-css-shapes"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-specified",
 ]
 
 [[package]]
