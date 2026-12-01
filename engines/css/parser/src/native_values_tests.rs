@@ -25,9 +25,9 @@ fn keyword_properties_are_native() {
     );
     assert_eq!(one("background-attachment", "sideways"), None);
     assert_eq!(one("background-attachment", "fixed fixed"), None);
-    // Not ported yet: the fallback answers.
+    // Math inside a color is not ported yet: the fallback answers.
     assert_eq!(
-        engine.parse("color", "rgb(1 2 3)").unwrap()[0].0,
+        engine.parse("color", "rgb(calc(1) 2 3)").unwrap()[0].0,
         "fallback"
     );
 }
@@ -47,7 +47,10 @@ fn color_keywords_and_hex_serialize_like_stylo() {
     );
     assert_eq!(native("#12"), None);
     assert_eq!(
-        engine.parse("background-color", "Canvas").unwrap()[0].0,
+        engine
+            .parse("background-color", "rgb(1 calc(2) 3)")
+            .unwrap()[0]
+            .0,
         "fallback"
     );
 }
@@ -80,7 +83,7 @@ fn numbers_serialize_like_stylo() {
     assert_eq!(native("z-index", "10").as_deref(), Some("10"));
     assert_eq!(native("z-index", "1px"), None);
     assert_eq!(
-        engine.parse("order", "calc(1 + 1)").unwrap()[0].0,
+        engine.parse("order", "calc(sibling-index())").unwrap()[0].0,
         "fallback"
     );
 }
@@ -207,7 +210,7 @@ fn lengths_serialize_like_stylo() {
     assert_eq!(engine.parse("border-top-width", "10%"), None);
     // Left to the fallback: math functions, other keywords, unknown units.
     for (p, v) in [
-        ("width", "calc(1px + 1%)"),
+        ("width", "anchor-size(width)"),
         ("width", "fit-content"),
         ("width", "1foo"),
     ] {

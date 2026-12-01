@@ -11,6 +11,7 @@ mod background;
 mod box_values;
 mod calc;
 mod color;
+mod content;
 mod easing;
 mod effects;
 mod flags;
@@ -23,6 +24,7 @@ mod position;
 mod svg;
 mod text;
 mod transform;
+mod ui;
 
 pub use align::{Axis, Grammar, alignment};
 pub use background::{
@@ -30,17 +32,23 @@ pub use background::{
 };
 pub use box_values::{aspect_ratio, display, flex_wrap};
 pub use calc::{CalcKind, math_function};
-pub use color::{caret_color, color, color_scheme};
+pub use color::{caret_color, color, color_scheme, scrollbar_color};
+pub use content::{counters, list_style_type, quotes};
 pub use easing::timing_function;
 pub use effects::{filters, shadows};
 pub use flags::{
     CONTAIN, CONTAINER_TYPE, FONT_VARIANT_EAST_ASIAN, FONT_VARIANT_LIGATURES, FONT_VARIANT_NUMERIC,
     Flags, TEXT_DECORATION_LINE, TEXT_TRANSFORM, TEXT_UNDERLINE_POSITION, TOUCH_ACTION, flags,
 };
-pub use font::{font_family, font_size, font_style, font_weight, font_width, line_height};
+pub use font::{
+    font_family, font_language_override, font_settings, font_size, font_style, font_weight,
+    font_width, line_height, math_depth,
+};
 pub use grid::{grid_auto_flow, grid_line};
 pub use length::{border_spacing, corner_radius, length_percentage};
-pub use names::{animation_name, container_name, will_change};
+pub use names::{
+    animation_name, container_name, view_transition_class, view_transition_name, will_change,
+};
 pub use number::{
     animation_iteration_count, column_count, length_or_number, number, opacity, svg_opacity, time,
 };
@@ -48,6 +56,7 @@ pub use position::{MATH_FUNCTIONS, NotPorted, position, position_xy, serialize_p
 pub use svg::{dash_array, svg_length, svg_paint};
 pub use text::{text_align, text_overflow};
 pub use transform::{individual, rotate, scale, transform, transform_origin, translate};
+pub use ui::cursor;
 
 /// The result of parsing one specified value.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -66,6 +66,7 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "Perspective" => (&["none"], false, false),
         "LetterSpacing" | "WordSpacing" => (&["normal"], true, true),
         "TextIndent" => (&[], true, true),
+        "BaselineShift" => (&["sub", "super", "top", "center", "bottom"], true, true),
         "TextDecorationLength" => (&["auto", "from-font"], true, true),
         "FlexBasis" => (&["content", "auto"], false, true),
         "TextAlign" => return text_align(value),
@@ -98,6 +99,19 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "FontVariantNumeric" => return flags(value, &FONT_VARIANT_NUMERIC).into(),
         "FontStyle" => return font_style(value),
         "FontWidth" => return font_width(value),
+        "FontFeatureSettings" => return font_settings(value, true),
+        "FontLanguageOverride" => return font_language_override(value),
+        "MathDepth" => return math_depth(value),
+        "Quotes" => return quotes(value),
+        "Cursor" => return cursor(value),
+        "ListStyleType" => return list_style_type(value),
+        "CounterIncrement" => return counters(value, 1, false),
+        "CounterReset" => return counters(value, 0, true),
+        "CounterSet" => return counters(value, 0, false),
+        "ScrollbarColor" => return scrollbar_color(value),
+        "ViewTransitionName" => return view_transition_name(value),
+        "ViewTransitionClass" => return view_transition_class(value),
+        "FontVariationSettings" => return font_settings(value, false),
         "TextOverflow" => return text_overflow(value),
         "NonNegativeLengthOrNumber" => return length_or_number(value),
         "SVGOpacity" => return svg_opacity(value),
@@ -111,8 +125,24 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "ContainerType" => return flags(value, &CONTAINER_TYPE).into(),
         "Color" | "ColorPropertyValue" => return color(value),
         "color::CaretColor" => return caret_color(value),
-        "NonNegativeNumber" | "Integer" | "ZIndex" => return number(info.value_type, value),
-        "Time" => return list(info.list, value, |v| time(v, info.non_negative)),
+        "NonNegativeNumber" | "Integer" | "ZIndex" => {
+            let kind = match info.value_type {
+                "NonNegativeNumber" => CalcKind::Number,
+                _ => CalcKind::Integer,
+            };
+            let parsed = match number(info.value_type, value) {
+                // `flex-line-count` takes `<integer [1,∞]>`.
+                Specified::Parsed(Some(n)) if info.parse_method == "parse_positive" => {
+                    Specified::Parsed(n.parse::<i32>().is_ok_and(|n| n >= 1).then_some(n))
+                }
+                parsed => parsed,
+            };
+            return or_math(parsed, value, kind);
+        }
+        "Time" => {
+            let each = |v: &str| or_math(time(v, info.non_negative), v, CalcKind::Time);
+            return list(info.list, value, each);
+        }
         // `auto` needs the scroll-driven animations preference, which is off.
         "AnimationDuration" => return each(|v| time(v, true)),
         "AnimationIterationCount" => return each(animation_iteration_count),
@@ -149,7 +179,25 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         }
         _ => return Specified::Unported,
     };
-    length_percentage(value, words, negative, percent)
+    let kind = if percent {
+        CalcKind::LengthPercentage
+    } else {
+        CalcKind::Length
+    };
+    or_math(
+        length_percentage(value, words, negative, percent),
+        value,
+        kind,
+    )
+}
+
+/// A whole value that is one math function (`calc()`, `min()`, …) when `parsed` left it to
+/// the fallback. Stylo keeps the specified expression and clamps ranges only once computed.
+fn or_math(parsed: Specified, value: &str, kind: values::CalcKind) -> Specified {
+    match parsed {
+        Specified::Unported => values::math_function(value, kind),
+        parsed => parsed,
+    }
 }
 
 /// A keyword enum value type (generated from Stylo's `#[derive(Parse)]` enums): one of its

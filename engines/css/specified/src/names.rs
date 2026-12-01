@@ -68,3 +68,33 @@ pub fn will_change(value: &str) -> Specified {
     });
     Specified::Parsed(names.ok().map(|n| n.join(", ")))
 }
+
+/// `view-transition-name`: `none`, `match-element` or a `<custom-ident>` other than `auto`
+/// (Stylo `ViewTransitionNameKeyword`).
+pub fn view_transition_name(value: &str) -> Specified {
+    let words = idents_raw(value).unwrap_or_default();
+    let [word] = words.as_slice() else {
+        return Specified::Parsed(None);
+    };
+    for keyword in ["none", "match-element"] {
+        if word.eq_ignore_ascii_case(keyword) {
+            return Specified::Parsed(Some(keyword.into()));
+        }
+    }
+    Specified::Parsed(custom_ident(word, &["auto"]))
+}
+
+/// `view-transition-class`: `none` or one or more `<custom-ident>`s other than `none`
+/// (Stylo `ViewTransitionClassList`).
+pub fn view_transition_class(value: &str) -> Specified {
+    let Some(words) = idents_raw(value) else {
+        return Specified::Parsed(None);
+    };
+    if let [one] = words.as_slice()
+        && one.eq_ignore_ascii_case("none")
+    {
+        return Specified::Parsed(Some("none".into()));
+    }
+    let names: Option<Vec<String>> = words.iter().map(|w| custom_ident(w, &["none"])).collect();
+    Specified::Parsed(names.filter(|n| !n.is_empty()).map(|n| n.join(" ")))
+}

@@ -238,3 +238,25 @@ pub fn color_scheme(value: &str) -> Specified {
     }
     Specified::Parsed(Some(out))
 }
+
+/// `scrollbar-color`: `auto` or a thumb color then a track color (Stylo `ScrollbarColor`).
+pub fn scrollbar_color(value: &str) -> Specified {
+    if let Some(Token::Ident(i)) = single_token(value)
+        && i.eq_ignore_ascii_case("auto")
+    {
+        return Specified::Parsed(Some("auto".into()));
+    }
+    let Some(parts) = super::components(value) else {
+        return Specified::Unported;
+    };
+    let [thumb, track] = parts.as_slice() else {
+        return Specified::Parsed(None);
+    };
+    match (color(thumb), color(track)) {
+        (Specified::Parsed(Some(a)), Specified::Parsed(Some(b))) => {
+            Specified::Parsed(Some(format!("{a} {b}")))
+        }
+        (Specified::Parsed(None), _) | (_, Specified::Parsed(None)) => Specified::Parsed(None),
+        _ => Specified::Unported,
+    }
+}

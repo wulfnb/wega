@@ -5,12 +5,13 @@
 use super::{Specified, pair};
 use cssparser::{Parser, ToCss, Token};
 
-/// Length units Stylo's `NoCalcLength` accepts, as it serializes them.
+/// Length units Stylo's `NoCalcLength` accepts in the Servo build, as it serializes them.
+/// Container query units (`cq*`) are Gecko-only there.
 const LENGTH_UNITS: &[&str] = &[
     "px", "in", "cm", "mm", "q", "pt", "pc", "em", "ex", "ch", "cap", "ic", "rem", "rex", "rch",
     "rcap", "ric", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vb", "vi", "svw", "svh", "svmin",
     "svmax", "svb", "svi", "lvw", "lvh", "lvmin", "lvmax", "lvb", "lvi", "dvw", "dvh", "dvmin",
-    "dvmax", "dvb", "dvi", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+    "dvmax", "dvb", "dvi",
 ];
 
 /// One `<length-percentage>` or one of `words`, serialized as Stylo serializes specified

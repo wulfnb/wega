@@ -62,7 +62,7 @@ fn four_sides_and_two_values() {
     assert_eq!(round_trip("margin-inline", "30% 30%"), "30%");
     assert_eq!(round_trip("overflow", "scroll hidden"), "scroll hidden");
     assert_eq!(round_trip("overflow", "overlay"), "auto");
-    assert!(unported("margin", "calc(1px + 2%)"));
+    assert_eq!(round_trip("margin", "calc(1px + 2%)"), "calc(2% + 1px)");
     assert!(unported("margin", "1px anchor-size(width)"));
     assert_eq!(values("margin", "1px rgb(1, 2, 3)"), None);
 }
@@ -75,7 +75,8 @@ fn borders() {
     assert_eq!(border("red")[12..], ["0", "stretch", "100%", "none", "1"]);
     assert_eq!(values("border", "solid solid"), None);
     assert_eq!(values("border", "1px foo"), None);
-    assert!(unported("border", "1px solid rgb(1 2 3)"));
+    assert_eq!(border("1px solid rgb(1 2 3)")[2], "rgb(1, 2, 3)");
+    assert!(unported("border", "1px solid rgb(calc(1) 2 3)"));
     assert_eq!(round_trip("border", "red 1px"), "1px red");
     assert_eq!(round_trip("border", "none"), "medium");
     assert_eq!(round_trip("border-top", "dotted"), "dotted");

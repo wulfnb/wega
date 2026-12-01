@@ -184,3 +184,98 @@ pub fn font_family(value: &str) -> Specified {
     });
     Specified::Parsed(families.ok().map(|f| f.join(", ")))
 }
+
+/// `font-feature-settings` (`integers`) or `font-variation-settings`: `normal` or a comma
+/// list of a four-character `<string>` tag and a value (Stylo `FontSettings`). A feature
+/// value is a non-negative `<integer>`, `on` or `off`, and the default `1` is omitted.
+pub fn font_settings(value: &str, integers: bool) -> Specified {
+    let mut parser = cssparser::Parser::new(value);
+    if parser
+        .try_parse(|p| p.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Specified::Parsed(parser.is_exhausted().then(|| "normal".into()));
+    }
+    let mut unported = false;
+    let items = parser.parse_comma_separated(|p| {
+        let tag = p.expect_string()?.to_string();
+        if tag.len() != 4 || tag.bytes().any(|c| !(b' '..=b'~').contains(&c)) {
+            return Err(p.new_error_for_next_token::<()>());
+        }
+        let mut out = String::new();
+        cssparser::serialize_string(&tag, &mut out)
+            .map_err(|_| p.new_error_for_next_token::<()>())?;
+        let value = match p.next().cloned() {
+            Ok(Token::Number {
+                int_value: Some(i), ..
+            }) if integers && i >= 0 => Some(i.to_string()),
+            Ok(Token::Number { value, .. }) if !integers => Some(value.to_css_string()),
+            Ok(Token::Ident(word)) if integers && word.eq_ignore_ascii_case("on") => None,
+            Ok(Token::Ident(word)) if integers && word.eq_ignore_ascii_case("off") => {
+                Some("0".into())
+            }
+            Ok(Token::Function(_)) => {
+                unported = true;
+                return Err(p.new_error_for_next_token::<()>());
+            }
+            Err(_) if integers => None,
+            _ => return Err(p.new_error_for_next_token::<()>()),
+        };
+        if let Some(value) = value.filter(|v| v != "1" || !integers) {
+            out.push(' ');
+            out.push_str(&value);
+        }
+        Ok(out)
+    });
+    match items {
+        _ if unported => Specified::Unported,
+        Ok(items) => Specified::Parsed(Some(items.join(", "))),
+        Err(_) => Specified::Parsed(None),
+    }
+}
+
+/// `font-language-override`: `normal` or a 1–4 character ASCII `<string>`, serialized with
+/// trailing spaces dropped (Stylo `FontLanguageOverride`).
+pub fn font_language_override(value: &str) -> Specified {
+    let mut parser = cssparser::Parser::new(value);
+    let tag = match parser.next().cloned() {
+        Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("normal") => "normal".to_owned(),
+        Ok(Token::QuotedString(s)) if !s.is_empty() && s.len() <= 4 && s.is_ascii() => {
+            let mut out = String::new();
+            if cssparser::serialize_string(s.trim_end(), &mut out).is_err() {
+                return Specified::Parsed(None);
+            }
+            out
+        }
+        _ => return Specified::Parsed(None),
+    };
+    Specified::Parsed(parser.is_exhausted().then_some(tag))
+}
+
+/// `math-depth`: `auto-add`, an `<integer>` or `add(<integer>)` (Stylo `MathDepth`).
+pub fn math_depth(value: &str) -> Specified {
+    let mut parser = cssparser::Parser::new(value);
+    let parsed = match parser.next().cloned() {
+        Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("auto-add") => Some("auto-add".to_owned()),
+        Ok(Token::Number {
+            int_value: Some(n), ..
+        }) => Some(n.to_string()),
+        Ok(Token::Function(name)) if name.eq_ignore_ascii_case("add") => {
+            let inner = parser.parse_nested_block(|p| {
+                let token = p.next()?.clone();
+                p.expect_exhausted()?;
+                Ok::<_, cssparser::ParseError<()>>(token)
+            });
+            match inner {
+                Ok(Token::Number {
+                    int_value: Some(n), ..
+                }) => Some(format!("add({n})")),
+                Ok(Token::Function(_)) => return Specified::Unported,
+                _ => None,
+            }
+        }
+        Ok(Token::Function(_)) => return Specified::Unported,
+        _ => None,
+    };
+    Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
+}

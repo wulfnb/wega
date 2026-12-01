@@ -279,3 +279,7 @@ impl ValueEngine for StyloValues {
 #[cfg(test)]
 #[path = "inline_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "inline_shorthand_tests.rs"]
+mod shorthand_tests;
