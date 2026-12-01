@@ -7,6 +7,7 @@
 //! caller can fall back to another engine for the grammar parts not covered here).
 #![forbid(unsafe_code)]
 
+mod anchor;
 mod background;
 mod border_image;
 mod content;
@@ -20,6 +21,7 @@ mod text;
 mod timeline;
 mod ui;
 
+pub use anchor::{position_area, position_try_fallbacks};
 pub use background::{
     background_clip, background_repeat, background_size, image, position_component,
 };

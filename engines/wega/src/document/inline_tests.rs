@@ -539,6 +539,13 @@ const CORPUS: &[&str] = &[
     "foo",
     "!",
     "1px !",
+    "top left",
+    "span-all",
+    "none top",
+    "flip-block",
+    "flip-inline --a",
+    "--a, top left",
+    "--a --b",
     "",
 ];
 
@@ -610,6 +617,106 @@ fn native_values_serialize_as_stylo_does() {
                 mismatches.push(format!(
                     "{}: {value:?}: native {ours:?}, Stylo {theirs:?}",
                     longhand.name
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
+
+/// `position-area` keywords, every ordered pair of them, and `position-try-fallbacks`
+/// items and lists, for the two anchor-positioning longhands.
+#[test]
+fn native_anchor_values_serialize_as_stylo_does() {
+    // Whitespace-separated: every keyword, plus a few non-keywords.
+    const KEYWORDS: &str = "\
+        none center span-all start end span-start span-end left right top bottom \
+        x-start x-end y-start y-end block-start block-end inline-start inline-end \
+        span-left span-right span-top span-bottom span-x-start span-x-end \
+        span-y-start span-y-end span-block-start span-block-end span-inline-start \
+        span-inline-end self-start self-end span-self-start span-self-end \
+        self-x-start self-x-end self-y-start self-y-end self-block-start \
+        self-block-end self-inline-start self-inline-end span-self-x-start \
+        span-self-x-end span-self-y-start span-self-y-end span-self-block-start \
+        span-self-block-end span-self-inline-start span-self-inline-end foo --a \
+        flip-x";
+    const OTHER: &[&str] = &[
+        "TOP Left",
+        "Span-All",
+        "top left center",
+        "top,",
+        "top 1px",
+        "none, --a",
+        "--a, none",
+        "NONE",
+        "flip-block",
+        "flip-inline",
+        "flip-start",
+        "flip-x",
+        "flip-y",
+        "FLIP-Y flip-x",
+        "flip-start flip-inline flip-block flip-x flip-y",
+        "flip-block flip-block",
+        "flip-block --a flip-inline",
+        "--a flip-x flip-x",
+        "--foo",
+        "--Foo flip-inline",
+        "flip-inline --foo",
+        "flip-block flip-x --a",
+        "--",
+        "--\\31 a",
+        "-a",
+        "--a --b",
+        "--a top",
+        "top --a",
+        "top flip-block",
+        "flip-block top",
+        "--a, --b",
+        "--a,flip-block,top left",
+        "--a,",
+        ",--a",
+        "--a,,--b",
+        "start end, flip-y --b",
+        "span-all top, center center, left span-all",
+        "\"--a\"",
+        "anchor(--a top)",
+        "--a !",
+        "",
+    ];
+    crate::document::initialize_style_parsing();
+    let stylo = StyloValues {
+        url: url::Url::parse("https://example.test/").unwrap().into(),
+    };
+    let native = NativeFirst(Unported);
+    let keywords: Vec<&str> = KEYWORDS.split_whitespace().collect();
+    let pairs = keywords
+        .iter()
+        .flat_map(|a| keywords.iter().map(move |b| format!("{a} {b}")));
+    let values: Vec<String> = keywords
+        .iter()
+        .chain(OTHER)
+        .map(|v| v.to_string())
+        .chain(pairs)
+        .collect();
+    let mut mismatches = Vec::new();
+    for longhand in ["position-area", "position-try-fallbacks"] {
+        for value in &values {
+            let ours = native.parse(longhand, value);
+            assert!(
+                !ours
+                    .as_ref()
+                    .is_some_and(|v| v.iter().any(|(n, _)| n == UNPORTED)),
+                "{longhand}: {value:?} unported"
+            );
+            let theirs = stylo.parse(longhand, value);
+            if ours != theirs {
+                mismatches.push(format!(
+                    "{longhand}: {value:?}: native {ours:?}, Stylo {theirs:?}"
                 ));
             }
         }

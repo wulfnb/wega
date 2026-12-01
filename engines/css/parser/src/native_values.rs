@@ -76,6 +76,8 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "ImplicitGridTracks" => return implicit_tracks(value),
         "GridTemplateAreas" => return grid_template_areas(value),
         "Position" => return position(value),
+        "PositionArea" => return position_area(value),
+        "PositionTryFallbacks" => return position_try_fallbacks(value),
         "AspectRatio" => return aspect_ratio(value),
         "AnimationName" => return each(animation_name),
         "ContainerName" => return container_name(value),
