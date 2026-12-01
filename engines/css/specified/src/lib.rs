@@ -9,6 +9,7 @@ use cssparser::Parser;
 mod align;
 mod background;
 mod box_values;
+mod calc;
 mod color;
 mod easing;
 mod effects;
@@ -28,6 +29,7 @@ pub use background::{
     background_clip, background_repeat, background_size, image, position_component,
 };
 pub use box_values::{aspect_ratio, display, flex_wrap};
+pub use calc::{CalcKind, math_function};
 pub use color::{caret_color, color, color_scheme};
 pub use easing::timing_function;
 pub use effects::{filters, shadows};
