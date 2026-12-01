@@ -15,6 +15,23 @@ pub struct Namespaces {
 
 thread_local! {
     static NAMESPACES: RefCell<Namespaces> = RefCell::new(Namespaces::default());
+    /// Set while parsing `selector()` in a supports condition: no forgiving lists.
+    static STRICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many `:is()`/`:where()`/`:has()` and how many `:has()` enclose the parser.
+    static NESTING: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn strict() -> bool {
+    STRICT.with(|s| s.get())
+}
+
+/// Run `parse` inside a logical combination (`has` for `:has()`), tracking the nesting.
+fn nested<T>(has: bool, parse: impl FnOnce() -> T) -> T {
+    let saved = NESTING.with(|n| n.get());
+    NESTING.with(|n| n.set((saved.0 + 1, saved.1 + u32::from(has))));
+    let result = parse();
+    NESTING.with(|n| n.set(saved));
+    result
 }
 
 /// Run `parse` with fresh namespace declarations, restoring the previous ones afterwards.
@@ -194,17 +211,27 @@ pub(crate) fn pseudo(input: &mut Parser<'_>, depth: usize) -> Result<SimpleSelec
     // selector list survives instead of invalidating the whole rule.
     let element = |name: &str| SimpleSelector::PseudoElement(name.to_ascii_lowercase());
     let token = input.next_including_whitespace()?.clone();
+    // In `selector()` of a supports condition, pseudo-elements never appear inside
+    // `:is()`, `:where()` or `:has()` (CSS Conditional 4 §8.1).
+    let pseudo_element_allowed = !strict() || NESTING.with(|n| n.get().0) == 0;
+    let element = |name: &str| {
+        if pseudo_element_allowed {
+            Ok(element(name))
+        } else {
+            Err(ParseError::unexpected_token())
+        }
+    };
     Ok(match token {
         // Unknown pseudo-elements invalidate the selector list (Selectors 4 §3.6.1).
         // `-webkit-` ones are kept, as Chrome does, so the rest of such a list applies.
         Token::Colon => match input.next_including_whitespace()?.clone() {
-            Token::Ident(s) if known_pseudo_element(&s) => element(&s),
+            Token::Ident(s) if known_pseudo_element(&s) => element(&s)?,
             Token::Function(s) if known_functional_pseudo_element(&s) => {
                 input.parse_nested_block(|p| {
                     while p.next().is_ok() {}
                     Ok::<_, Error>(())
                 })?;
-                element(&s)
+                element(&s)?
             }
             _ => return Err(ParseError::unexpected_token()),
         },
@@ -261,17 +288,23 @@ pub(crate) fn pseudo(input: &mut Parser<'_>, depth: usize) -> Result<SimpleSelec
                     None,
                 )],
             }]),
-            "before" | "after" | "first-line" | "first-letter" => element(&s),
+            "before" | "after" | "first-line" | "first-letter" => element(&s)?,
             _ => return Err(ParseError::unexpected_token()),
         },
         Token::Function(s) => input.parse_nested_block(|p| {
             Ok(match s.to_ascii_lowercase().as_str() {
                 "is" | "matches" | "-webkit-any" => {
-                    SimpleSelector::Is(forgiving_list(p, depth + 1))
+                    SimpleSelector::Is(nested(false, || forgiving_list(p, depth + 1))?)
                 }
-                "where" => SimpleSelector::Where(forgiving_list(p, depth + 1)),
+                "where" => SimpleSelector::Where(nested(false, || forgiving_list(p, depth + 1))?),
                 "not" => SimpleSelector::Not(selector_list(p, depth + 1)?),
-                "has" => SimpleSelector::Has(p.parse_comma_separated(|p| relative(p, depth + 1))?),
+                // `:has()` never nests in `selector()` of a supports condition.
+                "has" if strict() && NESTING.with(|n| n.get().1) > 0 => {
+                    return Err(ParseError::unexpected_token());
+                }
+                "has" => SimpleSelector::Has(nested(true, || {
+                    p.parse_comma_separated(|p| relative(p, depth + 1))
+                })?),
                 "nth-child" | "nth-last-child" => {
                     let (a, b) = cssparser::parse_nth(p)?;
                     let last = s.eq_ignore_ascii_case("nth-last-child");
@@ -309,8 +342,15 @@ pub(crate) fn pseudo(input: &mut Parser<'_>, depth: usize) -> Result<SimpleSelec
 }
 
 /// `:is()` and `:where()` take forgiving selector lists: invalid entries are
-/// dropped rather than invalidating the enclosing rule.
-pub(crate) fn forgiving_list(input: &mut Parser<'_>, depth: usize) -> Vec<ComplexSelector> {
+/// dropped rather than invalidating the enclosing rule, except in `selector()` of a
+/// supports condition (CSS Conditional 4), where any invalid entry is an error.
+pub(crate) fn forgiving_list(
+    input: &mut Parser<'_>,
+    depth: usize,
+) -> Result<Vec<ComplexSelector>, Error> {
+    if STRICT.with(|s| s.get()) {
+        return selector_list(input, depth);
+    }
     let mut out = Vec::new();
     while !input.is_exhausted() {
         let item = input.parse_until_before(cssparser::Delimiter::Comma, |p| complex(p, depth));
@@ -321,7 +361,7 @@ pub(crate) fn forgiving_list(input: &mut Parser<'_>, depth: usize) -> Vec<Comple
             break;
         }
     }
-    out
+    Ok(out)
 }
 
 /// A relative selector inside `:has()`, such as `> img` or `.card`.
@@ -375,7 +415,7 @@ fn attribute_name(input: &mut Parser<'_>) -> Result<String, Error> {
 
 fn known_pseudo_element(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.starts_with("-webkit-")
+    (name.starts_with("-webkit-") && !strict())
         || matches!(
             name.as_str(),
             "before"
@@ -408,7 +448,7 @@ fn known_pseudo_element(name: &str) -> bool {
 
 fn known_functional_pseudo_element(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.starts_with("-webkit-")
+    (name.starts_with("-webkit-") && !strict())
         || matches!(
             name.as_str(),
             "highlight"
@@ -462,6 +502,15 @@ pub fn parse_selector_list(s: &str) -> Vec<ComplexSelector> {
 pub fn parse_complex_selector(s: &str) -> Option<ComplexSelector> {
     let mut list = parse_selector_list(s);
     (list.len() == 1).then(|| list.remove(0))
+}
+
+/// Whether `s` is one complex selector with every part supported, as `selector()` in a
+/// supports condition requires (no forgiving `:is()` / `:where()` lists).
+pub fn supports_selector(s: &str) -> bool {
+    let saved = STRICT.with(|strict| strict.replace(true));
+    let supported = parse_complex_selector(s).is_some();
+    STRICT.with(|strict| strict.set(saved));
+    supported
 }
 
 pub fn parse_compound_selector(s: &str) -> Option<CompoundSelector> {

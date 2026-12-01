@@ -3,7 +3,7 @@
 //!
 //! Ported from Stylo `values/specified/position.rs` (`Position::parse_three_value_quirky`,
 //! `ToCss for Position`, MPL-2.0): the same alternatives tried in the same order.
-use super::{Specified, components, length_percentage};
+use super::{MATH_FUNCTIONS, Specified, components, length_percentage};
 
 #[derive(Clone, PartialEq)]
 enum Component {
@@ -140,35 +140,6 @@ pub fn position(value: &str) -> Specified {
         Err(NotPorted) => Specified::Unported,
     }
 }
-
-/// Math functions, whose results may be lengths (Stylo `MathFunction`).
-pub const MATH_FUNCTIONS: &[&str] = &[
-    "calc",
-    "-webkit-calc",
-    "min",
-    "max",
-    "clamp",
-    "round",
-    "mod",
-    "rem",
-    "sin",
-    "cos",
-    "tan",
-    "asin",
-    "acos",
-    "atan",
-    "atan2",
-    "pow",
-    "sqrt",
-    "hypot",
-    "log",
-    "exp",
-    "abs",
-    "sign",
-    "progress",
-    "sibling-count",
-    "sibling-index",
-];
 
 /// A value with math functions, which are not ported yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

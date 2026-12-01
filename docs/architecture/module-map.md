@@ -173,7 +173,11 @@ Avoid: `dom/*`, `layout/*`, `graphics/*`, `javascript/*`, `services/*`, `adapter
 | Module | Purpose |
 |---|---|
 | [`values`](../../engines/css/values/README.md) | CSS value types, units and computed-value representations. |
-| [`specified`](../../engines/css/specified/README.md) | Specified values as the CSSOM serializes them (ported from Stylo). |
+| [`syntax`](../../engines/css/syntax/README.md) | Shared result type and token helpers of the CSSOM value parsers. |
+| [`calc`](../../engines/css/calc/README.md) | Math functions, lengths and numbers as the CSSOM serializes them (ported from Stylo). |
+| [`color`](../../engines/css/color/README.md) | `<color>` values as the CSSOM serializes them (ported from Stylo). |
+| [`layout-values`](../../engines/css/layout-values/README.md) | Display, alignment, grid, position and transform values (ported from Stylo). |
+| [`specified`](../../engines/css/specified/README.md) | Specified values as the CSSOM serializes them (ported from Stylo); re-exports the crates above. |
 | [`parser`](../../engines/css/parser/README.md) | CSS tokenizer and stylesheet/declaration parser. |
 | [`selectors`](../../engines/css/selectors/README.md) | CSS selector parsing and matching. |
 | [`style-engine`](../../engines/css/style-engine/README.md) | Cascade, inheritance and computed style resolution. |

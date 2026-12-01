@@ -2,8 +2,8 @@
 //!
 //! Ported from Stylo `values/specified/length.rs` (MPL-2.0): `NoCalcLength` units and
 //! serialization; math functions are not ported yet.
-use super::{Specified, pair};
 use cssparser::{Parser, ToCss, Token};
+use wega_css_syntax::{Specified, pair};
 
 /// Length units Stylo's `NoCalcLength` accepts in the Servo build, as it serializes them.
 /// Container query units (`cq*`) are Gecko-only there.

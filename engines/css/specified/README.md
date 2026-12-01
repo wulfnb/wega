@@ -9,13 +9,16 @@ serialization, so `element.style` and `cssText` read back exactly as before Styl
 
 ## Responsibilities
 
-- One parser per value type, by family (`length`, `number`, `color`, `font`, `text`,
-  `background`, `align`, `box_values`, `easing`, `flags`, `grid`, `names`, `position`, `svg`)
+- One parser per value type, by family (`background`, `border_image`, `content`, `easing`,
+  `effects`, `flags`, `font`, `names`, `svg`, `text`, `timeline`, `ui`)
+- Re-exports the numeric (`wega-css-calc`), color (`wega-css-color`) and layout
+  (`wega-css-layout-values`) parsers, so callers use one crate
 - [`Specified`]: a serialized value, invalid, or not ported yet (the caller falls back)
 
 ## Expected dependencies
 
-`cssparser` only. `wega-css-parser` maps each longhand to these parsers.
+`cssparser`, `wega-css-syntax`, `wega-css-calc`, `wega-css-color`, `wega-css-layout-values`.
+`wega-css-parser` maps each longhand to these parsers.
 
 ## Dependencies to avoid
 

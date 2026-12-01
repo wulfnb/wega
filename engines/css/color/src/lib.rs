@@ -7,11 +7,13 @@
 //! serialized as absolute colors; relative colors (`from <color>`), `color-mix()` and the
 //! other functions are kept as written. Math functions inside a color are
 //! [`Specified::Unported`].
-use super::{Specified, single_token};
+#![forbid(unsafe_code)]
 use cssparser::{
     ParseError, Parser, Token,
     color::{parse_hash_color, parse_named_color},
 };
+pub use wega_css_syntax::Specified;
+use wega_css_syntax::single_token;
 
 mod absolute;
 mod component;
@@ -203,7 +205,7 @@ pub fn caret_color(value: &str) -> Specified {
 /// `color-scheme`: `normal`, or one or more names with `only` at the start or the end,
 /// serialized as the names then `only` (Stylo `ColorScheme`).
 pub fn color_scheme(value: &str) -> Specified {
-    let Some(words) = super::idents_raw(value) else {
+    let Some(words) = wega_css_syntax::idents_raw(value) else {
         return Specified::Parsed(None);
     };
     if let [one] = words.as_slice()
@@ -224,7 +226,7 @@ pub fn color_scheme(value: &str) -> Specified {
             only = true;
             continue;
         }
-        match super::custom_ident(word, &[]) {
+        match wega_css_syntax::custom_ident(word, &[]) {
             Some(name) => names.push(name),
             None => return Specified::Parsed(None),
         }
@@ -246,7 +248,7 @@ pub fn scrollbar_color(value: &str) -> Specified {
     {
         return Specified::Parsed(Some("auto".into()));
     }
-    let Some(parts) = super::components(value) else {
+    let Some(parts) = wega_css_syntax::components(value) else {
         return Specified::Unported;
     };
     let [thumb, track] = parts.as_slice() else {

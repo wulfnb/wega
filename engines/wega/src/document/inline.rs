@@ -2,16 +2,14 @@
 //! `style` attribute. Property values are still parsed and serialized by Stylo through
 //! [`StyloValues`] until native value types replace it.
 use super::*;
-use cssparser::Parser;
 use html5ever::{LocalName, ns};
 use style::{
     context::QuirksMode,
-    parser::ParserContext,
     properties::{
         PropertyDeclarationBlock, PropertyId, SourcePropertyDeclaration,
         declaration_block::parse_style_attribute, parse_one_declaration_into,
     },
-    stylesheets::{CssRuleType, Origin, supports_rule::parse_condition_or_declaration},
+    stylesheets::{CssRuleType, Origin},
 };
 use style_traits::{CssStringWriter, ParsingMode};
 use wega_css_parser::{
@@ -106,24 +104,7 @@ impl WegaDocument {
     /// used by the CSSOM `CSS.supports(conditionText)` API. Returns `false`
     /// for unparseable conditions.
     pub fn css_supports_condition(&self, condition: &str) -> bool {
-        let mut parser = Parser::new(condition);
-        let Ok(condition) = parser.parse_entirely(parse_condition_or_declaration) else {
-            return false;
-        };
-
-        let url_data = self.url().clone().into();
-        let context = ParserContext::new(
-            Origin::Author,
-            &url_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
-        condition.eval(&context)
+        wega_css_supports::supports(condition, &Supports(self))
     }
 
     pub fn set_inline_property(
@@ -201,6 +182,30 @@ impl WegaDocument {
     pub fn supports_declaration(&self, property: &str, value: &str) -> bool {
         self.style_attr_set_property("", property, value, false)
             .is_some_and(|s| !s.is_empty())
+    }
+}
+
+/// What `CSS.supports()` asks the document: declarations validate as they would in a
+/// style attribute, and `selector()` takes one complex selector.
+struct Supports<'a>(&'a WegaDocument);
+
+impl wega_css_supports::SupportsContext for Supports<'_> {
+    fn declaration(&self, property: &str, value: &str) -> bool {
+        // A custom property takes any value without a top-level `;`.
+        if property.starts_with("--") {
+            let mut parser = cssparser::Parser::new(value);
+            while let Ok(token) = parser.next() {
+                if matches!(token, cssparser::Token::Semicolon) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        let engine = self.0.value_engine();
+        DeclarationBlock::parse("", &engine).set_property(property, value, false, &engine)
+    }
+    fn selector(&self, selector: &str) -> bool {
+        wega_css_selectors::supports_selector(selector)
     }
 }
 
@@ -283,3 +288,7 @@ mod tests;
 #[cfg(test)]
 #[path = "inline_shorthand_tests.rs"]
 mod shorthand_tests;
+
+#[cfg(test)]
+#[path = "inline_supports_tests.rs"]
+mod supports_tests;

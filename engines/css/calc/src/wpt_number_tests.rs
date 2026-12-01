@@ -1,7 +1,7 @@
 //! Specified serializations from WPT `css/css-values/*-serialize.html` (numbers); each
 //! expectation matches Stylo.
 use crate::Specified;
-use crate::calc::{CalcKind, math_function};
+use crate::{CalcKind, math_function};
 
 /// From `calc-infinity-nan-serialize-number.html`, `exp-log-serialize.html`, `hypot-pow-sqrt-serialize.html`, `minmax-number-serialize.html`, `round-mod-rem-serialize.html`, `signs-abs-serialize.html`.
 const NUMBER: &[(&str, &str)] = &[

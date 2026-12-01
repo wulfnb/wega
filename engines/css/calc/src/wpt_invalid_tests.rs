@@ -1,7 +1,7 @@
 //! Invalid math functions from WPT `css/css-values/*-invalid.html`; Stylo rejects
 //! them too.
 use crate::Specified;
-use crate::calc::{CalcKind, math_function};
+use crate::{CalcKind, math_function};
 
 /// From `acos-asin-atan-atan2-invalid.html`, `minmax-angle-invalid.html`.
 const ANGLE: &[&str] = &[

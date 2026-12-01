@@ -1,7 +1,7 @@
 //! Invalid math functions from WPT `css/css-values/*-invalid.html`; Stylo rejects
 //! them too.
 use crate::Specified;
-use crate::calc::{CalcKind, math_function};
+use crate::{CalcKind, math_function};
 
 /// From `exp-log-invalid.html`, `hypot-pow-sqrt-invalid.html`, `minmax-number-invalid.html`, `round-mod-rem-invalid.html`, `signs-abs-invalid.html`.
 const NUMBER: &[&str] = &[

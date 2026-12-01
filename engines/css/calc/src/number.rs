@@ -2,8 +2,8 @@
 //!
 //! Ported from Stylo `values/specified/{number,time,effects}.rs` and the animation and
 //! column types (MPL-2.0); math functions are not ported yet.
-use super::{Specified, single_token};
 use cssparser::{Parser, ToCss, Token};
+use wega_css_syntax::{Specified, single_token};
 
 /// `NonNegativeNumber`, `Integer` or `ZIndex` (`auto | <integer>`), by Stylo value type
 /// name, serialized as Stylo does.
@@ -91,7 +91,7 @@ pub fn column_count(value: &str) -> Specified {
 pub fn length_or_number(value: &str) -> Specified {
     match single_token(value) {
         Some(Token::Number { .. }) => number("NonNegativeNumber", value),
-        _ => super::length_percentage(value, &[], false, false),
+        _ => crate::length_percentage(value, &[], false, false),
     }
 }
 

@@ -6859,6 +6859,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "wega-css-calc"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-syntax",
+]
+
+[[package]]
+name = "wega-css-color"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-syntax",
+]
+
+[[package]]
+name = "wega-css-layout-values"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-calc",
+ "wega-css-syntax",
+]
+
+[[package]]
 name = "wega-css-parser"
 version = "0.1.0"
 dependencies = [
@@ -6879,6 +6904,24 @@ dependencies = [
 
 [[package]]
 name = "wega-css-specified"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-calc",
+ "wega-css-color",
+ "wega-css-layout-values",
+ "wega-css-syntax",
+]
+
+[[package]]
+name = "wega-css-supports"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+]
+
+[[package]]
+name = "wega-css-syntax"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
@@ -6958,6 +7001,7 @@ dependencies = [
  "wega-adapter-v8",
  "wega-css-parser",
  "wega-css-selectors",
+ "wega-css-supports",
  "wega-css-values",
  "wega-display-list",
  "wega-dom",

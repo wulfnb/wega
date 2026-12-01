@@ -9,3 +9,7 @@ description = "CSS specified values as the CSSOM serializes them, ported from St
 
 [dependencies]
 cssparser = "=0.38.0"
+wega-css-syntax = { path = "../syntax" }
+wega-css-calc = { path = "../calc" }
+wega-css-color = { path = "../color" }
+wega-css-layout-values = { path = "../layout-values" }

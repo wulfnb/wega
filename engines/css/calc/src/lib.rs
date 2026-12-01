@@ -5,11 +5,18 @@
 //! time,resolution,mod}.rs`: the function is parsed into a tree, simplified and sorted,
 //! type-checked against what the property accepts, and serialized as Stylo serializes the
 //! specified value (keeping the tree, e.g. `calc(1px + 2px)` is `calc(3px)`).
-use super::Specified;
+#![forbid(unsafe_code)]
 use cssparser::Parser;
+pub use length::{border_spacing, corner_radius, length_percentage};
+pub use number::{
+    animation_iteration_count, column_count, length_or_number, number, opacity, svg_opacity, time,
+};
+pub use wega_css_syntax::Specified;
 
 mod leaf;
+mod length;
 mod node;
+mod number;
 mod parse;
 mod resolve;
 mod serialize;

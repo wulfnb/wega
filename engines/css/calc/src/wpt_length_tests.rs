@@ -1,7 +1,7 @@
 //! Specified serializations from WPT `css/css-values/*-serialize.html` (lengths); each
 //! expectation matches Stylo.
 use crate::Specified;
-use crate::calc::{CalcKind, math_function};
+use crate::{CalcKind, math_function};
 
 /// From `calc-infinity-nan-serialize-length.html`, `minmax-length-percent-serialize.html`, `minmax-length-serialize.html`, `minmax-percentage-serialize.html`.
 const LENGTHPERCENTAGE: &[(&str, &str)] = &[

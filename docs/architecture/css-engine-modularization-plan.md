@@ -1,6 +1,6 @@
 # Wega CSS engine: modularization and Blitz/Stylo-referenced port
 
-Status: IN PROGRESS. Phase 0 is implemented (2026-11-21). Phases 0–2 are done. Phase 3 step 1 (original stylesheet text) is re-landed; steps 2–3 are open.
+Status: IN PROGRESS. Phase 0 is implemented (2026-11-21). Phases 0–2 are done. Phase 3 step 1 (original stylesheet text) is re-landed; steps 2–3 are in progress (part 2: native values, shorthands and `CSS.supports`).
 
 ## Why
 
@@ -390,6 +390,28 @@ logical groups) is generated from Stylo's metadata by `tools/css-properties/gene
 Values go through `NativeFirst`: keyword properties are native, other value types still use
 Stylo (`StyloValues`) until ported. `parsing/` suites and `css/cssom`: 68 more subtests
 pass, none lost against the previous commit.
+
+Part 2, value types (2026-12-01): every longhand value type is native except
+`clip-path`, `offset-path`, `d`, `position-area` and `position-try-fallbacks` (in progress),
+and most shorthands parse and serialize natively (not yet `grid`/`grid-template`). Ported
+from Stylo 0.22.0, each module naming its source:
+- **Crates:** `wega-css-syntax` (the `Specified` result and token helpers),
+  `wega-css-calc` (math functions, lengths, numbers), `wega-css-color` (every color
+  function, relative colors, `color-mix()`, `light-dark()`), `wega-css-layout-values`
+  (display, alignment, grid templates, positions, transforms) and `wega-css-specified`
+  (the rest, re-exporting the others); shorthands live in `css/parser/src/shorthands`.
+- **Checks:** `native_values_serialize_as_stylo_does` and `native_shorthands_match_stylo`
+  compare every longhand and shorthand over a corpus of edge cases with Stylo, with the
+  production Stylo preferences on. Deliberate differences: standard keywords Stylo's Servo
+  build compiles out (listed in `WEGA_ONLY`), and `writing-mode` (behind a preference Wega
+  leaves off), which has its own unit test.
+- **`CSS.supports(conditionText)`** is native (`wega-css-supports`, Stylo's grammar):
+  declarations validate as in `element.style`, `selector()` uses `wega-css-selectors` in a
+  strict mode without forgiving `:is()`/`:where()` lists, and `at-rule()` knows the at-rules
+  of the Servo build. `native_supports_matches_stylo` compares it with Stylo; the one
+  difference is `selector(:has(…))`, which Wega implements.
+- **Results:** no WPT test lost against the previous commit in `css/cssom`, `css/css-color`,
+  `css/css-values`, the `parsing/` suites and `css-grid`.
 
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace

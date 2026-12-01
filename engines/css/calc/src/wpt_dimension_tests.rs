@@ -1,7 +1,7 @@
 //! Specified serializations from WPT `css/css-values/*-serialize.html` (angles, times, resolutions); each
 //! expectation matches Stylo.
 use crate::Specified;
-use crate::calc::{CalcKind, math_function};
+use crate::{CalcKind, math_function};
 
 /// From `acos-asin-atan-atan2-serialize.html`, `calc-infinity-nan-serialize-angle.html`, `minmax-angle-serialize.html`.
 const ANGLE: &[(&str, &str)] = &[
