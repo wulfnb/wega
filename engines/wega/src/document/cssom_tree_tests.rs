@@ -234,8 +234,7 @@ fn native_rule_edits_match_stylo() {
             let (ours, theirs) = match rule {
                 Some(rule) => (
                     sheet.insert_rule(rule, *index, &cx).map(|_| ()),
-                    doc.stylo_insert_rule(owner, &[], rule, *index)
-                        .map(|_| ()),
+                    doc.stylo_insert_rule(owner, &[], rule, *index).map(|_| ()),
                 ),
                 None => (
                     sheet.delete_rule(*index),
