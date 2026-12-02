@@ -54,6 +54,41 @@ fn declarations(
         (offset as usize + page.items.len() < count).then_some(offset + page.items.len() as u32);
     Ok(())
 }
+/// A native declaration block's declarations, as [`declarations`] pages Stylo's.
+fn native_declarations(
+    block: &wega_css_parser::DeclarationBlock,
+    offset: u32,
+    start: Instant,
+    page: &mut StylePage,
+) -> Result<(), StyleReadError> {
+    let count = block.declarations.len();
+    if offset as usize > count {
+        return Err(StyleReadError::Invalid);
+    }
+    page.total = count.min(u32::MAX as usize) as u32;
+    for decl in block
+        .declarations
+        .iter()
+        .skip(offset as usize)
+        .take(STYLE_PAGE)
+    {
+        BoundedCss::check(start)?;
+        let mut name = BoundedCss::new(start);
+        let _ = name.write_str(&decl.property);
+        let mut value = BoundedCss::new(start);
+        let _ = value.write_str(&decl.value);
+        page.items.push(StyleItem::Declaration(Declaration {
+            name: name.text,
+            value: value.text,
+            important: decl.important,
+            truncated: name.truncated || value.truncated,
+        }));
+    }
+    page.next =
+        (offset as usize + page.items.len() < count).then_some(offset + page.items.len() as u32);
+    Ok(())
+}
+
 fn nested(rule: &CssRule, guard: &SharedRwLockReadGuard) -> Option<Arc<Locked<CssRules>>> {
     match rule {
         CssRule::Style(r) => r.read_with(guard).rules.clone(),
@@ -166,8 +201,8 @@ impl StyleInspect for DocumentRead<'_> {
                     StyleRead::Inline(_) => {
                         let block = self
                             .doc
-                            .parse_style_attr_block(node.attr("style").unwrap_or_default());
-                        declarations(&block, offset, start, &mut page)?;
+                            .inline_block(node.attr("style").unwrap_or_default());
+                        native_declarations(&block, offset, start, &mut page)?;
                     }
                     _ => page.availability = Availability::Unsupported,
                 }

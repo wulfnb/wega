@@ -27,7 +27,7 @@ impl WegaDocument {
     }
 
     /// The `style` attribute as a CSSOM declaration block, with values handled by Stylo.
-    fn inline_block(&self, style_attr: &str) -> DeclarationBlock {
+    pub(super) fn inline_block(&self, style_attr: &str) -> DeclarationBlock {
         DeclarationBlock::parse(style_attr, &self.value_engine())
     }
 
