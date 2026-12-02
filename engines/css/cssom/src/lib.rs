@@ -6,15 +6,23 @@
 //! supports_rule,container_rule,import_rule,namespace_rule,layer_rule,keyframes_rule,
 //! nested_declarations_rule}.rs` (MPL-2.0). Selectors, media lists and container conditions
 //! are serialized by the [`Context`]; declaration blocks by `wega-css-parser`'s
-//! [`DeclarationBlock`] with the context's value engine. Rules whose descriptors are not
-//! ported yet (`@font-face`, `@property`, `@font-feature-values`) are kept as
-//! [`CssRule::Unported`], so a caller can tell when to fall back.
+//! [`DeclarationBlock`] with the context's value engine. `@font-face`, `@property` and
+//! `@font-feature-values` descriptors are parsed by their own modules; a rule with a value
+//! those do not port (math functions and the like) is kept as [`CssRule::Unported`], so a
+//! caller can tell when to fall back.
 #![forbid(unsafe_code)]
 
+mod font_face;
+mod font_feature_values;
 mod keyframes;
 mod parser;
+mod property_rule;
+mod property_value;
 
+pub use font_face::FontFace;
+pub use font_feature_values::FontFeatureValues;
 pub use keyframes::Keyframe;
+pub use property_rule::PropertyRule;
 use wega_css_parser::{DeclarationBlock, ValueEngine};
 use wega_css_supports::Condition;
 
@@ -87,6 +95,9 @@ pub enum CssRule {
         name: String,
         keyframes: Vec<Keyframe>,
     },
+    FontFace(FontFace),
+    FontFeatureValues(FontFeatureValues),
+    Property(PropertyRule),
     /// A rule this crate does not serialize yet, with its CSSOM type and source text.
     Unported {
         rule_type: u16,
@@ -146,12 +157,15 @@ impl CssRule {
             CssRule::Style { .. } => 1,
             CssRule::Import { .. } => 3,
             CssRule::Media { .. } => 4,
+            CssRule::FontFace(_) => 5,
             CssRule::Keyframes { .. } => 7,
             CssRule::Namespace { .. } => 10,
             CssRule::Supports { .. } => 12,
+            CssRule::FontFeatureValues(_) => 14,
             CssRule::LayerBlock { .. } => 16,
             CssRule::LayerStatement(_) => 17,
             CssRule::Container { .. } => 18,
+            CssRule::Property(_) => 20,
             CssRule::NestedDeclarations(_) => 24,
             CssRule::Unported { rule_type, .. } => *rule_type,
         }
@@ -277,6 +291,9 @@ impl CssRule {
                 }
                 out.push_str("\n}");
             }
+            CssRule::FontFace(rule) => out.push_str(&rule.to_css()),
+            CssRule::FontFeatureValues(rule) => out.push_str(&rule.to_css()),
+            CssRule::Property(rule) => out.push_str(&rule.to_css()),
             CssRule::Unported { text, .. } => out.push_str(text),
         }
         out

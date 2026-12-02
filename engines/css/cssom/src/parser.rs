@@ -3,7 +3,11 @@
 //! (`CssRule::parse`) (MPL-2.0): the `@import` / `@namespace` / `@layer` ordering states,
 //! nesting (declarations after a nested rule become nested declarations rules), which
 //! rules a style rule may contain, and `insertRule()`'s errors.
-use crate::{Context, CssRule, CssomError, ImportLayer, Namespaces, keyframes};
+use crate::font_face::{self, Outcome};
+use crate::{
+    Context, CssRule, CssomError, ImportLayer, Namespaces, font_feature_values, keyframes,
+    property_rule,
+};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
@@ -40,8 +44,9 @@ enum Prelude {
     Keyframes(String),
     Import(String, ImportLayer, Option<Condition>, String),
     Namespace(Option<String>, String),
-    /// `@font-face` (5), `@font-feature-values` (14) or `@property` (20).
-    Unported(u16),
+    FontFace,
+    FontFeatureValues(String),
+    Property(String),
 }
 
 /// The value of a declaration (everything before `!important`) and its importance.
@@ -60,6 +65,13 @@ pub(crate) fn declaration(input: &mut Parser<'_>) -> Result<(String, bool), Erro
         .is_ok();
     input.expect_exhausted()?;
     Ok((value, important))
+}
+
+/// A rule kept as written, with its CSSOM type.
+fn unported(rule_type: u16, start: &ParserState, input: &mut Parser<'_>) -> CssRule {
+    rest(input);
+    let text = format!("{}}}", input.slice_from(start.position()).trim_end());
+    CssRule::Unported { rule_type, text }
 }
 
 fn rest(input: &mut Parser<'_>) -> String {
@@ -237,18 +249,15 @@ impl<'a> RuleParser<'a> {
                 Some(name) => Prelude::Keyframes(name),
                 None => return Err(input.new_error_for_next_token()),
             },
-            "font-face" => Prelude::Unported(5),
-            "font-feature-values" => {
-                rest(input);
-                Prelude::Unported(14)
-            }
-            "property" => {
-                let name = input.expect_ident()?;
-                if !name.starts_with("--") {
-                    return Err(input.new_error_for_next_token());
-                }
-                Prelude::Unported(20)
-            }
+            "font-face" => Prelude::FontFace,
+            "font-feature-values" => match font_feature_values::families(input) {
+                Ok(families) => Prelude::FontFeatureValues(families),
+                Err(_) => return Err(input.new_error_for_next_token()),
+            },
+            "property" => match property_rule::name(input) {
+                Ok(name) => Prelude::Property(name),
+                Err(_) => return Err(input.new_error_for_next_token()),
+            },
             _ => return Err(input.new_error_for_next_token()),
         })
     }
@@ -301,11 +310,19 @@ impl<'a> RuleParser<'a> {
                 self.nesting.pop();
                 CssRule::Keyframes { name, keyframes }
             }
-            Prelude::Unported(rule_type) => {
-                let text = format!("{}}}", input.slice_from(start.position()).trim_end());
-                rest(input);
-                CssRule::Unported { rule_type, text }
+            Prelude::FontFace => match font_face::parse(input) {
+                Outcome::Rule(rule) => CssRule::FontFace(rule),
+                Outcome::Invalid => return Err(input.new_error_for_next_token()),
+                Outcome::Unported => unported(5, start, input),
+            },
+            Prelude::FontFeatureValues(families) => {
+                CssRule::FontFeatureValues(font_feature_values::parse(families, input))
             }
+            Prelude::Property(name) => match property_rule::parse(name, input) {
+                Outcome::Rule(rule) => CssRule::Property(rule),
+                Outcome::Invalid => return Err(input.new_error_for_next_token()),
+                Outcome::Unported => unported(20, start, input),
+            },
             Prelude::Layer(_) | Prelude::Import(..) | Prelude::Namespace(..) => {
                 return Err(input.new_error_for_next_token());
             }

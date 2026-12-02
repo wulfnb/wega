@@ -71,6 +71,9 @@ fn interface(rule: &CssRule) -> &'static str {
         CssRule::Import { .. } => "CSSImportRule",
         CssRule::Namespace { .. } => "CSSNamespaceRule",
         CssRule::Keyframes { .. } => "CSSKeyframesRule",
+        CssRule::FontFace(_) => "CSSFontFaceRule",
+        CssRule::FontFeatureValues(_) => "CSSFontFeatureValuesRule",
+        CssRule::Property(_) => "CSSPropertyRule",
         CssRule::Unported { .. } => "CSSRule",
     }
 }

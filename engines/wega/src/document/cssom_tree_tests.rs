@@ -2,6 +2,7 @@
 //! corpus, each top-level rule's type and `cssText` must match, and so must the results of
 //! `insertRule()` / `deleteRule()` sequences. Selectors, media lists and container
 //! conditions, all native (`wega-css-selectors`, `wega-css-queries`).
+use super::cssom_descriptor_corpus::DESCRIPTOR_SHEETS;
 use super::*;
 use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
 use wega_css_native_values::NativeFirst;
@@ -130,6 +131,19 @@ fn parts(doc: &WegaDocument) -> NativeParts {
     }
 }
 
+/// Sheets whose rule tree is still [`wega_css_cssom::CssRule::Unported`], with the reason;
+/// every other sheet of the corpus must be native.
+const UNPORTED: &[&str] = &[
+    // The transform data types of `@property` initial values are not ported.
+    r#"@property --x { syntax: '<transform-list>+'; inherits: false; initial-value: none }"#,
+    r#"@property --x { syntax: '<transform-function>'; inherits: false; initial-value: scale(2) }"#,
+    // Math functions in descriptor values are not ported.
+    r#"@font-face { font-weight: calc(100 + 200) }"#,
+    r#"@property --x { syntax: '<length>'; inherits: false; initial-value: calc(1px + 2px) }"#,
+    // Substitution functions in an initial value are not ported.
+    r#"@property --x { syntax: '*'; inherits: false; initial-value: var(--y) }"#,
+];
+
 /// Wega's Stylo loader creates `@import` sheets without their media list, so Stylo drops
 /// the media from `cssText`; the native tree keeps it, as CSSOM requires.
 const IMPORT_MEDIA: &[&str] = &[
@@ -141,11 +155,14 @@ const IMPORT_MEDIA: &[&str] = &[
 fn native_rule_tree_matches_stylo() {
     crate::document::initialize_style_parsing();
     let mut mismatches = Vec::new();
-    for css in SHEETS {
+    for css in SHEETS.iter().chain(DESCRIPTOR_SHEETS) {
         let (doc, owner) = document(css);
         let cx = parts(&doc);
         let sheet = tree(css, &cx);
         if sheet.is_unported() {
+            if !UNPORTED.contains(css) {
+                mismatches.push(format!("{css:?}: still unported"));
+            }
             continue;
         }
         let (ours, theirs) = (native_rules(&sheet, &cx), stylo_rules(&doc, owner));

@@ -74,3 +74,40 @@ fn insert_and_delete() {
     assert_eq!(sheet.delete_rule(0), Ok(()));
     assert_eq!(sheet.rules.len(), 2);
 }
+
+#[test]
+fn font_face_descriptors() {
+    assert_eq!(
+        css(
+            r#"@font-face { src: bogus, url(a) format(woff2); font-stretch: 50% 50%; font-family: "x" }"#
+        ),
+        [r#"@font-face { font-family: "x"; src: url("a") format(woff2); font-width: 50%; }"#]
+    );
+    assert_eq!(
+        css("@font-face { font-style: oblique 0deg 0deg; font-weight: 100 900 }"),
+        ["@font-face { font-style: normal; font-weight: 100 900; }"]
+    );
+    let sheet = StyleSheet::parse("@font-face { font-weight: calc(1 + 2) }", &Echo);
+    assert!(sheet.is_unported());
+}
+
+#[test]
+fn property_rules() {
+    assert_eq!(
+        css("@property --x { initial-value: 1px; syntax: '<length>+'; inherits: TRUE }"),
+        [r#"@property --x { syntax: "<length>+"; inherits: true; initial-value: 1px; }"#]
+    );
+    assert!(
+        css("@property --x { syntax: '<length>'; inherits: false; initial-value: 1em }").is_empty()
+    );
+    assert!(css("@property --x { syntax: '<length>'; inherits: false }").is_empty());
+    assert!(css("@property --x { syntax: '*' }").is_empty());
+}
+
+#[test]
+fn font_feature_values() {
+    assert_eq!(
+        css(r#"@font-feature-values A, "B c" { @styleset { x: 1 2 } @swash { y: 1; y: 3 } }"#),
+        ["@font-feature-values A, \"B c\" {\n@swash {\ny: 3;\n}\n@styleset {\nx: 1 2;\n}\n}"]
+    );
+}

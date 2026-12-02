@@ -713,3 +713,7 @@ fn initialize_style_parsing() {
 #[cfg(test)]
 #[path = "cssom_tree_tests.rs"]
 mod cssom_tree_tests;
+
+#[cfg(test)]
+#[path = "cssom_descriptor_corpus.rs"]
+mod cssom_descriptor_corpus;
