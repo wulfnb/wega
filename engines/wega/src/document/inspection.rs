@@ -98,6 +98,110 @@ fn nested(rule: &CssRule, guard: &SharedRwLockReadGuard) -> Option<Arc<Locked<Cs
         _ => None,
     }
 }
+fn native_nested(rule: &wega_css_cssom::CssRule) -> Option<&[wega_css_cssom::CssRule]> {
+    use wega_css_cssom::CssRule as R;
+    match rule {
+        R::Style { rules, .. }
+        | R::Media { rules, .. }
+        | R::Supports { rules, .. }
+        | R::LayerBlock { rules, .. } => Some(rules),
+        _ => None,
+    }
+}
+/// The rule list or rule at `path` of a native tree, paged as the Stylo walk pages it.
+fn native_read(
+    tree: &wega_css_cssom::StyleSheet,
+    url: &str,
+    query: &StyleRead,
+    path: &[u32],
+    offset: u32,
+    start: Instant,
+    page: &mut StylePage,
+) -> Result<(), StyleReadError> {
+    use wega_css_cssom::CssRule as R;
+    let mut list = &tree.rules[..];
+    for (i, index) in path.iter().enumerate() {
+        BoundedCss::check(start)?;
+        let rule = list.get(*index as usize).ok_or(StyleReadError::Stale)?;
+        if matches!(query, StyleRead::Declarations { .. }) && i + 1 == path.len() {
+            match rule {
+                R::Style { block, .. } => native_declarations(block, offset, start, page)?,
+                _ => page.availability = Availability::Unsupported,
+            }
+            return Ok(());
+        }
+        list = native_nested(rule).ok_or(StyleReadError::Invalid)?;
+    }
+    if matches!(query, StyleRead::Declarations { .. }) {
+        page.availability = Availability::Unsupported;
+        return Ok(());
+    }
+    if offset as usize > list.len() {
+        return Err(StyleReadError::Invalid);
+    }
+    page.total = list.len().min(u32::MAX as usize) as u32;
+    for (index, rule) in list
+        .iter()
+        .enumerate()
+        .skip(offset as usize)
+        .take(STYLE_PAGE)
+    {
+        BoundedCss::check(start)?;
+        let mut rule_path = path.to_vec();
+        rule_path.push(index as u32);
+        if rule_path.len() > STYLE_PATH {
+            return Err(StyleReadError::Depth);
+        }
+        let (mut selector, mut source, mut declarations, mut truncated) = (None, None, 0, false);
+        let mut bounded = |css: &str| {
+            let mut out = BoundedCss::new(start);
+            let _ = out.write_str(css);
+            truncated |= out.truncated;
+            Some(out.text)
+        };
+        let kind = match rule {
+            R::Style {
+                selectors,
+                block,
+                location,
+                ..
+            } => {
+                selector = bounded(selectors);
+                declarations = block.declarations.len().min(u32::MAX as usize) as u32;
+                let (url, t) = text(url);
+                truncated |= t;
+                source = Some(SourceLocation {
+                    url,
+                    line: location.line + 1,
+                    column: location.column,
+                });
+                "style"
+            }
+            R::Media { media, .. } => {
+                selector = bounded(media);
+                "media"
+            }
+            R::Supports { .. } => "supports",
+            R::LayerBlock { .. } => "layer",
+            R::Import { .. } => "import (child sheet unsupported)",
+            R::FontFace(_) => "font-face (declarations unsupported)",
+            _ => "unsupported rule kind",
+        };
+        let children = native_nested(rule).map_or(0, |r| r.len().min(u32::MAX as usize) as u32);
+        page.items.push(StyleItem::Rule(RuleInfo {
+            path: rule_path,
+            kind: kind.into(),
+            selector,
+            children,
+            declarations,
+            source,
+            truncated,
+        }));
+    }
+    page.next = (offset + (page.items.len() as u32) < page.total)
+        .then_some(offset + page.items.len() as u32);
+    Ok(())
+}
 fn connected(doc: &DocumentRead, key: NodeKey, start: Instant) -> Result<(), StyleReadError> {
     let mut at = key;
     for _ in 0..=128 {
@@ -233,11 +337,9 @@ impl StyleInspect for DocumentRead<'_> {
                         owner,
                         url,
                         disabled: self.stylesheet_disabled(owner),
-                        rules: contents
-                            .rules
-                            .read_with(&guard)
-                            .0
-                            .len()
+                        rules: self
+                            .stylesheet_rule_count(owner, &[])
+                            .unwrap_or(0)
                             .min(u32::MAX as usize) as u32,
                         truncated,
                     }));
@@ -264,6 +366,12 @@ impl StyleInspect for DocumentRead<'_> {
                     .ok_or(StyleReadError::Stale)?;
                 let g = self.doc.guard().read();
                 let contents = sheet.contents(&g);
+                if let Some(tree) = self.doc.native_trees.get(owner) {
+                    let url = contents.url_data.as_str();
+                    native_read(tree, url, query, path, offset, start, &mut page)?;
+                    BoundedCss::check(start)?;
+                    return Ok(page);
+                }
                 let mut list = contents.rules.clone();
                 let mut last = None;
                 for (i, index) in path.iter().enumerate() {

@@ -62,6 +62,8 @@ pub enum CssRule {
         selectors: String,
         block: DeclarationBlock,
         rules: Vec<CssRule>,
+        /// Where the selector starts (line from 0, column from 1), as Stylo records it.
+        location: cssparser::SourceLocation,
     },
     NestedDeclarations(DeclarationBlock),
     Media {
@@ -193,6 +195,7 @@ impl CssRule {
                 selectors,
                 block,
                 rules,
+                ..
             } => {
                 out.push_str(selectors);
                 out.push_str(" {");

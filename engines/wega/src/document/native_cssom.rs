@@ -1,9 +1,9 @@
 //! The CSSOM on the native rule tree (`wega-css-cssom`): `cssRules`, `cssText`,
 //! `insertRule()` and `deleteRule()` for each stylesheet the tree fully supports.
 //!
-//! Each sheet's tree is parsed from the same source text the native cascade receives.
-//! Edits are mirrored onto Stylo's sheet, which still drives font loading, `@import` and
-//! DevTools inspection until those move to the native model. A sheet with a rule or a media
+//! Each sheet's tree is parsed from the same source text the native cascade receives, and
+//! DevTools inspection reads it. Edits are mirrored onto Stylo's sheet, which still drives
+//! font loading and `@import` until those move to the native model. A sheet with a rule or a media
 //! query the tree does not port yet keeps the Stylo-backed CSSOM.
 use super::cssom::{CssRuleInfo, CssomError};
 use super::*;

@@ -276,3 +276,61 @@ fn native_rule_edits_match_stylo() {
         mismatches.join("\n")
     );
 }
+
+/// Every DevTools read of a sheet (rule lists at each depth, style rule declarations),
+/// walking the tree from `path`, as `{:?}` lines.
+fn devtools_reads(doc: &WegaDocument, owner: NodeKey, path: Vec<u32>, out: &mut Vec<String>) {
+    use super::inspection::DocumentRead;
+    use wega_dom::inspect::{StyleInspect, StyleItem, StyleRead};
+    let read = DocumentRead { doc, native: None };
+    let page = read.read_style(
+        &StyleRead::Rules {
+            owner,
+            path: path.clone(),
+        },
+        0,
+    );
+    out.push(format!("{path:?} {page:?}"));
+    for item in page.map(|p| p.items).unwrap_or_default() {
+        if let StyleItem::Rule(rule) = item {
+            let decls = read.read_style(
+                &StyleRead::Declarations {
+                    owner,
+                    path: rule.path.clone(),
+                },
+                0,
+            );
+            out.push(format!("{:?} {decls:?}", rule.path));
+            if rule.children > 0 {
+                devtools_reads(doc, owner, rule.path, out);
+            }
+        }
+    }
+}
+
+#[test]
+fn devtools_reads_native_tree_as_stylo() {
+    crate::document::initialize_style_parsing();
+    let mut mismatches = Vec::new();
+    let nested = [
+        "a {\n  color: red;\n  & b { margin: 0 }\n  c: d\n}\n\n  @media print {\n x, y { padding: 1px 2px } }",
+        "@layer l { @supports (display: grid) { a { display: grid } } }",
+    ];
+    for css in SHEETS.iter().chain(DESCRIPTOR_SHEETS).chain(&nested) {
+        let (mut doc, owner) = document(css);
+        if !doc.native_trees.contains_key(&owner) {
+            continue;
+        }
+        let mut ours = Vec::new();
+        devtools_reads(&doc, owner, Vec::new(), &mut ours);
+        doc.native_trees.remove(&owner);
+        let mut theirs = Vec::new();
+        devtools_reads(&doc, owner, Vec::new(), &mut theirs);
+        if ours != theirs && !IMPORT_MEDIA.contains(css) {
+            mismatches.push(format!(
+                "{css:?}:\n  native {ours:#?}\n  Stylo  {theirs:#?}"
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

@@ -478,7 +478,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleParser<'_> {
     fn parse_block(
         &mut self,
         selectors: String,
-        _: &ParserState,
+        start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), Error> {
         self.flush_declarations();
@@ -487,6 +487,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleParser<'_> {
             selectors,
             block,
             rules,
+            location: start.source_location(),
         });
         if self.nesting.is_empty() {
             self.state = State::Body;
