@@ -493,3 +493,9 @@ pub static KEYWORD_TYPES: &[KeywordType] = &[
     ("WordBreak", &[("normal", &[]), ("break-all", &[]), ("keep-all", &[]), ("break-word", &[])]),
     ("XTextScale", &[("all", &[]), ("zoom-only", &[]), ("none", &[])]),
 ];
+
+/// Properties a `@keyframes` keyframe block drops.
+pub static NOT_IN_KEYFRAMES: &[&str] = &["animation", "animation-delay", "animation-direction", "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "place-self"];
+
+/// Properties a style rule drops.
+pub static NOT_IN_STYLE_RULES: &[&str] = &[];

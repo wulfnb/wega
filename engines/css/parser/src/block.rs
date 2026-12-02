@@ -127,6 +127,30 @@ impl DeclarationBlock {
         block
     }
 
+    /// Add `property: value` as parsing a declaration list does (a later declaration
+    /// replaces an earlier one unless that one is `!important` and this is not). Returns
+    /// whether the declaration is valid, which a rule parser needs to tell a declaration
+    /// from a nested rule.
+    pub fn append(
+        &mut self,
+        property: &str,
+        value: &str,
+        important: bool,
+        engine: &dyn ValueEngine,
+    ) -> bool {
+        let valid = canonical_property(property)
+            .is_some_and(|canonical| Self::expand(&canonical, value, engine).is_some());
+        if valid {
+            self.apply(property, value, important, engine, true);
+        }
+        valid
+    }
+
+    /// Whether the block has no declarations.
+    pub fn is_empty(&self) -> bool {
+        self.declarations.is_empty()
+    }
+
     /// The longhand values for `property: value`, or `None` if invalid.
     fn expand(
         property: &str,

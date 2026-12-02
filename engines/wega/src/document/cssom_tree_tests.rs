@@ -1,0 +1,273 @@
+//! The native CSSOM rule tree (`wega-css-cssom`) against Stylo's: for every stylesheet in a
+//! corpus, each top-level rule's type and `cssText` must match, and so must the results of
+//! `insertRule()` / `deleteRule()` sequences. Selectors, media lists and container
+//! conditions are serialized by Stylo here, so this checks the tree itself.
+use super::*;
+use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
+use wega_css_native_values::NativeFirst;
+
+fn document(css: &str) -> (WegaDocument, NodeKey) {
+    let html = format!("<!doctype html><style>{css}</style>");
+    let doc = WegaDocument::from_html(&html, DocumentSetup::default());
+    let owner = doc.stylesheet_owner_nodes().next().expect("a stylesheet");
+    (doc, owner)
+}
+
+/// Stylo's top-level rules: `(type, cssText)`.
+fn stylo_rules(doc: &WegaDocument, owner: NodeKey) -> Vec<(u16, String)> {
+    let count = doc.stylesheet_rule_count(owner, &[]).unwrap_or(0);
+    (0..count)
+        .filter_map(|i| doc.stylesheet_rule_info(owner, &[i]))
+        .map(|info| (info.rule_type, info.css_text))
+        .collect()
+}
+
+/// Stylo as the serializer of selectors, media lists and container conditions.
+struct StyloParts {
+    values: NativeFirst<inline::StyloValues>,
+}
+
+impl StyloParts {
+    fn first_rule(css: &str) -> Option<String> {
+        let (doc, owner) = document(css);
+        stylo_rules(&doc, owner).into_iter().map(|r| r.1).last()
+    }
+}
+
+impl Context for StyloParts {
+    fn values(&self) -> &dyn wega_css_parser::ValueEngine {
+        &self.values
+    }
+    fn selectors(&self, text: &str, nested: bool, namespaces: &Namespaces) -> Option<String> {
+        let mut prefix = String::new();
+        if let Some(url) = &namespaces.default {
+            prefix.push_str(&format!("@namespace url({url:?});"));
+        }
+        for (p, url) in &namespaces.prefixes {
+            prefix.push_str(&format!("@namespace {p} url({url:?});"));
+        }
+        if nested {
+            let rule = Self::first_rule(&format!("{prefix} a {{ {text} {{}} }}"))?;
+            let inner = rule.strip_prefix("a {\n  ")?.strip_suffix(" { }\n}")?;
+            return Some(inner.to_owned());
+        }
+        let rule = Self::first_rule(&format!("{prefix} {text} {{}}"))?;
+        rule.strip_suffix(" { }").map(str::to_owned)
+    }
+    fn media_list(&self, text: &str) -> String {
+        Self::first_rule(&format!("@media {text} {{}}"))
+            .and_then(|r| {
+                r.strip_prefix("@media ")?
+                    .strip_suffix(" {\n}")
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default()
+    }
+    fn container_condition(&self, text: &str) -> Option<String> {
+        Self::first_rule(&format!("@container {text} {{}}")).and_then(|r| {
+            r.strip_prefix("@container ")?
+                .strip_suffix(" {\n}")
+                .map(str::to_owned)
+        })
+    }
+}
+
+const SHEETS: &[&str] = &[
+    "a { color: red }",
+    "a{color:red;background:blue}",
+    "a, b > c { margin: 1px 2px; color: red !important }",
+    "a { }",
+    "a { color: red; nope: 1; width: 10px }",
+    "@media screen { a { color: red } }",
+    "@media screen and (min-width: 100px), print { a { color: red } b { color: blue } }",
+    "@media { }",
+    "@supports (display: grid) { a { display: grid } }",
+    "@supports not (color: red) { }",
+    "@supports (a: b) or ( color : red ) { a { color: red } }",
+    "@import url(a.css);",
+    "@import 'a.css' screen;",
+    "@import url(a.css) layer;",
+    "@import url(a.css) layer(x.y) supports(display: grid) print;",
+    "@import url(a.css) supports((display: grid) and (color: red));",
+    "@namespace url(http://example.com/ns);",
+    "@namespace svg url(http://www.w3.org/2000/svg); svg|a { color: red }",
+    "@layer a;",
+    "@layer a, b.c;",
+    "@layer { a { color: red } }",
+    "@layer x { @layer y { a { color: red } } }",
+    "@layer a, b { }",
+    "@keyframes foo { from { opacity: 0 } to { opacity: 1 } }",
+    "@keyframes \"foo bar\" { 50% { color: red } }",
+    "@keyframes foo { 0%, 100% { color: red } 50% { color: blue !important; animation-name: x } }",
+    "@keyframes none { }",
+    "@-webkit-keyframes foo { 10% { width: 1px } }",
+    "@container (min-width: 100px) { a { color: red } }",
+    "@container card (width > 10px) { }",
+    "a { color: red; &:hover { color: blue } }",
+    "a { & b { color: red } color: blue }",
+    "a { > b { color: red } }",
+    "a { @media screen { color: red } }",
+    "a { color: red; @media screen { b { color: blue } } width: 1px }",
+    "a { @font-face { font-family: x } }",
+    "@media screen { @supports (color: red) { a { color: red } } }",
+    "a { color: red } @import url(a.css); b { color: blue }",
+    "@namespace url(x); @import url(a.css);",
+    "@charset \"utf-8\"; a { color: red }",
+    "@unknown foo { a { color: red } } b { color: blue }",
+    "a { color: red } } b { color: blue }",
+    "@layer a; @import url(a.css); a { color: red }",
+    "a { --x: 1px; --y: { a: b }; color: var(--x) }",
+    "a { margin: 1px; margin-top: 2px }",
+    "a { background: red; background-color: blue !important }",
+];
+
+fn tree(css: &str, cx: &StyloParts) -> StyleSheet {
+    StyleSheet::parse(css, cx)
+}
+
+fn native_rules(sheet: &StyleSheet, cx: &StyloParts) -> Vec<(u16, String)> {
+    sheet
+        .rules
+        .iter()
+        .map(|r| (r.rule_type(), r.to_css(cx)))
+        .collect()
+}
+
+fn parts(doc: &WegaDocument) -> StyloParts {
+    StyloParts {
+        values: NativeFirst(inline::StyloValues {
+            url: doc.url().clone().into(),
+        }),
+    }
+}
+
+/// Wega's Stylo loader creates `@import` sheets without their media list, so Stylo drops
+/// the media from `cssText`; the native tree keeps it, as CSSOM requires.
+const IMPORT_MEDIA: &[&str] = &[
+    "@import 'a.css' screen;",
+    "@import url(a.css) layer(x.y) supports(display: grid) print;",
+];
+
+#[test]
+fn native_rule_tree_matches_stylo() {
+    crate::document::initialize_style_parsing();
+    let mut mismatches = Vec::new();
+    for css in SHEETS {
+        let (doc, owner) = document(css);
+        let cx = parts(&doc);
+        let sheet = tree(css, &cx);
+        if sheet.is_unported() {
+            continue;
+        }
+        let (ours, theirs) = (native_rules(&sheet, &cx), stylo_rules(&doc, owner));
+        if ours != theirs && !IMPORT_MEDIA.contains(css) {
+            mismatches.push(format!("{css:?}:\n  native {ours:?}\n  Stylo  {theirs:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
+
+/// An insert (`Some(rule)`) or delete (`None`) at an index.
+type Edit = (Option<&'static str>, usize);
+
+/// Each sheet with the edits applied to it in order.
+const EDITS: &[(&str, &[Edit])] = &[
+    (
+        "a { color: red }",
+        &[(Some("b { color: blue }"), 0), (Some("c {}"), 2), (None, 1)],
+    ),
+    (
+        "a {}",
+        &[
+            (Some("b {}"), 5),
+            (None, 3),
+            (Some("not a rule"), 0),
+            (Some("a {} b {}"), 0),
+        ],
+    ),
+    (
+        "a {}",
+        &[
+            (Some("@import url(x.css);"), 1),
+            (Some("@import url(x.css);"), 0),
+        ],
+    ),
+    (
+        "@import url(x.css); a {}",
+        &[
+            (Some("@namespace url(y);"), 1),
+            (Some("@import url(z.css);"), 2),
+        ],
+    ),
+    (
+        "@namespace url(x); a {}",
+        &[(None, 0), (Some("@namespace p url(y);"), 1)],
+    ),
+    ("@namespace url(x);", &[(None, 0)]),
+    (
+        "@layer a; @import url(x.css);",
+        &[
+            (Some("@layer b;"), 1),
+            (Some("@layer c;"), 0),
+            (Some("@layer {}"), 1),
+        ],
+    ),
+    (
+        "a {}",
+        &[
+            (Some("@charset \"x\";"), 0),
+            (Some("@media print { b {} }"), 1),
+        ],
+    ),
+    (
+        "",
+        &[
+            (Some("@namespace svg url(http://www.w3.org/2000/svg);"), 0),
+            (Some("svg|a { color: red }"), 1),
+        ],
+    ),
+];
+
+#[test]
+fn native_rule_edits_match_stylo() {
+    crate::document::initialize_style_parsing();
+    let mut mismatches = Vec::new();
+    for (css, edits) in EDITS {
+        let (mut doc, owner) = document(css);
+        let cx = parts(&doc);
+        let mut sheet = tree(css, &cx);
+        for (rule, index) in edits.iter() {
+            let (ours, theirs) = match rule {
+                Some(rule) => (
+                    sheet.insert_rule(rule, *index, &cx).map(|_| ()),
+                    doc.stylesheet_insert_rule(owner, &[], rule, *index)
+                        .map(|_| ()),
+                ),
+                None => (
+                    sheet.delete_rule(*index),
+                    doc.stylesheet_delete_rule(owner, &[], *index),
+                ),
+            };
+            let ours = ours.map_err(TreeError::dom_exception_name);
+            let theirs = theirs.map_err(|e| e.dom_exception_name());
+            let (rules, stylo) = (native_rules(&sheet, &cx), stylo_rules(&doc, owner));
+            if ours != theirs || rules != stylo {
+                mismatches.push(format!(
+                    "{css:?} {rule:?}@{index}: native {ours:?} {rules:?}\n  Stylo {theirs:?} {stylo:?}"
+                ));
+                break;
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}

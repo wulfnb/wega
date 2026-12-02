@@ -703,3 +703,7 @@ fn initialize_style_parsing() {
         style_config::set_pref!("layout.container-queries.enabled", true);
     });
 }
+
+#[cfg(test)]
+#[path = "cssom_tree_tests.rs"]
+mod cssom_tree_tests;

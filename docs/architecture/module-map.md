@@ -179,6 +179,7 @@ Avoid: `dom/*`, `layout/*`, `graphics/*`, `javascript/*`, `services/*`, `adapter
 | [`layout-values`](../../engines/css/layout-values/README.md) | Display, alignment, grid, position and transform values (ported from Stylo). |
 | [`shapes`](../../engines/css/shapes/README.md) | `clip-path`, `offset-path` and `d` values as the CSSOM serializes them (ported from Stylo). |
 | [`supports`](../../engines/css/supports/README.md) | Supports conditions for `CSS.supports()`, evaluated as Stylo does. |
+| [`cssom`](../../engines/css/cssom/README.md) | The CSSOM rule tree: `cssText`, `insertRule`, `deleteRule` as Stylo serializes them. |
 | [`native-values`](../../engines/css/native-values/README.md) | `NativeFirst`: native longhand and shorthand values for CSSOM declaration blocks. |
 | [`specified`](../../engines/css/specified/README.md) | Specified values as the CSSOM serializes them (ported from Stylo); re-exports the crates above. |
 | [`parser`](../../engines/css/parser/README.md) | CSS tokenizer and stylesheet/declaration parser. |

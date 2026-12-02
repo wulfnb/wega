@@ -248,6 +248,21 @@ def main():
         entries = ", ".join(f"({rust_str(k)}, {rust_list(a)})" for k, a in enums[name])
         lines.append(f"    ({rust_str(name)}, &[{entries}]),")
     lines.append("];")
+    # Properties restricted by rule type (Stylo `rule_types_allowed`; the default allows
+    # style, keyframe and scope rules).
+    def restricted(rule):
+        names = []
+        for table in (longhands, dict(shorthands)):
+            for name, e in table.items():
+                allowed = e.get("rule_types_allowed")
+                if (servo(e) or name in NATIVE_EXTRAS) and allowed and rule not in allowed:
+                    names.append(name)
+        return sorted(set(names))
+    for rule, const, doc in [
+        ("keyframe", "NOT_IN_KEYFRAMES", "Properties a `@keyframes` keyframe block drops."),
+        ("style", "NOT_IN_STYLE_RULES", "Properties a style rule drops."),
+    ]:
+        lines += ["", f"/// {doc}", f"pub static {const}: &[&str] = {rust_list(restricted(rule))};"]
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}: {sum(l.startswith('    Longhand') for l in lines)} longhands, "

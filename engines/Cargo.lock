@@ -6875,6 +6875,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wega-css-cssom"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-parser",
+ "wega-css-specified",
+ "wega-css-supports",
+]
+
+[[package]]
 name = "wega-css-layout-values"
 version = "0.1.0"
 dependencies = [
@@ -7017,6 +7027,7 @@ dependencies = [
  "wega-adapter-blitz",
  "wega-adapter-skia",
  "wega-adapter-v8",
+ "wega-css-cssom",
  "wega-css-native-values",
  "wega-css-parser",
  "wega-css-selectors",

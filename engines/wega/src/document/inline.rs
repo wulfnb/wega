@@ -211,7 +211,7 @@ impl wega_css_supports::SupportsContext for Supports<'_> {
 /// Stylo as the [`ValueEngine`] for declaration blocks: it validates one property's value,
 /// serializes each longhand it sets, and serializes shorthands from longhand values.
 pub(super) struct StyloValues {
-    url: style::stylesheets::UrlExtraData,
+    pub(super) url: style::stylesheets::UrlExtraData,
 }
 
 impl StyloValues {

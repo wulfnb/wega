@@ -148,3 +148,38 @@ fn native_supports_matches_stylo() {
         mismatches.join("\n")
     );
 }
+
+/// `@supports` preludes serialize as Stylo serializes a `SupportsCondition`.
+#[test]
+fn native_supports_serialize_as_stylo_does() {
+    use style::stylesheets::supports_rule::SupportsCondition;
+    use style_traits::ToCss;
+    let extra = [
+        "( color : red )",
+        "(color:red)  and  (width:1px)",
+        "not ( display : grid ) ",
+        "(a /* c */ b)",
+        "foo( bar )",
+        "selector( a  >  b )",
+        "at-rule( @MEDIA )",
+        "NAMED-FEATURE(Single-Axis-Scroll-Container)",
+        "((x: y) or (z: w)) and not (q: r)",
+    ];
+    let mut mismatches = Vec::new();
+    for text in CORPUS.iter().chain(extra.iter()) {
+        let theirs = cssparser::Parser::new(text)
+            .parse_entirely(|p| SupportsCondition::parse(p))
+            .ok()
+            .map(|c| c.to_css_string());
+        let ours = wega_css_supports::Condition::parse(text).map(|c| c.to_css());
+        if ours != theirs {
+            mismatches.push(format!("{text:?}: native {ours:?}, Stylo {theirs:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
