@@ -55,11 +55,11 @@ pub fn declare_namespace(prefix: Option<&str>, url: &str) {
     });
 }
 
-fn default_namespace() -> Option<String> {
+pub(crate) fn default_namespace() -> Option<String> {
     NAMESPACES.with(|n| n.borrow().default.clone())
 }
 
-fn prefixed_namespace(prefix: &str) -> Option<String> {
+pub(crate) fn prefixed_namespace(prefix: &str) -> Option<String> {
     NAMESPACES.with(|n| n.borrow().prefixes.get(prefix).cloned())
 }
 

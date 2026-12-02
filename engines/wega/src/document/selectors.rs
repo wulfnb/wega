@@ -83,3 +83,11 @@ impl WegaDocument {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+#[path = "selector_serialize_tests.rs"]
+mod serialize_tests;
+
+#[cfg(test)]
+#[path = "selector_serialize_corpus.rs"]
+mod serialize_corpus;
