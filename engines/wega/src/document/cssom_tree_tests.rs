@@ -1,7 +1,8 @@
 //! The native CSSOM rule tree (`wega-css-cssom`) against Stylo's: for every stylesheet in a
 //! corpus, each top-level rule's type and `cssText` must match, and so must the results of
 //! `insertRule()` / `deleteRule()` sequences. Selectors, media lists and container
-//! conditions are serialized by Stylo here, so this checks the tree itself.
+//! conditions: selectors are serialized by Stylo here; media lists and container conditions
+//! natively (`wega-css-queries`).
 use super::*;
 use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
 use wega_css_native_values::NativeFirst;
@@ -55,20 +56,16 @@ impl Context for StyloParts {
         rule.strip_suffix(" { }").map(str::to_owned)
     }
     fn media_list(&self, text: &str) -> String {
-        Self::first_rule(&format!("@media {text} {{}}"))
-            .and_then(|r| {
-                r.strip_prefix("@media ")?
-                    .strip_suffix(" {\n}")
-                    .map(str::to_owned)
-            })
-            .unwrap_or_default()
+        match wega_css_queries::media_query_list(text) {
+            wega_css_queries::Specified::Parsed(css) => css.unwrap_or_default(),
+            wega_css_queries::Specified::Unported => unreachable!("unported media list {text}"),
+        }
     }
     fn container_condition(&self, text: &str) -> Option<String> {
-        Self::first_rule(&format!("@container {text} {{}}")).and_then(|r| {
-            r.strip_prefix("@container ")?
-                .strip_suffix(" {\n}")
-                .map(str::to_owned)
-        })
+        match wega_css_queries::container_condition(text) {
+            wega_css_queries::Specified::Parsed(css) => css,
+            wega_css_queries::Specified::Unported => unreachable!("unported container {text}"),
+        }
     }
 }
 
