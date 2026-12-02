@@ -281,25 +281,26 @@ fn native_rule_edits_match_stylo() {
 /// walking the tree from `path`, as `{:?}` lines.
 fn devtools_reads(doc: &WegaDocument, owner: NodeKey, path: Vec<u32>, out: &mut Vec<String>) {
     use super::inspection::DocumentRead;
-    use wega_dom::inspect::{StyleInspect, StyleItem, StyleRead};
-    let read = DocumentRead { doc, native: None };
-    let page = read.read_style(
-        &StyleRead::Rules {
-            owner,
-            path: path.clone(),
-        },
-        0,
-    );
+    use wega_dom::inspect::{StyleInspect, StyleItem, StyleRead, StyleReadError};
+    let view = DocumentRead { doc, native: None };
+    // Reads have a wall-clock budget; a loaded test machine can exceed it.
+    let read = |query: StyleRead| {
+        (0..10)
+            .map(|_| view.read_style(&query, 0))
+            .find(|page| !matches!(page, Err(StyleReadError::Timeout)))
+            .expect("a read within the budget")
+    };
+    let page = read(StyleRead::Rules {
+        owner,
+        path: path.clone(),
+    });
     out.push(format!("{path:?} {page:?}"));
     for item in page.map(|p| p.items).unwrap_or_default() {
         if let StyleItem::Rule(rule) = item {
-            let decls = read.read_style(
-                &StyleRead::Declarations {
-                    owner,
-                    path: rule.path.clone(),
-                },
-                0,
-            );
+            let decls = read(StyleRead::Declarations {
+                owner,
+                path: rule.path.clone(),
+            });
             out.push(format!("{:?} {decls:?}", rule.path));
             if rule.children > 0 {
                 devtools_reads(doc, owner, rule.path, out);

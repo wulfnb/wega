@@ -102,29 +102,40 @@ pub(crate) fn parse_font_face_rule(decls: Vec<Declaration>) -> FontFaceRule {
                 font_family = name.to_string();
             }
             "src" => {
-                for part in d.value.split(',') {
-                    let p = part.trim();
-                    let mut url = String::new();
-                    let mut format = None;
-                    if let Some(start) = p.find("url(") {
-                        let rest = &p[start + 4..];
-                        if let Some(end) = rest.find(')') {
-                            url = unquote(rest[..end].trim()).to_string();
+                let mut input = Parser::new(&d.value);
+                let _ = input.parse_comma_separated(|p| {
+                    let (mut url, mut format) = (None, None);
+                    while let Ok(token) = p.next() {
+                        match token.clone() {
+                            Token::UnquotedUrl(u) => url = Some(u.to_string()),
+                            Token::Function(name) => {
+                                let arg = p
+                                    .parse_nested_block(|p| match p.next()?.clone() {
+                                        Token::QuotedString(s) | Token::Ident(s) => {
+                                            Ok(s.to_string())
+                                        }
+                                        _ => Err(p.new_error_for_next_token::<()>()),
+                                    })
+                                    .ok();
+                                if name.eq_ignore_ascii_case("url") {
+                                    url = arg;
+                                } else if name.eq_ignore_ascii_case("format") {
+                                    format = arg;
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    if let Some(start) = p.find("format(") {
-                        let rest = &p[start + 7..];
-                        if let Some(end) = rest.find(')') {
-                            format = Some(unquote(rest[..end].trim()).to_string());
-                        }
-                    }
-                    if !url.is_empty() {
+                    if let Some(url) = url.filter(|u| !u.is_empty()) {
                         src.push(FontSourceSpec { url, format });
                     }
-                }
+                    Ok::<_, Error>(())
+                });
             }
             "font-weight" => {
-                font_weight = match d.value.trim().to_ascii_lowercase().as_str() {
+                // The start of a weight range.
+                let first = d.value.split_whitespace().next().unwrap_or_default();
+                font_weight = match first.to_ascii_lowercase().as_str() {
                     "bold" => Some(700),
                     "normal" => Some(400),
                     other => other.parse::<u16>().ok(),
@@ -534,6 +545,32 @@ mod namespace_position_tests {
         assert_eq!(
             not_div("@import url(a.css); @namespace foo url(x); foo|div { color: red }"),
             1
+        );
+    }
+}
+
+#[cfg(test)]
+mod font_face_tests {
+    #[test]
+    fn src_keeps_data_urls_and_formats() {
+        let face = &crate::stylesheet(
+            "@font-face { font-family: 'A B'; font-weight: 300 700; \
+             src: local(X), url(data:font/woff2;base64,AA,BB) format('woff2'), url(\"b.ttf\") }",
+        )
+        .font_faces[0];
+        assert_eq!(face.font_family, "A B");
+        assert_eq!(face.font_weight, Some(300));
+        let src: Vec<_> = face
+            .src
+            .iter()
+            .map(|s| (s.url.as_str(), s.format.as_deref()))
+            .collect();
+        assert_eq!(
+            src,
+            [
+                ("data:font/woff2;base64,AA,BB", Some("woff2")),
+                ("b.ttf", None)
+            ]
         );
     }
 }

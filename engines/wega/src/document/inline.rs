@@ -186,7 +186,7 @@ impl WegaDocument {
 
 /// What `CSS.supports()` asks the document: declarations validate as they would in a
 /// style attribute, and `selector()` takes one complex selector.
-struct Supports<'a>(&'a WegaDocument);
+pub(super) struct Supports<'a>(pub(super) &'a WegaDocument);
 
 impl wega_css_supports::SupportsContext for Supports<'_> {
     fn declaration(&self, property: &str, value: &str) -> bool {

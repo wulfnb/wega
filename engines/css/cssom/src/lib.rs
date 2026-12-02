@@ -317,6 +317,11 @@ impl StyleSheet {
         parser::parse_sheet(css, cx)
     }
 
+    /// The [`CssRule::Import`] rules that apply to the sheet `css`.
+    pub fn imports(css: &str, cx: &dyn Context) -> Vec<CssRule> {
+        parser::imports(css, cx)
+    }
+
     /// Whether any rule is [`CssRule::Unported`].
     pub fn is_unported(&self) -> bool {
         self.rules.iter().any(CssRule::is_unported)

@@ -75,6 +75,11 @@ pub struct WegaDocument {
     /// Native CSSOM rule trees of the sheets they fully support (`native_cssom`).
     native_trees: HashMap<NodeKey, wega_css_cssom::StyleSheet>,
     stylesheet_requests: HashMap<NodeKey, String>,
+    /// `@import`ed sheets by requested URL: `None` while fetching, then the final URL and
+    /// text (`import_pieces`).
+    imports: std::cell::RefCell<HashMap<Url, Option<(Url, String)>>>,
+    /// Font URLs already requested by `@font-face` rules.
+    font_requests: std::cell::RefCell<std::collections::HashSet<Url>>,
     stylesheet_generation: u64,
     resource_generation: u64,
     external_epoch: u64,
@@ -117,6 +122,8 @@ impl WegaDocument {
             native_sources: HashMap::new(),
             native_trees: HashMap::new(),
             stylesheet_requests: HashMap::new(),
+            imports: Default::default(),
+            font_requests: Default::default(),
             stylesheet_generation: 0,
             resource_generation: 0,
             external_epoch: 0,
@@ -486,18 +493,33 @@ impl NativeResources for WegaDocument {
             {
                 continue;
             }
-            let Some(css) = self.native_stylesheet_text(key) else {
+            let (Some(css), Some(url)) =
+                (self.native_stylesheet_text(key), self.stylesheet_url(key))
+            else {
                 continue;
             };
-            let mut sheet = wega_css_parser::StyleSheet::parse(&css);
-            self.report_dropped_css(&sheet.unsupported);
-            if let Some(media) = node.attr("media").filter(|m| !m.trim().is_empty()) {
-                let queries = wega_css_parser::parse_media_query_list(media);
-                for rule in &mut sheet.rules {
-                    rule.media.push(queries.clone());
+            let mut pieces = Vec::new();
+            self.import_pieces(&css, &url, 0, &[], &mut pieces);
+            pieces.push((css, url, Vec::new()));
+            let owner_media = node.attr("media").filter(|m| !m.trim().is_empty());
+            for (css, base, media) in pieces {
+                let mut sheet = wega_css_parser::StyleSheet::parse(&css);
+                self.report_dropped_css(&sheet.unsupported);
+                for face in &sheet.font_faces {
+                    self.fetch_font(face, &base);
                 }
+                for media in owner_media
+                    .iter()
+                    .copied()
+                    .chain(media.iter().map(String::as_str))
+                {
+                    let queries = wega_css_parser::parse_media_query_list(media);
+                    for rule in &mut sheet.rules {
+                        rule.media.push(queries.clone());
+                    }
+                }
+                sheets.push(sheet);
             }
-            sheets.push(sheet);
         }
         sheets
     }

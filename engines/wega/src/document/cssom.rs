@@ -3,11 +3,9 @@
 //! `cssRules`) backed by stylo's stylesheet objects, for sheets the native rule tree
 //! does not port. Stylesheets are identified by the `NodeKey` of their owner node.
 
-use style::shared_lock::{SharedRwLockReadGuard, ToCssWithGuard};
-use style::stylesheets::{
-    AllowImportRules, CssRule, CssRuleTypes, RulesMutateError, StylesheetInDocument,
-};
-use style_traits::{CssStringWriter, ToCss};
+use style::shared_lock::ToCssWithGuard;
+use style::stylesheets::{AllowImportRules, CssRuleTypes, RulesMutateError, StylesheetInDocument};
+use style_traits::CssStringWriter;
 
 use wega_dom::NodeKey;
 
@@ -72,14 +70,13 @@ impl WegaDocument {
         let sheet = self.nodes_to_stylesheet.get(&node_id)?;
         Some((*sheet.contents(&self.guard.read()).url_data.0).clone())
     }
-    /// Serialize the authoritative rules for the native renderer. Imported
-    /// sheets are included only after the existing authorized loader completed.
-    /// This is a rendering bridge, never a script-visible cross-origin read.
+    /// The sheet's text for the native renderer, without its imported sheets (see
+    /// `import_pieces`).
     ///
     /// The native engine gets the author's original text while the sheet is unchanged
     /// since it loaded, so rules Stylo rejects (`:has()`, unknown properties) still reach
-    /// it. Once script changes the rules, or an `@import` completes, the serialization
-    /// differs from the one recorded at load, and the serialization is used.
+    /// it. Once script changes the rules, the serialization differs from the one recorded
+    /// at load, and the serialization is used.
     pub fn native_stylesheet_text(&self, node_id: NodeKey) -> Option<String> {
         let serialized = self.serialized_stylesheet(node_id)?;
         match self.native_sources.get(&node_id) {
@@ -98,67 +95,16 @@ impl WegaDocument {
                 self.native_sources.remove(&node_id);
             }
         }
+        self.request_imports();
     }
     fn serialized_stylesheet(&self, node_id: NodeKey) -> Option<String> {
-        fn append(
-            rules: &[CssRule],
-            guard: &SharedRwLockReadGuard,
-            out: &mut String,
-            depth: usize,
-            remaining: &mut usize,
-        ) {
-            if depth > 8 {
-                return;
-            }
-            for rule in rules {
-                if *remaining == 0 || out.len() > 8 * 1024 * 1024 {
-                    break;
-                }
-                *remaining -= 1;
-                if let CssRule::Import(import) = rule {
-                    let import = import.read_with(guard);
-                    if !matches!(
-                        import.layer,
-                        style::stylesheets::import_rule::ImportLayer::None
-                    ) {
-                        continue;
-                    }
-                    let media = import
-                        .stylesheet
-                        .media(guard)
-                        .map(|m| m.to_css_string())
-                        .unwrap_or_default();
-                    if !media.is_empty() {
-                        out.push_str("@media ");
-                        out.push_str(&media);
-                        out.push('{');
-                    }
-                    append(
-                        import.stylesheet.rules(guard),
-                        guard,
-                        out,
-                        depth + 1,
-                        remaining,
-                    );
-                    if !media.is_empty() {
-                        out.push('}');
-                    }
-                } else {
-                    let _ = rule.to_css(guard, out);
-                    out.push('\n');
-                }
-            }
-        }
         let sheet = self.nodes_to_stylesheet.get(&node_id)?;
         let guard = self.guard.read();
         let mut text = String::new();
-        append(
-            sheet.contents(&guard).rules(&guard),
-            &guard,
-            &mut text,
-            0,
-            &mut 16384,
-        );
+        for rule in sheet.contents(&guard).rules(&guard) {
+            let _ = rule.to_css(&guard, &mut text);
+            text.push('\n');
+        }
         Some(text)
     }
     /// The owner nodes (`<style>` / `<link>` elements) of the document's author
@@ -263,8 +209,7 @@ impl WegaDocument {
         rules
             .write_with(&mut lock.write())
             .0
-            .insert(index, new_rule.clone());
-        self.fetch_fonts(std::iter::once(&new_rule));
+            .insert(index, new_rule);
         self.stylesheet_generation = self.stylesheet_generation.wrapping_add(1);
         Ok(index)
     }

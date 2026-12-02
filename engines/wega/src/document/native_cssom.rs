@@ -118,6 +118,24 @@ impl WegaDocument {
         rule: &str,
         index: usize,
     ) -> Result<usize, CssomError> {
+        let inserted = self.insert_rule(node_id, rule, index);
+        // Start an inserted `@font-face` download now rather than at the next style pass.
+        if inserted.is_ok()
+            && let Some(base) = self.stylesheet_url(node_id)
+        {
+            for face in &wega_css_parser::StyleSheet::parse(rule).font_faces {
+                self.fetch_font(face, &base);
+            }
+        }
+        inserted
+    }
+
+    fn insert_rule(
+        &mut self,
+        node_id: NodeKey,
+        rule: &str,
+        index: usize,
+    ) -> Result<usize, CssomError> {
         if !self.native_trees.contains_key(&node_id) {
             return self.stylo_insert_rule(node_id, rule, index);
         }

@@ -5,8 +5,7 @@ use style::{
     media_queries::MediaList,
     shared_lock::Locked,
     stylesheets::{
-        AllowImportRules, CssRule, ImportRule, Origin, Stylesheet, StylesheetInDocument,
-        StylesheetLoader as Loader, UrlExtraData,
+        AllowImportRules, ImportRule, Origin, Stylesheet, StylesheetLoader as Loader, UrlExtraData,
         import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition},
     },
     values::{CssUrl, SourceLocation},
@@ -27,7 +26,12 @@ pub(super) enum Message {
         /// The fetched text, which the native style engine parses itself.
         source: String,
     },
-    Import(StyleArc<Locked<ImportRule>>, StyleArc<Stylesheet>),
+    /// An `@import`ed sheet's text, by its requested URL, with its final URL.
+    Import {
+        requested: Url,
+        final_url: Url,
+        text: String,
+    },
     Image(Url, Image),
     Font(Bytes, FontOverrides),
 }
@@ -49,83 +53,27 @@ fn request(url: Url, signal: Option<&AbortSignal>, destination: &'static str) ->
 pub(super) struct StylesheetLoader {
     tx: mpsc::Sender<Message>,
     doc_id: usize,
-    net: Option<Arc<dyn NetProvider>>,
     signal: Option<AbortSignal>,
-    depth: usize,
 }
+/// Stylo's sheets keep `@import` rules for the CSSOM only: the document fetches imported
+/// sheets itself (`import_pieces`).
 impl Loader for StylesheetLoader {
     fn request_stylesheet(
         &self,
         url: CssUrl,
         location: SourceLocation,
         lock: &SharedRwLock,
-        media: StyleArc<Locked<MediaList>>,
+        _: StyleArc<Locked<MediaList>>,
         supports: Option<ImportSupportsCondition>,
         layer: ImportLayer,
     ) -> StyleArc<Locked<ImportRule>> {
-        if self.depth >= 8 || !supports.as_ref().is_none_or(|s| s.enabled) {
-            return StyleArc::new(lock.wrap(ImportRule {
-                url,
-                stylesheet: ImportSheet::new_refused(),
-                supports,
-                layer,
-                source_location: location,
-            }));
-        }
-        let Some(resolved) = url.url().map(|u| u.as_ref().clone()) else {
-            return StyleArc::new(lock.wrap(ImportRule {
-                url,
-                stylesheet: ImportSheet::new_refused(),
-                supports,
-                layer,
-                source_location: location,
-            }));
-        };
-        let import = StyleArc::new(lock.wrap(ImportRule {
+        StyleArc::new(lock.wrap(ImportRule {
             url,
             stylesheet: ImportSheet::new_pending(),
             supports,
             layer,
             source_location: location,
-        }));
-        if let Some(net) = &self.net {
-            let loader = Self {
-                depth: self.depth + 1,
-                ..self.clone()
-            };
-            let lock = lock.clone();
-            let target = import.clone();
-            let fallback = resolved.clone();
-            net.fetch(
-                self.doc_id,
-                request(resolved, self.signal.as_ref(), "style"),
-                Box::new(Handler(move |final_url: String, bytes: Bytes| {
-                    if loader.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                        return;
-                    }
-                    let Ok(css) = std::str::from_utf8(&bytes) else {
-                        return;
-                    };
-                    let base = Url::parse(&final_url).unwrap_or(fallback);
-                    let sheet = StyleArc::new(Stylesheet::from_str(
-                        css,
-                        base.into(),
-                        Origin::Author,
-                        media,
-                        lock.clone(),
-                        Some(&loader),
-                        Some(&CssReporter),
-                        QuirksMode::NoQuirks,
-                        AllowImportRules::Yes,
-                    ));
-                    let guard = lock.read();
-                    fetch_fonts(sheet.contents(&guard).rules(&guard).iter(), &loader, &guard);
-                    drop(guard);
-                    let _ = loader.tx.send(Message::Import(target, sheet));
-                })),
-            );
-        }
-        import
+        }))
     }
 }
 pub(super) struct CssReporter;
@@ -146,13 +94,101 @@ impl WegaDocument {
         StylesheetLoader {
             tx: self.tx.clone(),
             doc_id: self.root().as_u64() as usize,
-            net: self.net.clone(),
             signal: self.signal.clone(),
-            depth: 0,
         }
     }
-    pub(super) fn fetch_fonts<'a>(&self, rules: impl Iterator<Item = &'a CssRule>) {
-        fetch_fonts(rules, &self.loader(), &self.guard.read());
+    /// A stylesheet's pieces for the native cascade: each imported sheet it applies
+    /// (depth first, as `(text, base URL, media lists)`), requesting those not fetched yet.
+    pub(super) fn import_pieces(
+        &self,
+        text: &str,
+        base: &Url,
+        depth: usize,
+        media: &[String],
+        out: &mut Vec<(String, Url, Vec<String>)>,
+    ) {
+        if depth >= 8 {
+            return;
+        }
+        let cx = self.native_context();
+        for import in wega_css_cssom::StyleSheet::imports(text, &cx) {
+            let wega_css_cssom::CssRule::Import {
+                url,
+                layer,
+                supports,
+                media: import_media,
+            } = import
+            else {
+                continue;
+            };
+            // ponytail: layered imports are skipped, as before; cascade layers for imported
+            // sheets need the native cascade to take a layer per sheet.
+            if layer != wega_css_cssom::ImportLayer::None
+                || supports.is_some_and(|c| !c.eval(&super::inline::Supports(self)))
+            {
+                continue;
+            }
+            let Ok(url) = base.join(&url) else { continue };
+            let loaded = self.imports.borrow().get(&url).cloned();
+            match loaded {
+                Some(Some((final_url, child))) => {
+                    let mut media = media.to_vec();
+                    media.extend((!import_media.is_empty()).then_some(import_media));
+                    self.import_pieces(&child, &final_url, depth + 1, &media, out);
+                    out.push((child, final_url, media));
+                }
+                Some(None) => {}
+                None => self.fetch_import(url),
+            }
+        }
+    }
+    fn fetch_import(&self, requested: Url) {
+        self.imports.borrow_mut().insert(requested.clone(), None);
+        let Some(net) = &self.net else { return };
+        let loader = self.loader();
+        net.fetch(
+            loader.doc_id,
+            request(requested.clone(), self.signal.as_ref(), "style"),
+            Box::new(Handler(move |final_url: String, bytes: Bytes| {
+                if loader.signal.as_ref().is_some_and(AbortSignal::aborted) {
+                    return;
+                }
+                let Ok(text) = String::from_utf8(bytes.to_vec()) else {
+                    return;
+                };
+                let final_url = Url::parse(&final_url).unwrap_or_else(|_| requested.clone());
+                // ponytail: Stylo parses the sheet only to report its CSS errors, as it does
+                // for every other sheet; native diagnostics replace this with Stylo.
+                let lock = SharedRwLock::new();
+                Stylesheet::from_str(
+                    &text,
+                    final_url.clone().into(),
+                    Origin::Author,
+                    StyleArc::new(lock.wrap(MediaList::empty())),
+                    lock,
+                    None,
+                    Some(&CssReporter),
+                    QuirksMode::NoQuirks,
+                    AllowImportRules::Yes,
+                );
+                let _ = loader.tx.send(Message::Import {
+                    requested,
+                    final_url,
+                    text,
+                });
+            })),
+        );
+    }
+    /// Request the imported sheets of every stylesheet that are not fetched yet.
+    pub(super) fn request_imports(&self) {
+        for key in self.stylesheet_owner_nodes() {
+            let (Some(text), Some(url)) =
+                (self.native_stylesheet_text(key), self.stylesheet_url(key))
+            else {
+                continue;
+            };
+            self.import_pieces(&text, &url, 0, &[], &mut Vec::new());
+        }
     }
     pub(super) fn refresh_style(&mut self, key: NodeKey) {
         if !self
@@ -183,14 +219,6 @@ impl WegaDocument {
             QuirksMode::NoQuirks,
             AllowImportRules::Yes,
         );
-        {
-            let guard = self.guard.read();
-            fetch_fonts(
-                sheet.contents(&guard).rules(&guard).iter(),
-                &self.loader(),
-                &guard,
-            );
-        }
         self.nodes_to_stylesheet
             .insert(key, DocumentStyleSheet(StyleArc::new(sheet)));
         self.stylesheet_generation = self.stylesheet_generation.wrapping_add(1);
@@ -354,21 +382,19 @@ impl WegaDocument {
                     {
                         continue;
                     }
-                    {
-                        let guard = self.guard.read();
-                        fetch_fonts(
-                            sheet.contents(&guard).rules(&guard).iter(),
-                            &self.loader(),
-                            &guard,
-                        );
-                    }
                     self.nodes_to_stylesheet.insert(key, sheet);
                     self.stylesheet_generation = self.stylesheet_generation.wrapping_add(1);
                     self.record_native_source(key, source);
                 }
-                Message::Import(import, sheet) => {
-                    import.write_with(&mut self.guard.write()).stylesheet =
-                        ImportSheet::Sheet(sheet);
+                Message::Import {
+                    requested,
+                    final_url,
+                    text,
+                } => {
+                    self.imports
+                        .borrow_mut()
+                        .insert(requested, Some((final_url, text)));
+                    self.request_imports();
                 }
                 Message::Image(url, image) => {
                     self.images.insert(url, Some(image));
@@ -474,115 +500,91 @@ pub(super) struct FontOverrides {
     weight: Option<f32>,
     style: Option<parley::fontique::FontStyle>,
 }
-fn fetch_fonts<'a>(
-    rules: impl Iterator<Item = &'a CssRule>,
-    loader: &StylesheetLoader,
-    guard: &style::shared_lock::SharedRwLockReadGuard,
-) {
-    use style::font_face::{
-        FontFaceSourceFormat, FontFaceSourceFormatKeyword as Format, FontStyleRange, Source,
-    };
-    let Some(net) = &loader.net else {
-        return;
-    };
-    for rule in rules {
-        let CssRule::FontFace(rule) = rule else {
-            continue;
-        };
-        let descriptor = &rule.read_with(guard).descriptors;
-        let Some(family) = &descriptor.font_family else {
-            continue;
-        };
-        let Some(sources) = &descriptor.src else {
-            continue;
-        };
-        let overrides = FontOverrides {
-            family_name: Some(family.name.to_string()),
-            weight: descriptor
-                .font_weight
-                .as_ref()
-                .and_then(|r| r.0.compute().map(|w| w.value())),
-            style: descriptor.font_style.as_ref().map(|style| match style {
-                FontStyleRange::Italic => parley::fontique::FontStyle::Italic,
-                FontStyleRange::Oblique(min, max) => {
-                    let angle = min.degrees();
-                    if angle.is_none_or(|a| a == 0.0) && max.degrees().is_none_or(|a| a == 0.0) {
-                        parley::fontique::FontStyle::Normal
-                    } else {
-                        parley::fontique::FontStyle::Oblique(angle)
-                    }
-                }
-            }),
-        };
-        let source = sources.0.iter().find_map(|source| {
-            let Source::Url(source) = source else {
-                return None;
-            };
-            let mut format = match &source.format_hint {
-                Some(FontFaceSourceFormat::Keyword(format)) => *format,
-                Some(FontFaceSourceFormat::String(format)) => match format.as_str() {
-                    "woff2" => Format::Woff2,
-                    "ttf" => Format::Truetype,
-                    "otf" => Format::Opentype,
-                    _ => Format::None,
-                },
-                _ => Format::None,
-            };
-            if format == Format::None
-                && let Some((_, extension)) = source.url.as_str().rsplit_once('.')
-            {
-                format = match extension {
-                    "woff2" => Format::Woff2,
-                    "woff" => Format::Woff,
-                    "ttf" => Format::Truetype,
-                    "otf" => Format::Opentype,
-                    "svg" => Format::Svg,
-                    "eot" => Format::EmbeddedOpentype,
-                    _ => Format::None,
-                };
-            }
-            if matches!(format, Format::Svg | Format::EmbeddedOpentype) {
-                return None;
-            }
-            Some((source.url.url()?.as_ref().clone(), format))
-        });
-        if let Some((url, format)) = source {
-            let loader = loader.clone();
-            net.fetch(
-                loader.doc_id,
-                request(url, loader.signal.as_ref(), "font"),
-                Box::new(Handler(move |_: String, mut bytes: Bytes| {
-                    if loader.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                        return;
-                    }
-                    let format = if format == Format::None {
-                        match bytes.get(..4) {
-                            Some(b"wOFF") => Format::Woff,
-                            Some(b"wOF2") => Format::Woff2,
-                            Some(b"OTTO") => Format::Opentype,
-                            Some(b"\0\x01\0\0" | b"true") => Format::Truetype,
-                            _ => Format::None,
-                        }
-                    } else {
-                        format
-                    };
-                    match format {
-                        Format::Woff => {
-                            if let Ok(decoded) = wuff::decompress_woff1(&bytes) {
-                                bytes = Bytes::from(decoded);
-                            }
-                        }
-                        Format::Woff2 => {
-                            if let Ok(decoded) = wuff::decompress_woff2(&bytes) {
-                                bytes = Bytes::from(decoded);
-                            }
-                        }
-                        Format::None => return,
-                        _ => {}
-                    }
-                    let _ = loader.tx.send(Message::Font(bytes, overrides));
-                })),
-            );
+impl WegaDocument {
+    /// Download an `@font-face`'s first source in a supported format, once per URL, and
+    /// register it with the font context under the rule's family, weight and style.
+    pub(super) fn fetch_font(&self, face: &wega_css_parser::FontFaceRule, base: &Url) {
+        use parley::fontique::FontStyle;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Format {
+            None,
+            Woff,
+            Woff2,
+            Other,
         }
+        let Some(net) = &self.net else { return };
+        if face.font_family.is_empty() {
+            return;
+        }
+        let format_of = |name: &str| match name.to_ascii_lowercase().as_str() {
+            "woff2" => Some(Format::Woff2),
+            "woff" => Some(Format::Woff),
+            "truetype" | "ttf" | "opentype" | "otf" | "collection" => Some(Format::Other),
+            "svg" | "embedded-opentype" | "eot" => None,
+            _ => Some(Format::None),
+        };
+        let source = face.src.iter().find_map(|source| {
+            let mut format = format_of(source.format.as_deref().unwrap_or(""))?;
+            if format == Format::None
+                && let Some((_, extension)) = source.url.rsplit_once('.')
+            {
+                format = format_of(extension)?;
+            }
+            Some((base.join(&source.url).ok()?, format))
+        });
+        let Some((url, format)) = source else { return };
+        if !self.font_requests.borrow_mut().insert(url.clone()) {
+            return;
+        }
+        let style = face.font_style.as_deref().and_then(|style| {
+            let mut words = style.split_whitespace();
+            let angle =
+                |w: Option<&str>| w.and_then(|a| a.strip_suffix("deg")?.parse::<f32>().ok());
+            match words.next()?.to_ascii_lowercase().as_str() {
+                "italic" => Some(FontStyle::Italic),
+                "normal" => Some(FontStyle::Normal),
+                "oblique" => {
+                    let min = angle(words.next()).unwrap_or(14.0);
+                    let max = angle(words.next()).unwrap_or(min);
+                    Some(if min == 0.0 && max == 0.0 {
+                        FontStyle::Normal
+                    } else {
+                        FontStyle::Oblique(Some(min))
+                    })
+                }
+                _ => None,
+            }
+        });
+        let overrides = FontOverrides {
+            family_name: Some(face.font_family.clone()),
+            weight: face.font_weight.map(f32::from),
+            style,
+        };
+        let loader = self.loader();
+        net.fetch(
+            loader.doc_id,
+            request(url, loader.signal.as_ref(), "font"),
+            Box::new(Handler(move |_: String, mut bytes: Bytes| {
+                if loader.signal.as_ref().is_some_and(AbortSignal::aborted) {
+                    return;
+                }
+                let format = match (format, bytes.get(..4)) {
+                    (Format::None, Some(b"wOFF")) => Format::Woff,
+                    (Format::None, Some(b"wOF2")) => Format::Woff2,
+                    (Format::None, Some(b"OTTO" | b"\0\x01\0\0" | b"true")) => Format::Other,
+                    (format, _) => format,
+                };
+                let decoded = match format {
+                    Format::Woff => wuff::decompress_woff1(&bytes).ok(),
+                    Format::Woff2 => wuff::decompress_woff2(&bytes).ok(),
+                    Format::None => return,
+                    Format::Other => None,
+                };
+                if let Some(decoded) = decoded {
+                    bytes = Bytes::from(decoded);
+                }
+                let _ = loader.tx.send(Message::Font(bytes, overrides));
+            })),
+        );
     }
 }

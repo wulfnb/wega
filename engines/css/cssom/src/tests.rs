@@ -111,3 +111,23 @@ fn font_feature_values() {
         ["@font-feature-values A, \"B c\" {\n@swash {\ny: 3;\n}\n@styleset {\nx: 1 2;\n}\n}"]
     );
 }
+
+#[test]
+fn imports_stop_at_the_first_other_rule() {
+    let urls = |css| -> Vec<String> {
+        StyleSheet::imports(css, &Echo)
+            .into_iter()
+            .filter_map(|r| match r {
+                CssRule::Import { url, .. } => Some(url),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        urls("@charset 'x'; @layer a; @import 'a'; @import url(b) print;"),
+        ["a", "b"]
+    );
+    assert_eq!(urls("@import 'a'; @namespace url(n); @import 'b';"), ["a"]);
+    assert_eq!(urls("p {} @import 'a';"), Vec::<String>::new());
+    assert_eq!(urls("@bogus; @import 'a';"), ["a"]);
+}

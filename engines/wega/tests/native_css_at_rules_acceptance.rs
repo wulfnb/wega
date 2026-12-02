@@ -92,7 +92,7 @@ fn broker_imports_resolve_relative_to_redirect_and_obey_media_and_depth() {
         ),
         "/css/nested.css" => support::Reply::ok(
             "text/css",
-            "@import 'loop.css';#target{width:100px;background:blue}",
+            "@import 'loop.css';@font-face{font-family:F;src:url(f.ttf)}#target{width:100px;background:blue}",
         ),
         "/css/loop.css" => support::Reply::ok("text/css", "@import 'loop.css';"),
         _ => support::Reply::ok("text/css", "#target{width:999px}"),
@@ -112,6 +112,8 @@ fn broker_imports_resolve_relative_to_redirect_and_obey_media_and_depth() {
     assert_eq!(server.requests("/css/nested.css").len(), 1);
     assert!(server.requests("/css/loop.css").len() <= 7);
     assert!(server.requests("/nested.css").is_empty());
+    // A font in an imported sheet resolves against that sheet's URL.
+    assert_eq!(server.requests("/css/f.ttf").len(), 1);
 }
 
 #[test]

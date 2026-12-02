@@ -544,6 +544,20 @@ pub(crate) fn parse_sheet(css: &str, cx: &dyn Context) -> crate::StyleSheet {
     }
 }
 
+/// The `@import` rules a sheet applies: those before its first rule of another kind
+/// (Stylo's ordering states), without parsing the rest of the sheet.
+pub(crate) fn imports(css: &str, cx: &dyn Context) -> Vec<CssRule> {
+    let mut input = Parser::new(css);
+    let mut parser = RuleParser::new(cx, State::Start, Namespaces::default());
+    let mut sheet = StyleSheetParser::new(&mut input, &mut parser);
+    while sheet.next().is_some() && sheet.parser.state <= State::Imports {}
+    parser
+        .rules
+        .into_iter()
+        .filter(|r| matches!(r, CssRule::Import { .. }))
+        .collect()
+}
+
 /// Parse `css` as one rule for `insertRule()` at `index` of the top-level `rules` (Stylo
 /// `CssRule::parse`).
 pub(crate) fn parse_for_insert(
