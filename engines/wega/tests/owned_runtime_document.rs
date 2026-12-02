@@ -48,7 +48,7 @@ fn owned_cssom_edits_and_mutations_drive_the_existing_native_pipeline() {
     let epoch = document.borrow().mutation_epoch();
     document
         .borrow_mut()
-        .stylesheet_insert_rule(sheet, &[], "#target{width:150px}", 1)
+        .stylesheet_insert_rule(sheet, "#target{width:150px}", 1)
         .unwrap();
     assert_ne!(document.borrow().mutation_epoch(), epoch);
     native.ensure_layout();
@@ -61,7 +61,7 @@ fn owned_cssom_edits_and_mutations_drive_the_existing_native_pipeline() {
         .unwrap();
     native.ensure_layout();
     assert_eq!(native.bounding_rect(target).unwrap().width, 80.0);
-    assert_eq!(document.borrow().stylesheet_rule_count(sheet, &[]), Some(1));
+    assert_eq!(document.borrow().stylesheet_rule_count(sheet), Some(1));
     document.borrow_mut().set_stylesheet_disabled(sheet, true);
     native.ensure_layout();
     assert_ne!(native.bounding_rect(target).unwrap().width, 80.0);

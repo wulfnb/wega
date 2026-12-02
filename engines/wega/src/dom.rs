@@ -1333,24 +1333,24 @@ impl Dom {
                 }
                 match text(0) {
                     "sheetRules" => {
-                        let count = doc.stylesheet_rule_count(target, &[]).unwrap_or(0);
+                        let count = doc.stylesheet_rule_count(target).unwrap_or(0);
                         let rules: Vec<_> = (0..count).filter_map(|index| {
-                            let info = doc.stylesheet_rule_info(target, &[index])?;
+                            let info = doc.stylesheet_rule_info(target, index)?;
                             Some(json!({"cssText":info.css_text,"type":info.rule_type}))
                         }).collect();
                         json!(rules)
                     },
                     "sheetInsert" => {
-                        if doc.stylesheet_rule_count(target, &[]).unwrap_or(0) >= 16384 {
+                        if doc.stylesheet_rule_count(target).unwrap_or(0) >= 16384 {
                             return Err("QuotaExceededError: stylesheet rule budget".into());
                         }
                         let index = text(3).parse::<usize>().map_err(|_| "IndexSizeError: invalid rule index")?;
-                        json!(doc.stylesheet_insert_rule(target, &[], text(2), index)
+                        json!(doc.stylesheet_insert_rule(target, text(2), index)
                             .map_err(|e| format!("{}: insertRule",e.dom_exception_name()))?)
                     },
                     _ => {
                         let index = text(2).parse::<usize>().map_err(|_| "IndexSizeError: invalid rule index")?;
-                        doc.stylesheet_delete_rule(target, &[], index)
+                        doc.stylesheet_delete_rule(target, index)
                             .map_err(|e| format!("{}: deleteRule",e.dom_exception_name()))?;
                         Value::Null
                     }

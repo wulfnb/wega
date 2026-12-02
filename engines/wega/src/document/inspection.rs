@@ -338,7 +338,7 @@ impl StyleInspect for DocumentRead<'_> {
                         url,
                         disabled: self.stylesheet_disabled(owner),
                         rules: self
-                            .stylesheet_rule_count(owner, &[])
+                            .stylesheet_rule_count(owner)
                             .unwrap_or(0)
                             .min(u32::MAX as usize) as u32,
                         truncated,

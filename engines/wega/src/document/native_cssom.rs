@@ -8,7 +8,7 @@
 use super::cssom::{CssRuleInfo, CssomError};
 use super::*;
 use std::cell::Cell;
-use wega_css_cssom::{Context, CssRule, CssomError as TreeError, Namespaces, StyleSheet};
+use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
 use wega_css_native_values::NativeFirst;
 use wega_css_queries::Specified;
 
@@ -59,25 +59,6 @@ impl Context for NativeContext {
     }
 }
 
-fn interface(rule: &CssRule) -> &'static str {
-    match rule {
-        CssRule::Style { .. } => "CSSStyleRule",
-        CssRule::NestedDeclarations(_) => "CSSNestedDeclarations",
-        CssRule::Media { .. } => "CSSMediaRule",
-        CssRule::Supports { .. } => "CSSSupportsRule",
-        CssRule::Container { .. } => "CSSContainerRule",
-        CssRule::LayerBlock { .. } => "CSSLayerBlockRule",
-        CssRule::LayerStatement(_) => "CSSLayerStatementRule",
-        CssRule::Import { .. } => "CSSImportRule",
-        CssRule::Namespace { .. } => "CSSNamespaceRule",
-        CssRule::Keyframes { .. } => "CSSKeyframesRule",
-        CssRule::FontFace(_) => "CSSFontFaceRule",
-        CssRule::FontFeatureValues(_) => "CSSFontFeatureValuesRule",
-        CssRule::Property(_) => "CSSPropertyRule",
-        CssRule::Unported { .. } => "CSSRule",
-    }
-}
-
 fn error(error: TreeError) -> CssomError {
     match error {
         TreeError::Syntax => CssomError::Syntax,
@@ -109,50 +90,36 @@ impl WegaDocument {
         }
     }
 
-    /// `cssRules.length` of the sheet owned by `node_id` (top level, or the rule at `path`).
-    pub fn stylesheet_rule_count(&self, node_id: NodeKey, path: &[usize]) -> Option<usize> {
-        match (self.native_trees.get(&node_id), path) {
-            (Some(tree), []) => Some(tree.rules.len()),
-            _ => self.stylo_rule_count(node_id, path),
+    /// `cssRules.length` of the sheet owned by `node_id`.
+    pub fn stylesheet_rule_count(&self, node_id: NodeKey) -> Option<usize> {
+        match self.native_trees.get(&node_id) {
+            Some(tree) => Some(tree.rules.len()),
+            None => self.stylo_rule_count(node_id),
         }
     }
 
-    /// The CSSOM-visible attributes of the rule at `path`.
-    pub fn stylesheet_rule_info(&self, node_id: NodeKey, path: &[usize]) -> Option<CssRuleInfo> {
-        let (Some(tree), [index]) = (self.native_trees.get(&node_id), path) else {
-            return self.stylo_rule_info(node_id, path);
+    /// The CSSOM-visible attributes of the rule at `index`.
+    pub fn stylesheet_rule_info(&self, node_id: NodeKey, index: usize) -> Option<CssRuleInfo> {
+        let Some(tree) = self.native_trees.get(&node_id) else {
+            return self.stylo_rule_info(node_id, index);
         };
-        let rule = tree.rules.get(*index)?;
-        let cx = self.native_context();
+        let rule = tree.rules.get(index)?;
         Some(CssRuleInfo {
-            interface: interface(rule),
             rule_type: rule.rule_type(),
-            css_text: rule.to_css(&cx),
-            has_child_rules: matches!(
-                rule,
-                CssRule::Media { .. }
-                    | CssRule::Supports { .. }
-                    | CssRule::Container { .. }
-                    | CssRule::LayerBlock { .. }
-                    | CssRule::Keyframes { .. }
-                    | CssRule::Style { .. }
-            ),
-            has_style: matches!(rule, CssRule::Style { .. } | CssRule::NestedDeclarations(_)),
-            attributes: Vec::new(),
+            css_text: rule.to_css(&self.native_context()),
         })
     }
 
-    /// `insertRule(rule, index)` on the rule list at `path`; the native tree answers for the
-    /// top level of a sheet it holds, and Stylo's sheet gets the same edit.
+    /// `insertRule(rule, index)`; the native tree answers for a sheet it holds, and Stylo's
+    /// sheet gets the same edit.
     pub fn stylesheet_insert_rule(
         &mut self,
         node_id: NodeKey,
-        path: &[usize],
         rule: &str,
         index: usize,
     ) -> Result<usize, CssomError> {
-        if !path.is_empty() || !self.native_trees.contains_key(&node_id) {
-            return self.stylo_insert_rule(node_id, path, rule, index);
+        if !self.native_trees.contains_key(&node_id) {
+            return self.stylo_insert_rule(node_id, rule, index);
         }
         let cx = self.native_context();
         let tree = self.native_trees.get_mut(&node_id).expect("checked above");
@@ -161,7 +128,7 @@ impl WegaDocument {
         if native.is_err() && !unported {
             return native;
         }
-        let stylo = self.stylo_insert_rule(node_id, path, rule, index);
+        let stylo = self.stylo_insert_rule(node_id, rule, index);
         if unported || stylo.is_err() {
             // The trees disagree or the rule is not ported: Stylo's sheet answers from now on.
             self.native_trees.remove(&node_id);
@@ -170,22 +137,17 @@ impl WegaDocument {
         native
     }
 
-    /// `deleteRule(index)` on the rule list at `path`.
+    /// `deleteRule(index)`.
     pub fn stylesheet_delete_rule(
         &mut self,
         node_id: NodeKey,
-        path: &[usize],
         index: usize,
     ) -> Result<(), CssomError> {
-        let Some(tree) = self
-            .native_trees
-            .get_mut(&node_id)
-            .filter(|_| path.is_empty())
-        else {
-            return self.stylo_delete_rule(node_id, path, index);
+        let Some(tree) = self.native_trees.get_mut(&node_id) else {
+            return self.stylo_delete_rule(node_id, index);
         };
         tree.delete_rule(index).map_err(error)?;
-        let stylo = self.stylo_delete_rule(node_id, path, index);
+        let stylo = self.stylo_delete_rule(node_id, index);
         if stylo.is_err() {
             self.native_trees.remove(&node_id);
         }

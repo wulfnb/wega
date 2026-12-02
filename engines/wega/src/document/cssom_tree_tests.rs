@@ -16,9 +16,9 @@ fn document(css: &str) -> (WegaDocument, NodeKey) {
 
 /// Stylo's top-level rules: `(type, cssText)`.
 fn stylo_rules(doc: &WegaDocument, owner: NodeKey) -> Vec<(u16, String)> {
-    let count = doc.stylo_rule_count(owner, &[]).unwrap_or(0);
+    let count = doc.stylo_rule_count(owner).unwrap_or(0);
     (0..count)
-        .filter_map(|i| doc.stylo_rule_info(owner, &[i]))
+        .filter_map(|i| doc.stylo_rule_info(owner, i))
         .map(|info| (info.rule_type, info.css_text))
         .collect()
 }
@@ -251,11 +251,11 @@ fn native_rule_edits_match_stylo() {
             let (ours, theirs) = match rule {
                 Some(rule) => (
                     sheet.insert_rule(rule, *index, &cx).map(|_| ()),
-                    doc.stylo_insert_rule(owner, &[], rule, *index).map(|_| ()),
+                    doc.stylo_insert_rule(owner, rule, *index).map(|_| ()),
                 ),
                 None => (
                     sheet.delete_rule(*index),
-                    doc.stylo_delete_rule(owner, &[], *index),
+                    doc.stylo_delete_rule(owner, *index),
                 ),
             };
             let ours = ours.map_err(TreeError::dom_exception_name);
