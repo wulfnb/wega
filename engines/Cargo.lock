@@ -6884,14 +6884,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wega-css-native-values"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-layout-values",
+ "wega-css-parser",
+ "wega-css-shapes",
+ "wega-css-specified",
+]
+
+[[package]]
 name = "wega-css-parser"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-cache",
  "wega-css-selectors",
- "wega-css-shapes",
- "wega-css-specified",
  "wega-css-values",
 ]
 
@@ -7008,6 +7017,7 @@ dependencies = [
  "wega-adapter-blitz",
  "wega-adapter-skia",
  "wega-adapter-v8",
+ "wega-css-native-values",
  "wega-css-parser",
  "wega-css-selectors",
  "wega-css-supports",

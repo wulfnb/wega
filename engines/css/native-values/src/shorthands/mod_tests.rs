@@ -2,7 +2,8 @@
 //! WPT (`css/cssom/shorthand-values.html`, `css/*/parsing/*-shorthand.html`,
 //! `css/css-backgrounds/parsing/*`) unless a comment says they follow Stylo instead.
 use super::*;
-use crate::{DeclarationBlock, NativeFirst, ValueEngine};
+use crate::NativeFirst;
+use wega_css_parser::{DeclarationBlock, ValueEngine};
 
 /// A fallback that marks every value it is asked to parse.
 struct Never;
@@ -424,4 +425,32 @@ fn block_round_trips() {
     assert_eq!(css_text("gap: 1px; flex: 1"), "gap: 1px; flex: 1 1 0%;");
     assert_eq!(css_text("all: initial"), "all: initial;");
     assert_eq!(css_text("all: red"), "");
+}
+
+#[test]
+fn grid_templates() {
+    assert_eq!(
+        values("grid-template", "\"a b\" 10px [x] \"c d\" / 1fr 2fr").unwrap(),
+        ["10px [x] auto", "1fr 2fr", "\"a b\" \"c d\""]
+    );
+    assert_eq!(
+        values("grid-template", "[a] 10px / auto").unwrap(),
+        ["[a] 10px", "auto", "none"]
+    );
+    assert_eq!(values("grid-template", "[a] [b] 10px / auto"), None);
+    assert_eq!(values("grid-template", "\"a\" / repeat(2, 1fr)"), None);
+    assert_eq!(round_trip("grid-template", "none"), "none");
+    assert_eq!(
+        round_trip("grid-template", "\"a\" auto [x] / 10px"),
+        "\"a\" [x] / 10px"
+    );
+    assert_eq!(
+        values("grid", "auto-flow dense 10px / 1fr").unwrap(),
+        ["none", "1fr", "none", "10px", "auto", "dense"]
+    );
+    assert_eq!(
+        round_trip("grid", "10px / auto-flow 20px"),
+        "10px / auto-flow 20px"
+    );
+    assert_eq!(values("grid", "10px / dense"), None);
 }

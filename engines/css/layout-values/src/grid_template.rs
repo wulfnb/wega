@@ -12,10 +12,13 @@ use super::{
 use cssparser::{Parser, ToCss, Token};
 
 /// A failure while parsing: invalid, or a part not ported yet.
-enum Fail {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridFail {
     Invalid,
     Unported,
 }
+
+use GridFail as Fail;
 
 type R<T> = Result<T, Fail>;
 
@@ -101,7 +104,7 @@ fn function(part: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// A `<track-size>` and whether it is a `<fixed-size>`.
-fn track_size(part: &str) -> R<(String, bool)> {
+pub fn track_size(part: &str) -> Result<(String, bool), GridFail> {
     match function(part) {
         Some((name, args)) if name == "minmax" => {
             let [min, max] = args.as_slice() else {
@@ -125,7 +128,7 @@ fn track_size(part: &str) -> R<(String, bool)> {
 }
 
 /// `[<custom-ident>*]`, or `None` if `part` is not a bracket block.
-fn line_names(part: &str) -> Option<R<Vec<String>>> {
+pub fn line_names(part: &str) -> Option<Result<Vec<String>, GridFail>> {
     let inner = part.strip_prefix('[')?;
     let inner = inner.strip_suffix(']').unwrap_or(inner);
     let Some(words) = idents_raw(inner) else {
@@ -138,7 +141,8 @@ fn line_names(part: &str) -> Option<R<Vec<String>>> {
     Some(names.ok_or(Fail::Invalid))
 }
 
-fn names_css(names: &[String]) -> String {
+/// `[a b]`.
+pub fn names_css(names: &[String]) -> String {
     format!("[{}]", names.join(" "))
 }
 
@@ -220,12 +224,55 @@ fn repeat(args: &[String]) -> R<(String, Repeat)> {
     Ok((out, kind))
 }
 
+/// One value of a track list: its line names before it, the serialized `<track-size>` or
+/// `repeat()`, and whether it is a `repeat()`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackValue {
+    pub names: Vec<String>,
+    pub css: String,
+    pub repeat: bool,
+}
+
+/// A parsed `<track-list>` (Stylo `TrackList`): its values and the line names after the last.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackList {
+    pub values: Vec<TrackValue>,
+    pub trailing: Vec<String>,
+}
+
+impl TrackList {
+    /// Without `repeat()` (Stylo `TrackList::is_explicit`).
+    pub fn is_explicit(&self) -> bool {
+        !self.values.iter().any(|v| v.repeat)
+    }
+
+    /// Serialized as Stylo serializes a `TrackList`.
+    pub fn to_css(&self) -> String {
+        let mut out = String::new();
+        for (i, value) in self.values.iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            if !value.names.is_empty() {
+                out.push_str(&names_css(&value.names));
+                out.push(' ');
+            }
+            out.push_str(&value.css);
+        }
+        if !self.trailing.is_empty() {
+            out.push(' ');
+            out.push_str(&names_css(&self.trailing));
+        }
+        out
+    }
+}
+
 /// A `<track-list>` or `<auto-track-list>` (Stylo `TrackList`).
-fn track_list(value: &str) -> R<String> {
+pub fn track_list(value: &str) -> Result<TrackList, GridFail> {
     let parts = components(value).ok_or(Fail::Invalid)?;
     let mut parts = parts.iter().peekable();
     // Each value with the line names before it, then the final line names.
-    let mut values: Vec<(Vec<String>, String)> = Vec::new();
+    let mut values: Vec<TrackValue> = Vec::new();
     let mut current: Vec<String> = Vec::new();
     let mut auto_repeat = None;
     let mut not_fixed = false;
@@ -244,7 +291,11 @@ fn track_list(value: &str) -> R<String> {
                         return Err(Fail::Invalid);
                     }
                 }
-                values.push((std::mem::take(&mut current), size));
+                values.push(TrackValue {
+                    names: std::mem::take(&mut current),
+                    css: size,
+                    repeat: false,
+                });
                 parts.next();
                 continue;
             }
@@ -273,28 +324,20 @@ fn track_list(value: &str) -> R<String> {
             }
             Repeat::Fixed => {}
         }
-        values.push((std::mem::take(&mut current), css));
+        values.push(TrackValue {
+            names: std::mem::take(&mut current),
+            css,
+            repeat: true,
+        });
         parts.next();
     }
     if parts.next().is_some() || values.is_empty() {
         return Err(Fail::Invalid);
     }
-    let mut out = String::new();
-    for (i, (names, value)) in values.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        if !names.is_empty() {
-            out.push_str(&names_css(names));
-            out.push(' ');
-        }
-        out.push_str(value);
-    }
-    if !current.is_empty() {
-        out.push(' ');
-        out.push_str(&names_css(&current));
-    }
-    Ok(out)
+    Ok(TrackList {
+        values,
+        trailing: current,
+    })
 }
 
 /// `grid-template-rows` / `grid-template-columns`: `none` or a track list.
@@ -304,7 +347,7 @@ pub fn grid_template(value: &str) -> Specified {
     {
         return Specified::Parsed(Some("none".into()));
     }
-    into_specified(track_list(value))
+    into_specified(track_list(value).map(|list| list.to_css()))
 }
 
 /// `grid-auto-rows` / `grid-auto-columns`: one or more track sizes; a single `auto` is
@@ -318,118 +361,4 @@ pub fn implicit_tracks(value: &str) -> Specified {
     }
     let sizes: R<Vec<String>> = parts.iter().map(|p| track_size(p).map(|s| s.0)).collect();
     into_specified(sizes.map(|s| s.join(" ")))
-}
-
-/// Whitespace in a template areas string (HTML space characters).
-const SPACES: &[char] = &[' ', '\t', '\n', '\u{c}', '\r'];
-
-fn is_name_code_point(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c >= '\u{80}' || c == '_' || c == '-'
-}
-
-/// A named area being built: name, columns and rows as `[start, end)`.
-struct Area {
-    name: String,
-    columns: (u32, u32),
-    rows: (u32, u32),
-}
-
-/// One row of `grid-template-areas`, checked against the areas so far and simplified.
-fn area_row(string: &str, row: u32, areas: &mut Vec<Area>) -> Option<(String, u32)> {
-    let mut simplified = Vec::new();
-    let mut current: Option<usize> = None;
-    let mut column = 0;
-    let mut rest = string;
-    loop {
-        rest = rest.trim_start_matches(SPACES);
-        if rest.is_empty() {
-            break;
-        }
-        column += 1;
-        if rest.starts_with('.') {
-            rest = rest.trim_start_matches('.');
-            if let Some(index) = current.take()
-                && areas[index].columns.1 != column
-            {
-                return None;
-            }
-            simplified.push(".".to_owned());
-            continue;
-        }
-        if !rest.starts_with(is_name_code_point) {
-            return None;
-        }
-        let len = rest.find(|c| !is_name_code_point(c)).unwrap_or(rest.len());
-        let name = &rest[..len];
-        rest = &rest[len..];
-        simplified.push(name.to_owned());
-        if let Some(index) = current {
-            if areas[index].name == name {
-                if areas[index].rows.0 == row {
-                    areas[index].columns.1 += 1;
-                }
-                continue;
-            }
-            if areas[index].columns.1 != column {
-                return None;
-            }
-        }
-        match areas.iter().position(|a| a.name == name) {
-            Some(index) => {
-                if areas[index].columns.0 != column || areas[index].rows.1 != row {
-                    return None;
-                }
-                areas[index].rows.1 += 1;
-                current = Some(index);
-            }
-            None => {
-                areas.push(Area {
-                    name: name.to_owned(),
-                    columns: (column, column + 1),
-                    rows: (row, row + 1),
-                });
-                current = Some(areas.len() - 1);
-            }
-        }
-    }
-    if column == 0 {
-        return None;
-    }
-    if let Some(index) = current
-        && areas[index].columns.1 != column + 1
-    {
-        return None;
-    }
-    Some((simplified.join(" "), column))
-}
-
-/// `grid-template-areas`: `none` or rectangular named areas in one or more strings,
-/// serialized with each string's whitespace and runs of `.` simplified.
-pub fn grid_template_areas(value: &str) -> Specified {
-    let mut parser = Parser::new(value);
-    if parser
-        .try_parse(|p| p.expect_ident_matching("none"))
-        .is_ok()
-    {
-        return Specified::Parsed(parser.is_exhausted().then(|| "none".into()));
-    }
-    let (mut areas, mut strings, mut width) = (Vec::new(), Vec::new(), 0);
-    while let Ok(string) = parser.try_parse(|p| p.expect_string().cloned()) {
-        let row = strings.len() as u32 + 1;
-        let Some((simplified, columns)) = area_row(&string, row, &mut areas) else {
-            return Specified::Parsed(None);
-        };
-        if row == 1 {
-            width = columns;
-        } else if width != columns {
-            return Specified::Parsed(None);
-        }
-        let mut out = String::new();
-        if cssparser::serialize_string(&simplified, &mut out).is_err() {
-            return Specified::Parsed(None);
-        }
-        strings.push(out);
-    }
-    let ok = !strings.is_empty() && parser.is_exhausted();
-    Specified::Parsed(ok.then(|| strings.join(" ")))
 }

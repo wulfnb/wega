@@ -12,9 +12,8 @@ use style::{
     stylesheets::{CssRuleType, Origin},
 };
 use style_traits::{CssStringWriter, ParsingMode};
-use wega_css_parser::{
-    DeclarationBlock, NativeFirst, ValueEngine, properties_table::canonical_property,
-};
+use wega_css_native_values::NativeFirst;
+use wega_css_parser::{DeclarationBlock, ValueEngine, properties_table::canonical_property};
 use wega_dom::style::StyleError;
 impl WegaDocument {
     pub(super) fn parse_style_attr_block(&self, style_attr: &str) -> PropertyDeclarationBlock {

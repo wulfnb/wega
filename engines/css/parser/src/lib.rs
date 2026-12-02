@@ -10,12 +10,10 @@ mod generated {
     pub mod properties;
 }
 mod media;
-mod native_values;
 mod properties;
 pub mod properties_table;
 mod rules;
 mod shorthand;
-mod shorthands;
 mod stylesheet;
 mod supports;
 mod typed;
@@ -24,7 +22,6 @@ mod variables;
 pub use block::*;
 pub use declarations::*;
 pub use media::*;
-pub use native_values::NativeFirst;
 pub use properties::*;
 use rules::*;
 pub use shorthand::*;

@@ -12,6 +12,7 @@ wega-css-values = { path = "../css/values" }
 wega-css-selectors = { path = "../css/selectors" }
 wega-css-parser = { path = "../css/parser" }
 wega-css-supports = { path = "../css/supports" }
+wega-css-native-values = { path = "../css/native-values" }
 wega-style = { path = "../css/style-engine" }
 wega-layout = { path = "../layout/engine" }
 wega-display-list = { path = "../graphics/display-list" }

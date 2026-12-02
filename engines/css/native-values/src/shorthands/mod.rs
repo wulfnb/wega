@@ -13,15 +13,16 @@
 //! that is not ported yet makes the whole shorthand [`Shorthand::Unported`], so the caller
 //! falls back. Serialization works on the longhands' serialized specified values, comparing
 //! them as Stylo compares specified values.
-use crate::native_values::parse_longhand;
-use crate::properties_table::{longhand, shorthand};
+use crate::parse_longhand;
 use cssparser::{Parser, Token};
+use wega_css_parser::properties_table::{longhand, shorthand};
 use wega_css_specified::{MATH_FUNCTIONS, Specified};
 
 mod animation;
 mod border;
 mod boxes;
 mod font;
+mod grid;
 mod layers;
 mod sides;
 
@@ -64,6 +65,8 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
         (_, "place-content" | "place-self" | "place-items") => sides::place(info.longhands, value),
         (_, "grid-row" | "grid-column") => sides::grid_line_pair(value),
         (_, "grid-area") => sides::grid_area(value),
+        (_, "grid-template") => grid::grid_template_shorthand(value),
+        (_, "grid") => grid::grid(value),
         (_, "outline") => border::outline(value),
         (_, "columns") => border::columns(value),
         (_, "text-decoration") => border::text_decoration(value),
@@ -118,6 +121,8 @@ pub(crate) fn serialize_shorthand(name: &str, values: &[&str]) -> Option<Option<
         ("all", _) => None,
         (_, "border") => border::serialize_border(v),
         (_, "border-image") => Some(border::serialize_border_image(v)),
+        (_, "grid-template") => grid::serialize_template(v[0], v[1], v[2]),
+        (_, "grid") => grid::serialize_grid(v),
         (_, "border-radius") => sides::serialize_border_radius(v),
         (_, "grid-row" | "grid-column") => Some(sides::serialize_grid_line_pair(v[0], v[1])),
         (_, "grid-area") => Some(sides::serialize_grid_area(v)),

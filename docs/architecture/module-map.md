@@ -177,6 +177,9 @@ Avoid: `dom/*`, `layout/*`, `graphics/*`, `javascript/*`, `services/*`, `adapter
 | [`calc`](../../engines/css/calc/README.md) | Math functions, lengths and numbers as the CSSOM serializes them (ported from Stylo). |
 | [`color`](../../engines/css/color/README.md) | `<color>` values as the CSSOM serializes them (ported from Stylo). |
 | [`layout-values`](../../engines/css/layout-values/README.md) | Display, alignment, grid, position and transform values (ported from Stylo). |
+| [`shapes`](../../engines/css/shapes/README.md) | `clip-path`, `offset-path` and `d` values as the CSSOM serializes them (ported from Stylo). |
+| [`supports`](../../engines/css/supports/README.md) | Supports conditions for `CSS.supports()`, evaluated as Stylo does. |
+| [`native-values`](../../engines/css/native-values/README.md) | `NativeFirst`: native longhand and shorthand values for CSSOM declaration blocks. |
 | [`specified`](../../engines/css/specified/README.md) | Specified values as the CSSOM serializes them (ported from Stylo); re-exports the crates above. |
 | [`parser`](../../engines/css/parser/README.md) | CSS tokenizer and stylesheet/declaration parser. |
 | [`selectors`](../../engines/css/selectors/README.md) | CSS selector parsing and matching. |

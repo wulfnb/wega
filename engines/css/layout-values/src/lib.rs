@@ -8,6 +8,7 @@
 mod align;
 mod box_values;
 mod grid;
+mod grid_areas;
 mod grid_template;
 mod position;
 mod transform;
@@ -17,7 +18,11 @@ pub use box_values::{
     aspect_ratio, corner_shape, display, flex_wrap, line_clamp, overflow_clip_margin,
 };
 pub use grid::{grid_auto_flow, grid_line};
-pub use grid_template::{grid_template, grid_template_areas, implicit_tracks};
+pub use grid_areas::{AreaRows, grid_template_areas};
+pub use grid_template::{
+    GridFail, TrackList, TrackValue, grid_template, implicit_tracks, line_names, names_css,
+    track_list, track_size,
+};
 pub use position::{NotPorted, position, position_xy, serialize_position};
 pub use transform::{individual, rotate, scale, transform, transform_origin, translate};
 

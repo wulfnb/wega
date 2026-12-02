@@ -1,13 +1,15 @@
 //! Native property values for CSSOM declaration blocks, with a fallback [`ValueEngine`] for
-//! value types not ported yet. This module maps each longhand to its value parser in
+//! value types not ported yet. This crate maps each longhand to its value parser in
 //! `wega_css_specified` (keyword properties are handled here, from the property
 //! table); each parser validates and serializes specified values as Stylo does, so moving a
 //! type here changes no output.
-use crate::generated::properties::KEYWORD_TYPES;
-use crate::properties_table::longhand;
+#![forbid(unsafe_code)]
+
+mod shorthands;
 use crate::shorthands::{Shorthand, parse_shorthand, serialize_shorthand};
-use crate::{ValueEngine, properties_table::Longhand};
 use cssparser::Parser;
+use wega_css_parser::ValueEngine;
+use wega_css_parser::properties_table::{KEYWORD_TYPES, Longhand, longhand};
 use wega_css_specified::{self as values, Specified};
 
 /// Native values first, `fallback` for the rest.
@@ -272,7 +274,7 @@ fn keyword_enum(
 /// their canonical, unaliased form) and other names except `none` (Stylo
 /// `TransitionProperty`).
 fn transition_property(value: &str) -> Specified {
-    use crate::properties_table::canonical_property;
+    use wega_css_parser::properties_table::canonical_property;
     let mut parser = Parser::new(value);
     if parser
         .try_parse(|p| p.expect_ident_matching("none"))
