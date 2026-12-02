@@ -291,3 +291,7 @@ mod shorthand_tests;
 #[cfg(test)]
 #[path = "inline_supports_tests.rs"]
 mod supports_tests;
+
+#[cfg(test)]
+#[path = "media_queries_tests.rs"]
+mod media_queries_tests;

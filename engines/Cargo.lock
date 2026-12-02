@@ -6915,6 +6915,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wega-css-queries"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.38.0",
+ "wega-css-calc",
+ "wega-css-syntax",
+]
+
+[[package]]
 name = "wega-css-selectors"
 version = "0.1.0"
 dependencies = [
@@ -7030,6 +7039,7 @@ dependencies = [
  "wega-css-cssom",
  "wega-css-native-values",
  "wega-css-parser",
+ "wega-css-queries",
  "wega-css-selectors",
  "wega-css-supports",
  "wega-css-values",
