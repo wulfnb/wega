@@ -1,8 +1,7 @@
 //! The native CSSOM rule tree (`wega-css-cssom`) against Stylo's: for every stylesheet in a
 //! corpus, each top-level rule's type and `cssText` must match, and so must the results of
 //! `insertRule()` / `deleteRule()` sequences. Selectors, media lists and container
-//! conditions: selectors are serialized by Stylo here; media lists and container conditions
-//! natively (`wega-css-queries`).
+//! conditions, all native (`wega-css-selectors`, `wega-css-queries`).
 use super::*;
 use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
 use wega_css_native_values::NativeFirst;
@@ -23,37 +22,30 @@ fn stylo_rules(doc: &WegaDocument, owner: NodeKey) -> Vec<(u16, String)> {
         .collect()
 }
 
-/// Stylo as the serializer of selectors, media lists and container conditions.
-struct StyloParts {
+/// The native serializers of selectors, media lists and container conditions, with the
+/// engine's value engine (native values, Stylo for values not ported).
+struct NativeParts {
     values: NativeFirst<inline::StyloValues>,
 }
 
-impl StyloParts {
-    fn first_rule(css: &str) -> Option<String> {
-        let (doc, owner) = document(css);
-        stylo_rules(&doc, owner).into_iter().map(|r| r.1).last()
-    }
-}
-
-impl Context for StyloParts {
+impl Context for NativeParts {
     fn values(&self) -> &dyn wega_css_parser::ValueEngine {
         &self.values
     }
     fn selectors(&self, text: &str, nested: bool, namespaces: &Namespaces) -> Option<String> {
-        let mut prefix = String::new();
-        if let Some(url) = &namespaces.default {
-            prefix.push_str(&format!("@namespace url({url:?});"));
-        }
-        for (p, url) in &namespaces.prefixes {
-            prefix.push_str(&format!("@namespace {p} url({url:?});"));
-        }
-        if nested {
-            let rule = Self::first_rule(&format!("{prefix} a {{ {text} {{}} }}"))?;
-            let inner = rule.strip_prefix("a {\n  ")?.strip_suffix(" { }\n}")?;
-            return Some(inner.to_owned());
-        }
-        let rule = Self::first_rule(&format!("{prefix} {text} {{}}"))?;
-        rule.strip_suffix(" { }").map(str::to_owned)
+        wega_css_selectors::with_namespaces(|| {
+            if let Some(url) = &namespaces.default {
+                wega_css_selectors::declare_namespace(None, url);
+            }
+            for (prefix, url) in &namespaces.prefixes {
+                wega_css_selectors::declare_namespace(Some(prefix), url);
+            }
+            if nested {
+                wega_css_selectors::serialize_nested_selector_list(text)
+            } else {
+                wega_css_selectors::serialize_selector_list(text)
+            }
+        })
     }
     fn media_list(&self, text: &str) -> String {
         match wega_css_queries::media_query_list(text) {
@@ -118,11 +110,11 @@ const SHEETS: &[&str] = &[
     "a { background: red; background-color: blue !important }",
 ];
 
-fn tree(css: &str, cx: &StyloParts) -> StyleSheet {
+fn tree(css: &str, cx: &NativeParts) -> StyleSheet {
     StyleSheet::parse(css, cx)
 }
 
-fn native_rules(sheet: &StyleSheet, cx: &StyloParts) -> Vec<(u16, String)> {
+fn native_rules(sheet: &StyleSheet, cx: &NativeParts) -> Vec<(u16, String)> {
     sheet
         .rules
         .iter()
@@ -130,8 +122,8 @@ fn native_rules(sheet: &StyleSheet, cx: &StyloParts) -> Vec<(u16, String)> {
         .collect()
 }
 
-fn parts(doc: &WegaDocument) -> StyloParts {
-    StyloParts {
+fn parts(doc: &WegaDocument) -> NativeParts {
+    NativeParts {
         values: NativeFirst(inline::StyloValues {
             url: doc.url().clone().into(),
         }),
