@@ -6,6 +6,7 @@ mod cssom;
 mod forms;
 mod inline;
 pub(crate) mod inspection;
+mod native_cssom;
 mod resources;
 mod selectors;
 pub use cssom::{CssRuleInfo, CssomError};
@@ -71,6 +72,8 @@ pub struct WegaDocument {
     /// Original stylesheet text and its Stylo serialization at load (see
     /// `native_stylesheet_text`).
     native_sources: HashMap<NodeKey, (String, String)>,
+    /// Native CSSOM rule trees of the sheets they fully support (`native_cssom`).
+    native_trees: HashMap<NodeKey, wega_css_cssom::StyleSheet>,
     stylesheet_requests: HashMap<NodeKey, String>,
     stylesheet_generation: u64,
     resource_generation: u64,
@@ -112,6 +115,7 @@ impl WegaDocument {
             nodes_to_stylesheet: std::collections::BTreeMap::new(),
             inline_sources: HashMap::new(),
             native_sources: HashMap::new(),
+            native_trees: HashMap::new(),
             stylesheet_requests: HashMap::new(),
             stylesheet_generation: 0,
             resource_generation: 0,
@@ -291,6 +295,8 @@ impl WegaDocument {
         self.inline_sources
             .retain(|key, _| self.tree.node(*key).is_some());
         self.native_sources
+            .retain(|key, _| self.tree.node(*key).is_some());
+        self.native_trees
             .retain(|key, _| self.tree.node(*key).is_some());
         self.stylesheet_requests
             .retain(|key, _| self.tree.node(*key).is_some());

@@ -276,6 +276,7 @@ impl WegaDocument {
     }
     /// Record a sheet's original text with its serialization at load.
     pub(super) fn record_native_source(&mut self, node_id: NodeKey, source: String) {
+        self.build_native_tree(node_id, &source);
         match self.serialized_stylesheet(node_id) {
             Some(at_load) if source.len() <= 8 * 1024 * 1024 => {
                 self.native_sources.insert(node_id, (source, at_load));
@@ -452,7 +453,7 @@ impl WegaDocument {
     }
 
     /// The number of rules in the rule list at `path` (`CSSRuleList.length`)
-    pub fn stylesheet_rule_count(&self, node_id: NodeKey, path: &[usize]) -> Option<usize> {
+    pub(super) fn stylo_rule_count(&self, node_id: NodeKey, path: &[usize]) -> Option<usize> {
         let sheet = self.nodes_to_stylesheet.get(&node_id)?;
         let guard = self.guard.read();
         let list = Self::resolve_rule_list(sheet, &guard, path, |_| {})?;
@@ -463,7 +464,7 @@ impl WegaDocument {
     }
 
     /// The CSSOM-visible attributes of the rule at `path`
-    pub fn stylesheet_rule_info(&self, node_id: NodeKey, path: &[usize]) -> Option<CssRuleInfo> {
+    pub(super) fn stylo_rule_info(&self, node_id: NodeKey, path: &[usize]) -> Option<CssRuleInfo> {
         let sheet = self.nodes_to_stylesheet.get(&node_id)?;
         let guard = self.guard.read();
         let handle = Self::resolve_rule(sheet, &guard, path, |_| {})?;
@@ -499,7 +500,7 @@ impl WegaDocument {
     /// Insert a rule parsed from `rule` at `index` in the rule list at `path`
     /// (`CSSStyleSheet.insertRule` / `CSSGroupingRule.insertRule` /
     /// `CSSKeyframesRule.appendRule`). Returns the index of the inserted rule.
-    pub fn stylesheet_insert_rule(
+    pub(super) fn stylo_insert_rule(
         &mut self,
         node_id: NodeKey,
         path: &[usize],
@@ -576,7 +577,7 @@ impl WegaDocument {
     /// Remove the rule at `index` from the rule list at `path`
     /// (`CSSStyleSheet.deleteRule` / `CSSGroupingRule.deleteRule` /
     /// `CSSKeyframesRule.deleteRule`).
-    pub fn stylesheet_delete_rule(
+    pub(super) fn stylo_delete_rule(
         &mut self,
         node_id: NodeKey,
         path: &[usize],

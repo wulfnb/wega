@@ -221,6 +221,7 @@ impl WegaDocument {
                 return;
             }
             self.nodes_to_stylesheet.remove(&key);
+            self.native_trees.remove(&key);
             self.stylesheet_requests.insert(key, requested.to_string());
             if let Some(net) = &self.net {
                 let loader = self.loader();
