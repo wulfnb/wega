@@ -208,12 +208,12 @@ fn lengths_serialize_like_stylo() {
     assert_eq!(engine.parse("width", "-1px"), None);
     assert_eq!(engine.parse("padding-top", "-1%"), None);
     assert_eq!(engine.parse("border-top-width", "10%"), None);
-    // Left to the fallback: math functions, other keywords, unknown units.
-    for (p, v) in [
-        ("width", "anchor-size(width)"),
-        ("width", "fit-content"),
-        ("width", "1foo"),
-    ] {
+    assert_eq!(
+        native("width", "-MOZ-fit-content").as_deref(),
+        Some("fit-content")
+    );
+    // Left to the fallback: anchor functions, other keywords, unknown units.
+    for (p, v) in [("width", "anchor-size(width)"), ("width", "1foo")] {
         assert_eq!(one(p, v).unwrap().0, "fallback", "{p}: {v}");
     }
 }
@@ -231,12 +231,18 @@ fn image_none_and_urls() {
         Some("url(\"x.svg\")")
     );
     assert_eq!(
-        engine
-            .parse("background-image", "linear-gradient(red, blue)")
-            .unwrap()[0]
-            .0,
-        "fallback"
+        native("background-image", "linear-gradient(180deg, red, blue)").as_deref(),
+        Some("linear-gradient(red, blue)")
     );
+    for value in [
+        "image-set(url(a.png) 1x)",
+        "-webkit-gradient(linear, left top, left bottom, from(red), to(blue))",
+    ] {
+        assert_eq!(
+            engine.parse("background-image", value).unwrap()[0].0,
+            "fallback"
+        );
+    }
 }
 
 #[test]

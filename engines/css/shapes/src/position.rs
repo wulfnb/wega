@@ -44,7 +44,23 @@ pub(crate) struct Position {
     y: Component,
 }
 
+impl Component {
+    /// Stylo `PositionComponent::is_center`: `center`, or 50% from either side.
+    fn is_center(&self) -> bool {
+        match self {
+            Component::Center => true,
+            Component::Length(l) | Component::Side(_, Some(l)) => l.is_half(),
+            Component::Side(_, None) => false,
+        }
+    }
+}
+
 impl Position {
+    /// Stylo `Position::is_center`.
+    pub(crate) fn is_center(&self) -> bool {
+        self.x.is_center() && self.y.is_center()
+    }
+
     /// `ToCss for Position`: a side with an offset next to a plain length gets the other
     /// axis's start side.
     pub(crate) fn css(&self) -> String {

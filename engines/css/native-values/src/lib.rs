@@ -200,7 +200,12 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
             return list(info.list, value, |v| background_clip(v, for_background));
         }
         "BackgroundSize" | "background::BackgroundSize" => return each(background_size),
-        "Image" => return each(image),
+        "Image" => {
+            return each(|v| match image(v) {
+                Specified::Unported => wega_css_shapes::gradient(v),
+                parsed => parsed,
+            });
+        }
         "position::HorizontalPosition" => {
             return each(|v| position_component(v, ["left", "right"]));
         }

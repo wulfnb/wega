@@ -225,7 +225,10 @@ fn flex_white_space_list_style_vertical_align() {
     assert_eq!(values("flex", "auto 1 2").unwrap(), ["1", "2", "auto"]);
     assert_eq!(values("flex", "0 auto").unwrap(), ["0", "1", "auto"]);
     assert_eq!(round_trip("flex", "auto"), "1 1 auto");
-    assert!(unported("flex", "0 fit-content"));
+    assert_eq!(
+        values("flex", "0 fit-content").unwrap(),
+        ["0", "1", "fit-content"]
+    );
     // WPT `css/css-flexbox/parsing/flex-flow-shorthand.html`.
     assert_eq!(
         values("flex-flow", "nowrap column").unwrap(),
@@ -321,7 +324,11 @@ fn backgrounds() {
         round_trip("background", "border-box padding-box"),
         "border-box padding-box"
     );
-    assert!(unported("background", "linear-gradient(red, blue)"));
+    assert_eq!(
+        round_trip("background", "linear-gradient(red, blue)"),
+        "linear-gradient(red, blue)"
+    );
+    assert!(unported("background", "image-set(url(a.png) 1x)"));
     // WPT `css/css-backgrounds/parsing/background-position-valid.html`.
     let pos = |v: &str| round_trip("background-position", v);
     assert_eq!(pos("1px"), "1px center");

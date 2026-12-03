@@ -12,6 +12,7 @@ use cssparser::{
     ParseError, Parser, Token,
     color::{parse_hash_color, parse_named_color},
 };
+pub use mix::interpolation_method;
 pub use wega_css_syntax::Specified;
 use wega_css_syntax::single_token;
 

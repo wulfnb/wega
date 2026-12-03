@@ -10,9 +10,9 @@ use cssparser::{ParseError, Parser, ToCss, Token};
 /// A hue interpolation method (Stylo `HueInterpolationMethod`).
 const HUE_METHODS: &[&str] = &["shorter", "longer", "increasing", "decreasing", "specified"];
 
-/// `in <color-space> [<hue-interpolation-method> hue]?`, serialized, or `None` for the
-/// default (`in oklab`, which is omitted).
-fn parse_interpolation(input: &mut Parser) -> PResult<Option<String>> {
+/// `in <color-space> [<hue-interpolation-method> hue]?`, serialized (the `shorter` hue
+/// method, the default, is not written).
+fn interpolation(input: &mut Parser) -> PResult<String> {
     input.expect_ident_matching("in")?;
     let space =
         ColorSpace::parse(input.expect_ident()?).ok_or_else(ParseError::unexpected_token)?;
@@ -32,14 +32,23 @@ fn parse_interpolation(input: &mut Parser) -> PResult<Option<String>> {
             hue = method;
         }
     }
-    if space == ColorSpace::Oklab {
-        return Ok(None);
-    }
     let mut out = format!("in {}", space.name());
     if hue != "shorter" {
         out.push_str(&format!(" {hue} hue"));
     }
-    Ok(Some(out))
+    Ok(out)
+}
+
+/// A `<color-interpolation-method>` (Stylo `ColorInterpolationMethod::parse`), serialized,
+/// consumed only when it parses.
+pub fn interpolation_method(input: &mut Parser) -> Option<String> {
+    input.try_parse(interpolation).ok()
+}
+
+/// [`interpolation`], or `None` for the default (`in oklab`, which is omitted).
+fn parse_interpolation(input: &mut Parser) -> PResult<Option<String>> {
+    let method = interpolation(input)?;
+    Ok((method != "in oklab").then_some(method))
 }
 
 /// A percentage in [0%, 100%] (Stylo `Percentage::parse_zero_to_a_hundred`), as a unit

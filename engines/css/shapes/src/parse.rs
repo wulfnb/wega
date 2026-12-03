@@ -76,11 +76,16 @@ impl Lp {
     pub(crate) fn is_zero(&self) -> bool {
         matches!(self.key, Key::Dim(v, _) if v == 0.0)
     }
+
+    /// A literal `50%` (Stylo's `PositionComponent::is_center` test).
+    pub(crate) fn is_half(&self) -> bool {
+        matches!(&self.key, Key::Dim(v, unit) if *v == 0.5 && unit == "%")
+    }
 }
 
 /// Consumes one component (a function with its arguments, or one token) and returns the
 /// token and the component's text.
-fn component<'i>(p: &mut Parser<'i>) -> R<(Token<'i>, &'i str)> {
+pub(crate) fn component<'i>(p: &mut Parser<'i>) -> R<(Token<'i>, &'i str)> {
     let start = p.position();
     let token = p.next()?.clone();
     if let Token::Function(_) = token {
@@ -120,10 +125,24 @@ const LENGTH_UNITS: &[&str] = &[
 /// `LengthPercentage::parse` (or `NonNegativeLengthPercentage::parse` when `non_negative`).
 /// Math functions keep their expression; ranges in them are clamped only once computed.
 pub(crate) fn lp(cx: &Cx, p: &mut Parser<'_>, non_negative: bool) -> R<Lp> {
+    lp_with(cx, p, non_negative, true)
+}
+
+/// `NonNegativeLength::parse`: [`lp`] without percentages.
+pub(crate) fn non_negative_length(cx: &Cx, p: &mut Parser<'_>) -> R<Lp> {
+    lp_with(cx, p, true, false)
+}
+
+fn lp_with(cx: &Cx, p: &mut Parser<'_>, non_negative: bool, percent: bool) -> R<Lp> {
     let (token, text) = component(p)?;
+    let kind = if percent {
+        CalcKind::LengthPercentage
+    } else {
+        CalcKind::Length
+    };
     let key = match &token {
         Token::Function(name) => {
-            let css = math(cx, name, text, CalcKind::LengthPercentage)?;
+            let css = math(cx, name, text, kind)?;
             return Ok(Lp {
                 key: Key::Calc(css.clone()),
                 css,
@@ -146,10 +165,10 @@ pub(crate) fn lp(cx: &Cx, p: &mut Parser<'_>, non_negative: bool) -> R<Lp> {
             }
             Key::Dim(*value, unit)
         }
-        Token::Percentage { unit_value, .. } => Key::Dim(*unit_value, "%".into()),
+        Token::Percentage { unit_value, .. } if percent => Key::Dim(*unit_value, "%".into()),
         _ => return invalid(),
     };
-    match length_percentage(text, &[], !non_negative, true) {
+    match length_percentage(text, &[], !non_negative, percent) {
         Specified::Parsed(Some(css)) => Ok(Lp { css, key }),
         Specified::Parsed(None) => invalid(),
         Specified::Unported => cx.unported(),
@@ -161,6 +180,8 @@ pub(crate) fn lp(cx: &Cx, p: &mut Parser<'_>, non_negative: bool) -> R<Lp> {
 pub(crate) struct Angle {
     pub(crate) css: String,
     pub(crate) zero: bool,
+    /// The angle in degrees as Stylo computes it (`NoCalcAngle::degrees`), `None` for math.
+    pub(crate) degrees: Option<f32>,
 }
 
 pub(crate) fn angle(cx: &Cx, p: &mut Parser<'_>) -> R<Angle> {
@@ -169,6 +190,7 @@ pub(crate) fn angle(cx: &Cx, p: &mut Parser<'_>) -> R<Angle> {
         Token::Function(name) => Ok(Angle {
             css: math(cx, name, text, CalcKind::Angle)?,
             zero: false,
+            degrees: None,
         }),
         Token::Dimension { value, unit, .. } => {
             let unit = unit.to_ascii_lowercase();
@@ -178,9 +200,16 @@ pub(crate) fn angle(cx: &Cx, p: &mut Parser<'_>) -> R<Angle> {
             if !value.is_finite() {
                 return cx.unported();
             }
+            let degrees = match unit.as_str() {
+                "deg" => *value,
+                "rad" => value * (180.0 / std::f32::consts::PI),
+                "turn" => value * 360.0,
+                _ => value * (180.0 / 200.0),
+            };
             Ok(Angle {
                 css: format!("{}{unit}", value.to_css_string()),
                 zero: *value == 0.0,
+                degrees: Some(degrees),
             })
         }
         _ => invalid(),

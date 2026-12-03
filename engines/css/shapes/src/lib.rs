@@ -13,6 +13,7 @@
 //! port leaves to Stylo, substitution functions, unknown units), so the caller falls back.
 #![forbid(unsafe_code)]
 
+mod gradient;
 mod parse;
 mod position;
 mod properties;
@@ -20,6 +21,7 @@ mod shape_function;
 mod shapes;
 mod svg_path;
 
+pub use gradient::gradient;
 pub use properties::{clip_path, d, offset_path};
 pub use wega_css_specified::Specified;
 

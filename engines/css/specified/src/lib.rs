@@ -50,7 +50,7 @@ pub use wega_css_calc::{
     CalcKind, animation_iteration_count, border_spacing, column_count, corner_radius,
     length_or_number, length_percentage, math_function, number, opacity, svg_opacity, time,
 };
-pub use wega_css_color::{caret_color, color, color_scheme, scrollbar_color};
+pub use wega_css_color::{caret_color, color, color_scheme, interpolation_method, scrollbar_color};
 pub use wega_css_layout_values::{
     Axis, Grammar, NotPorted, alignment, aspect_ratio, corner_shape, display, flex_wrap,
     grid_auto_flow, grid_line, grid_template, grid_template_areas, implicit_tracks, individual,
