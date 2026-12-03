@@ -7,7 +7,7 @@
 
 mod shorthands;
 use crate::shorthands::{Shorthand, parse_shorthand, serialize_shorthand};
-use cssparser::Parser;
+use cssparser::{Parser, Token};
 use wega_css_parser::ValueEngine;
 use wega_css_parser::properties_table::{KEYWORD_TYPES, Longhand, longhand};
 use wega_css_specified::{self as values, Specified};
@@ -52,6 +52,16 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         return Specified::Parsed(keyword_enum(info, KEYWORD_TYPES[i].1, value));
     }
     let each = |item: fn(&str) -> Specified| list(info.list, value, item);
+    // The intrinsic sizes and their `-moz-` aliases (Stylo `parse_size_non_length`).
+    if matches!(info.value_type, "Size" | "MaxSize" | "FlexBasis")
+        && let Some(Token::Ident(word)) = single_token(value)
+    {
+        let word = word.to_ascii_lowercase();
+        let word = word.strip_prefix("-moz-").unwrap_or(&word);
+        if ["min-content", "max-content", "fit-content"].contains(&word) {
+            return Specified::Parsed(Some(word.to_owned()));
+        }
+    }
     // `(keywords handled here, negative values allowed, percentages allowed)`.
     let (words, negative, percent): (&[&str], bool, bool) = match info.value_type {
         "Margin" | "Inset" => (&["auto"], true, true),

@@ -64,6 +64,8 @@ fn has_substitution(value: &str) -> bool {
                         while p.next().is_ok() {}
                         Ok::<_, cssparser::ParseError<()>>(())
                     });
+                    // An enclosing block must be consumed for `parse_nested_block` to succeed.
+                    while p.next().is_ok() {}
                     return true;
                 }
                 Token::Function(_)
@@ -73,6 +75,7 @@ fn has_substitution(value: &str) -> bool {
                     if p.parse_nested_block(|p| Ok::<_, cssparser::ParseError<()>>(walk(p)))
                         .unwrap_or(false) =>
                 {
+                    while p.next().is_ok() {}
                     return true;
                 }
                 _ => {}
@@ -562,6 +565,19 @@ mod tests {
         assert_eq!(block.to_css(&Echo), "color: green; width: 1px;");
         assert!(block.set_property("color", "", false, &Echo));
         assert_eq!(block.to_css(&Echo), "width: 1px;");
+    }
+
+    #[test]
+    fn substitutions_at_any_depth() {
+        for value in [
+            "var(--x)",
+            "calc(var(--x) * 10)",
+            "calc(max(var(--a), 1px) * 2) 3px",
+            "1px [a env(b)] 2px",
+        ] {
+            assert!(super::has_substitution(value), "{value}");
+        }
+        assert!(!super::has_substitution("calc(1px + max(2px, 3px))"));
     }
 
     #[test]

@@ -83,6 +83,10 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
         (_, "animation") => animation::animation(value),
         (_, "font") => font::font(value),
         (_, "font-variant") => font::font_variant(value),
+        (_, "-webkit-transform") => legacy("transform", value, |v| {
+            v.to_ascii_lowercase().contains("perspective")
+        }),
+        (_, "-webkit-perspective") => legacy("perspective", value, |v| v.parse::<f32>().is_ok()),
         _ => return Shorthand::Unported,
     };
     match parsed {
@@ -98,6 +102,19 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
         }
         Err(Fail::Invalid) => Shorthand::Parsed(None),
         Err(Fail::Unported) => Shorthand::Unported,
+    }
+}
+
+/// A legacy prefixed shorthand of one longhand: the longhand's value. A value the
+/// longhand rejects stays with the fallback when `legacy_only` says the prefixed form may
+/// take it (unitless perspective lengths, which Stylo's legacy parsers allow).
+fn legacy(longhand_name: &str, value: &str, legacy_only: fn(&str) -> bool) -> Out<Vec<String>> {
+    let info = longhand(longhand_name).expect("a longhand");
+    match parse_longhand(info, value) {
+        Specified::Parsed(Some(value)) => Ok(vec![value]),
+        Specified::Parsed(None) if legacy_only(value.trim()) => Err(Fail::Unported),
+        Specified::Parsed(None) => Err(Fail::Invalid),
+        Specified::Unported => Err(Fail::Unported),
     }
 }
 
@@ -126,6 +143,7 @@ pub(crate) fn serialize_shorthand(name: &str, values: &[&str]) -> Option<Option<
         (_, "border-radius") => sides::serialize_border_radius(v),
         (_, "grid-row" | "grid-column") => Some(sides::serialize_grid_line_pair(v[0], v[1])),
         (_, "grid-area") => Some(sides::serialize_grid_area(v)),
+        (_, "-webkit-transform" | "-webkit-perspective") => Some(v[0].to_owned()),
         (_, "outline") => Some(border::serialize_outline(v)),
         (_, "columns") => Some(border::serialize_columns(v)),
         (_, "text-decoration") => Some(border::serialize_text_decoration(v)),

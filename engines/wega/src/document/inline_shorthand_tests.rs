@@ -18,6 +18,16 @@ impl ValueEngine for Unported {
 
 const CORPUS: &[&str] = &[
     "",
+    "rotate(0)",
+    "rotate(-1turn) scale(1.3,1.3)",
+    "translate(-50%,-50%)",
+    "translateX(0) translateZ(0)",
+    "perspective(500)",
+    "500",
+    "calc( 0.6rem / 2 )",
+    "calc(1px + 10%) 2px / 3px",
+    "-3",
+    "perspective(500px) rotateY(10deg)",
     "initial",
     "inherit",
     "unset",

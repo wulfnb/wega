@@ -19,6 +19,28 @@ impl ValueEngine for Unported {
 }
 
 const CORPUS: &[&str] = &[
+    // Values real sites (tests/fixtures/site_corpus) left to Stylo.
+    "0 1px 1px rgba(0,0,0,0.15)",
+    "0 4px 8px 3px rgba(60,64,67,.15),0 1px 3px rgba(60,64,67,.3)",
+    "inset 0 1px 2px rgba(0,0,0,.1)",
+    "fit-content",
+    "max-content",
+    "-webkit-fit-content",
+    "-webkit-fill-available",
+    "min-content",
+    "-moz-max-content",
+    "-MOZ-FIT-CONTENT",
+    "-moz-available",
+    "stretch",
+    "fit-content(10px)",
+    "calc( 0.6rem / 2 )",
+    "calc(1px + 10%) 2px",
+    "4px calc(2em - 1px)",
+    "linear-gradient(180deg,#4d90fe,#357ae8)",
+    "linear-gradient(to left,rgba(255,255,255,0),#ffffff 50%)",
+    "-webkit-linear-gradient(top,#f5f5f5,#f1f1f1)",
+    "-webkit-gradient(linear,left top,left bottom,from(#4d90fe),to(#357ae8))",
+    "url(\"https://example.test/a.svg\"), linear-gradient(transparent, transparent)",
     "0",
     "1",
     "-1",

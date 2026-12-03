@@ -61,7 +61,10 @@ pub fn length_percentage(value: &str, words: &[&str], negative: bool, percent: b
 /// A corner radius: one or two non-negative length-percentages; the second is written only
 /// when it differs (Stylo `BorderCornerRadius`, a `Size2D`).
 pub fn corner_radius(value: &str) -> Specified {
-    pair(value, |v| length_percentage(v, &[], false, true))
+    pair(value, |v| match length_percentage(v, &[], false, true) {
+        Specified::Unported => crate::math_function(v, crate::CalcKind::LengthPercentage),
+        parsed => parsed,
+    })
 }
 
 /// `border-spacing`: one or two non-negative lengths (Stylo `BorderSpacing`).

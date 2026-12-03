@@ -7,7 +7,9 @@
 //! `properties/shorthands.rs` (`border_radius`, `gap`, `place_*`, `grid_row`, `grid_column`,
 //! `grid_area`; MPL-2.0).
 use super::{Cursor, Fail, Out, refine, whole};
-use wega_css_specified::{components, length_percentage, single_token};
+use wega_css_specified::{
+    CalcKind, Specified, components, length_percentage, math_function, single_token,
+};
 
 /// `Rect::parse_with`: one to four values for top, right, bottom and left.
 fn parse_rect(
@@ -95,7 +97,10 @@ pub(super) fn place(longhands: &[&str], value: &str) -> Out<Vec<String>> {
 /// A corner radius length (`NonNegativeLengthPercentage`).
 fn radius(c: &mut Cursor) -> Out<Option<String>> {
     c.with(1, |text| {
-        let parsed = length_percentage(text, &[], false, true);
+        let parsed = match length_percentage(text, &[], false, true) {
+            Specified::Unported => math_function(text, CalcKind::LengthPercentage),
+            parsed => parsed,
+        };
         refine("NonNegativeLengthPercentage", text, parsed)
     })
 }
