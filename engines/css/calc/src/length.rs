@@ -47,6 +47,24 @@ pub fn length_percentage(value: &str, words: &[&str], negative: bool, percent: b
         }
         // Length-only types reject percentages.
         Token::Percentage { .. } => return Specified::Parsed(None),
+        // A math function keeps its expression; ranges are clamped only once computed.
+        Token::Function(name)
+            if wega_css_syntax::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            let kind = if percent {
+                crate::CalcKind::LengthPercentage
+            } else {
+                crate::CalcKind::Length
+            };
+            // One that is not a length may be another type the caller accepts (a number in
+            // `line-height`), which only the caller can tell: left to the fallback.
+            return match crate::math_function(value, kind) {
+                Specified::Parsed(None) => Specified::Unported,
+                parsed => parsed,
+            };
+        }
         _ => return Specified::Unported,
     };
     if !value.is_finite() {

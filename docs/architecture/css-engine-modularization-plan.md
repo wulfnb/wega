@@ -441,6 +441,22 @@ and `view()`, transform types and `var()` in `@property` initial values, `image-
 WPT `css-images`, `css-sizing`, `css-overflow`, `css-backgrounds` and `cssom`: 1,752 tests in
 common, no change.
 
+Part 4, value fallbacks in the corpus (2026-12-04): no value Stylo accepts in the corpus of
+`native_values_serialize_as_stylo_does` goes to Stylo any more, and the test now asserts it.
+Ported: math functions as whole values and inside positions, transform functions (lengths,
+factors, angles), `translate`, `scale`, `transform-origin`, `fit-content()`, dash arrays,
+`border-image-slice`/`-width`/`-outset` items (a number tried before a length, as Stylo does),
+`aspect-ratio`, `font-width`, counters, grid lines (Stylo checks `0` and `1` on literals only)
+and `line-clamp`; `-webkit-gradient()` with math (a math stop stays a `calc()` percentage and
+sorts as Stylo's comparison does); images in `content`; `image-set()`; `symbols()`; and
+`scroll()`/`view()` timelines. Still with Stylo: invalid values some parsers leave to it rather
+than reject (they must answer "invalid" before Stylo goes), math functions Stylo cannot
+simplify at parse time, math inside colors, and the `@font-face`/`@property` descriptor cases
+above. WPT `css-values`, `css-backgrounds`, `css-transforms`, `css-sizing`, `cssom`,
+`css-images`, `css-grid`, `css-lists`, `css-content`, `css-overflow` and `css-fonts`: 4,732
+tests, no change (the tests that differed between runs, script deadlines on a loaded machine,
+give the same result for both builds when rerun side by side).
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:

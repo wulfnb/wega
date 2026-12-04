@@ -120,7 +120,13 @@ pub fn font_width(value: &str) -> Specified {
         Some(Token::Percentage { unit_value, .. }) if unit_value.is_finite() => Specified::Parsed(
             (unit_value >= 0.0).then(|| format!("{}%", (unit_value * 100.0).to_css_string())),
         ),
-        Some(Token::Function(_)) => Specified::Unported,
+        Some(Token::Function(name))
+            if wega_css_syntax::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            wega_css_calc::math_function(value, wega_css_calc::CalcKind::Percentage)
+        }
         _ => Specified::Parsed(None),
     }
 }

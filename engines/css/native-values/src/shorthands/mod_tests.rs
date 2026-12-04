@@ -328,7 +328,10 @@ fn backgrounds() {
         round_trip("background", "linear-gradient(red, blue)"),
         "linear-gradient(red, blue)"
     );
-    assert!(unported("background", "image-set(url(a.png) 1x)"));
+    assert_eq!(
+        round_trip("background", "image-set(url(a.png) 1x)"),
+        "image-set(url(\"a.png\") 1x)"
+    );
     // WPT `css/css-backgrounds/parsing/background-position-valid.html`.
     let pos = |v: &str| round_trip("background-position", v);
     assert_eq!(pos("1px"), "1px center");

@@ -3,7 +3,7 @@
 //!
 //! Ported from Stylo `values/specified/position.rs` (`Position::parse_three_value_quirky`,
 //! `ToCss for Position`, MPL-2.0): the same alternatives tried in the same order.
-use super::{MATH_FUNCTIONS, Specified, components, length_percentage};
+use super::{CalcKind, MATH_FUNCTIONS, Specified, components, length_percentage, math_function};
 
 #[derive(Clone, PartialEq)]
 enum Component {
@@ -166,7 +166,11 @@ pub fn position_xy(value: &str, three_value: bool) -> Result<Option<(String, Str
             Some(Token::Function(name))
                 if MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) =>
             {
-                return Err(NotPorted);
+                match math_function(part, CalcKind::LengthPercentage) {
+                    Specified::Parsed(Some(l)) => Part::Length(l),
+                    Specified::Parsed(None) => Part::Other,
+                    Specified::Unported => return Err(NotPorted),
+                }
             }
             Some(Token::Dimension { .. } | Token::Percentage { .. } | Token::Number { .. }) => {
                 match length_percentage(part, &[], true, true) {

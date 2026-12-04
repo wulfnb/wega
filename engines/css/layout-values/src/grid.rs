@@ -8,16 +8,43 @@ use cssparser::Token;
 /// <custom-ident> ] ]`, serialized as Stylo does (`span 1 a` is `span a`).
 pub fn grid_line(value: &str) -> Specified {
     let mut parser = cssparser::Parser::new(value);
+    // Each token, and the serialization of each integer math function.
     let mut tokens = Vec::new();
-    while let Ok(token) = parser.next() {
-        tokens.push(token.clone());
+    let mut math = Vec::new();
+    loop {
+        let start = parser.position();
+        let Ok(token) = parser.next().cloned() else {
+            break;
+        };
+        if let Token::Function(name) = &token {
+            if !wega_css_syntax::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f))
+            {
+                return Specified::Parsed(None);
+            }
+            let _ = parser.parse_nested_block(|p| {
+                while p.next().is_ok() {}
+                Ok::<_, cssparser::ParseError<()>>(())
+            });
+            match wega_css_calc::math_function(
+                parser.slice_from(start),
+                wega_css_calc::CalcKind::Integer,
+            ) {
+                // Stylo's checks for 0 and 1 (`Integer::get`) see literals only.
+                Specified::Parsed(Some(css)) => math.push((css, None)),
+                other => return other,
+            }
+        }
+        tokens.push(token);
     }
+    let mut math = math.into_iter();
     if let [Token::Ident(i)] = tokens.as_slice()
         && i.eq_ignore_ascii_case("auto")
     {
         return Specified::Parsed(Some("auto".into()));
     }
-    let (mut span, mut line, mut ident) = (false, None::<i32>, None::<String>);
+    let (mut span, mut line, mut ident) = (false, None::<(String, Option<i32>)>, None::<String>);
     let mut value_before_span = false;
     for token in &tokens {
         match token {
@@ -29,12 +56,19 @@ pub fn grid_line(value: &str) -> Specified {
                 span = true;
             }
             Token::Number {
-                int_value: Some(n), ..
-            } => {
-                if value_before_span || line.is_some() || *n == 0 {
+                int_value: Some(_), ..
+            }
+            | Token::Function(_) => {
+                let (css, n) = match token {
+                    Token::Number {
+                        int_value: Some(n), ..
+                    } => (n.to_string(), Some(*n)),
+                    _ => math.next().expect("one per math function"),
+                };
+                if value_before_span || line.is_some() || n == Some(0) {
                     return Specified::Parsed(None);
                 }
-                line = Some(*n);
+                line = Some((css, n));
             }
             Token::Ident(i) => {
                 if value_before_span || ident.is_some() {
@@ -45,26 +79,25 @@ pub fn grid_line(value: &str) -> Specified {
                     None => return Specified::Parsed(None),
                 }
             }
-            Token::Function(_) => return Specified::Unported,
             _ => return Specified::Parsed(None),
         }
     }
     if tokens.len() > 3 || (line.is_none() && ident.is_none()) {
         return Specified::Parsed(None);
     }
-    if span && line.is_some_and(|n| n < 1) {
+    if span && line.as_ref().is_some_and(|(_, n)| n.is_some_and(|n| n < 1)) {
         return Specified::Parsed(None);
     }
     let mut out = Vec::new();
     if span {
         out.push("span".to_owned());
-        if let Some(n) = line
-            && !(n == 1 && ident.is_some())
+        if let Some((css, n)) = line
+            && !(n == Some(1) && ident.is_some())
         {
-            out.push(n.to_string());
+            out.push(css);
         }
-    } else if let Some(n) = line {
-        out.push(n.to_string());
+    } else if let Some((css, _)) = line {
+        out.push(css);
     }
     out.extend(ident);
     Specified::Parsed(Some(out.join(" ")))

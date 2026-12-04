@@ -4,11 +4,11 @@
 //!
 //! Ported from Stylo `values/specified/image.rs` (`Gradient::parse_webkit_gradient_argument`,
 //! `parse_webkit_gradient_stops`) and the gradient serialization of
-//! `values/generics/image.rs`, MPL-2.0. Math functions in numbers are left to the fallback.
+//! `values/generics/image.rs`, MPL-2.0.
 use crate::parse::{Cx, R, invalid, number, word};
 use cssparser::{Parser, Token};
 use std::cmp::Ordering;
-use wega_css_specified::{MATH_FUNCTIONS, Specified, color};
+use wega_css_specified::{CalcKind, MATH_FUNCTIONS, Specified, color, math_function};
 
 /// One coordinate of a point (Stylo's `Component`).
 #[derive(Clone, Copy)]
@@ -17,6 +17,10 @@ enum Component {
     Number(f32),
     /// A fraction.
     Percentage(f32),
+    /// A math function resolving to a number (resolved, but a stop keeps it as a `calc()`).
+    CalcNumber(f32),
+    /// A math function resolving to a fraction, serialized as `calc()` of its percentage.
+    CalcPercentage(f32),
     Side(&'static str, bool),
 }
 
@@ -25,8 +29,8 @@ impl Component {
     fn key(self) -> (bool, f32) {
         match self {
             Component::Center => (true, 0.5),
-            Component::Number(n) => (false, n),
-            Component::Percentage(p) => (true, p),
+            Component::Number(n) | Component::CalcNumber(n) => (false, n),
+            Component::Percentage(p) | Component::CalcPercentage(p) => (true, p),
             Component::Side(_, end) => (true, if end { 1.0 } else { 0.0 }),
         }
     }
@@ -43,8 +47,9 @@ impl Component {
     fn css(self) -> String {
         match self {
             Component::Center => "center".into(),
-            Component::Number(n) => format!("{}px", number(n)),
+            Component::Number(n) | Component::CalcNumber(n) => format!("{}px", number(n)),
             Component::Percentage(p) => format!("{}%", number(p * 100.0)),
+            Component::CalcPercentage(p) => format!("calc({}%)", number(p * 100.0)),
             Component::Side(side, _) => side.into(),
         }
     }
@@ -63,11 +68,32 @@ fn is_math(name: &str) -> bool {
 }
 
 /// A `<number>` or `<percentage>` (a fraction for a percentage).
+/// A math function counts as its value (Stylo takes `NumberOrPercentage::get`); one that does
+/// not simplify to a single value is left to the fallback.
 fn number_or_percentage(cx: &Cx, p: &mut Parser<'_>) -> R<Component> {
+    let start = p.position();
     match p.next()?.clone() {
         Token::Number { value, .. } => Ok(Component::Number(value)),
         Token::Percentage { unit_value, .. } => Ok(Component::Percentage(unit_value)),
-        Token::Function(name) if is_math(&name) => cx.unported(),
+        Token::Function(name) if is_math(&name) => {
+            p.parse_nested_block(|p| {
+                while p.next().is_ok() {}
+                Ok(())
+            })?;
+            let css = match math_function(p.slice_from(start), CalcKind::NumberPercentage) {
+                Specified::Parsed(Some(css)) => css,
+                Specified::Parsed(None) => return invalid(),
+                Specified::Unported => return cx.unported(),
+            };
+            let inner = css.strip_prefix("calc(").and_then(|c| c.strip_suffix(')'));
+            match inner {
+                Some(i) if let Some(Ok(p)) = i.strip_suffix('%').map(str::parse::<f32>) => {
+                    Ok(Component::CalcPercentage(p / 100.0))
+                }
+                Some(i) if let Ok(n) = i.parse::<f32>() => Ok(Component::CalcNumber(n)),
+                _ => cx.unported(),
+            }
+        }
         _ => invalid(),
     }
 }
@@ -117,7 +143,7 @@ fn direction(
 /// A non-negative `<number>` (a radius).
 fn radius(cx: &Cx, p: &mut Parser<'_>) -> R<f32> {
     match number_or_percentage(cx, p)? {
-        Component::Number(n) if n >= 0.0 => Ok(n),
+        Component::Number(n) | Component::CalcNumber(n) if n >= 0.0 => Ok(n),
         _ => invalid(),
     }
 }
@@ -125,7 +151,8 @@ fn radius(cx: &Cx, p: &mut Parser<'_>) -> R<f32> {
 /// `, from(<color>) | to(<color>) | color-stop(<number> | <percentage>, <color>)`…, sorted
 /// by position and serialized; `reverse` mirrors the positions (a shrinking radial).
 fn stops(cx: &Cx, p: &mut Parser<'_>, reverse: bool) -> R<Vec<String>> {
-    let mut items: Vec<(String, f32)> = p
+    // Each stop's color, position (a fraction) and whether the position is a math function.
+    let mut items: Vec<(String, f32, bool)> = p
         .try_parse(|p| {
             p.expect_comma()?;
             p.parse_comma_separated(|p| {
@@ -133,15 +160,16 @@ fn stops(cx: &Cx, p: &mut Parser<'_>, reverse: bool) -> R<Vec<String>> {
                 p.parse_nested_block(|p| {
                     let position = if function.eq_ignore_ascii_case("color-stop") {
                         let position = match number_or_percentage(cx, p)? {
-                            Component::Number(n) | Component::Percentage(n) => n,
+                            Component::Number(n) | Component::Percentage(n) => (n, false),
+                            Component::CalcNumber(n) | Component::CalcPercentage(n) => (n, true),
                             _ => unreachable!("a number or percentage"),
                         };
                         p.expect_comma()?;
                         position
                     } else if function.eq_ignore_ascii_case("from") {
-                        0.0
+                        (0.0, false)
                     } else if function.eq_ignore_ascii_case("to") {
-                        1.0
+                        (1.0, false)
                     } else {
                         return invalid();
                     };
@@ -155,7 +183,12 @@ fn stops(cx: &Cx, p: &mut Parser<'_>, reverse: bool) -> R<Vec<String>> {
                     if color.eq_ignore_ascii_case("currentcolor") {
                         return invalid();
                     }
-                    Ok((color, if reverse { 1.0 - position } else { position }))
+                    let (position, calc) = position;
+                    // Stylo reverses a math position into a `calc()` sum.
+                    if calc && reverse {
+                        return cx.unported();
+                    }
+                    Ok((color, if reverse { 1.0 - position } else { position }, calc))
                 })
             })
         })
@@ -164,14 +197,26 @@ fn stops(cx: &Cx, p: &mut Parser<'_>, reverse: bool) -> R<Vec<String>> {
         // Stylo's `Color::transparent()`, an rgba value rather than the keyword.
         0 => {
             let transparent = || "rgba(0, 0, 0, 0)".to_owned();
-            items = vec![(transparent(), 0.0), (transparent(), 1.0)];
+            items = vec![(transparent(), 0.0, false), (transparent(), 1.0, false)];
         }
         1 => items.push(items[0].clone()),
-        _ => items.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal)),
+        // Stylo's comparison, which puts a math position before anything (after, reversed).
+        _ => items.sort_by(|a, b| match (a.2, b.2) {
+            (false, false) => a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal),
+            _ if reverse => Ordering::Greater,
+            _ => Ordering::Less,
+        }),
     }
     Ok(items
         .into_iter()
-        .map(|(color, position)| format!("{color} {}%", number(position * 100.0)))
+        .map(|(color, position, calc)| {
+            let percent = number(position * 100.0);
+            if calc {
+                format!("{color} calc({percent}%)")
+            } else {
+                format!("{color} {percent}%")
+            }
+        })
         .collect())
 }
 

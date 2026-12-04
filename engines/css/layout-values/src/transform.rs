@@ -2,8 +2,9 @@
 //! `transform-origin`.
 //!
 //! Ported from Stylo `values/specified/transform.rs`, `values/generics/transform.rs` and
-//! `values/specified/angle.rs` (MPL-2.0). Math functions in arguments are not ported yet.
-use super::{Specified, length_percentage};
+//! `values/specified/angle.rs` (MPL-2.0). The `rotate` property leaves math functions to the
+//! fallback.
+use super::{CalcKind, MATH_FUNCTIONS, Specified, length_percentage, math_function};
 use cssparser::{ParseError, Parser, ToCss, Token};
 
 /// A failure while parsing: invalid, or a part not ported yet.
@@ -67,23 +68,115 @@ fn angle(p: &mut Parser<'_>, unitless_zero: bool) -> R<(f32, String)> {
     }
 }
 
+/// A math function of type `kind` if one is next (`None`, nothing consumed, otherwise).
+fn math(p: &mut Parser<'_>, kind: CalcKind) -> Option<R<String>> {
+    let state = p.state();
+    match p.next() {
+        Ok(Token::Function(name)) if is_math(name) => {}
+        _ => {
+            p.reset(&state);
+            return None;
+        }
+    }
+    let consumed = p.parse_nested_block(|p| {
+        while p.next().is_ok() {}
+        Ok::<_, ParseError<()>>(())
+    });
+    if consumed.is_err() {
+        return Some(Err(Fail::Invalid));
+    }
+    Some(
+        match math_function(p.slice_from(state.position()).trim(), kind) {
+            Specified::Parsed(Some(css)) => Ok(css),
+            Specified::Parsed(None) => Err(Fail::Invalid),
+            Specified::Unported => Err(Fail::Unported),
+        },
+    )
+}
+
+/// A number or percentage (as a number), or a math function of either.
+/// A literal percentage becomes a number; so does a math one in a transform function
+/// (`to_number`), as Stylo's `NumberOrPercentage::to_number` (a math function that is not a
+/// single percentage is then left to the fallback).
+fn factor_as(p: &mut Parser<'_>, to_number: bool) -> R<String> {
+    let Some(css) = math(p, CalcKind::NumberPercentage) else {
+        return number_or_percentage(p).map(n);
+    };
+    let css = css?;
+    if !to_number {
+        return Ok(css);
+    }
+    match css.strip_prefix("calc(").and_then(|c| c.strip_suffix("%)")) {
+        Some(percent) => match percent.parse::<f32>() {
+            Ok(v) => Ok(format!("calc({})", n(v / 100.0))),
+            Err(_) => Err(Fail::Unported),
+        },
+        None if css.contains('%') => Err(Fail::Unported),
+        None => Ok(css),
+    }
+}
+
+fn factor(p: &mut Parser<'_>) -> R<String> {
+    factor_as(p, true)
+}
+
+/// The value of a serialized factor (`2`, `calc(2)`).
+fn factor_value(css: &str) -> Option<f32> {
+    css.strip_prefix("calc(")
+        .and_then(|c| c.strip_suffix(')'))
+        .unwrap_or(css)
+        .parse()
+        .ok()
+}
+
+/// An angle, serialized, and its value in its unit unless it is a math function.
+fn any_angle(p: &mut Parser<'_>, unitless_zero: bool) -> R<(String, Option<f32>)> {
+    match math(p, CalcKind::Angle) {
+        Some(css) => Ok((css?, None)),
+        None => angle(p, unitless_zero).map(|a| (angle_css(&a), Some(a.0))),
+    }
+}
+
+/// An angle, serialized.
+fn angle_text(p: &mut Parser<'_>) -> R<String> {
+    any_angle(p, true).map(|(css, _)| css)
+}
+
 fn angle_css((value, unit): &(f32, String)) -> String {
     format!("{}{unit}", n(*value))
 }
 
-/// One token's worth of value text, for the length parsers.
-fn token_text(p: &mut Parser<'_>) -> R<String> {
-    let start = p.position();
-    if let Token::Function(_) = p.next()? {
-        return Err(Fail::Unported);
-    }
-    Ok(p.slice_from(start).trim().to_owned())
+fn is_math(name: &str) -> bool {
+    MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f))
 }
 
-/// A length-percentage (`percent`) or length, negative values allowed.
+/// A length-percentage (`percent`) or length, negative values allowed; a math function
+/// keeps its expression (ranges are clamped only once computed).
 fn length(p: &mut Parser<'_>, percent: bool) -> R<String> {
-    let text = token_text(p)?;
-    match length_percentage(&text, &[], true, percent) {
+    let start = p.position();
+    let math = match p.next()?.clone() {
+        Token::Function(name) if is_math(&name) => {
+            p.parse_nested_block(|p| {
+                while p.next().is_ok() {}
+                Ok::<_, ParseError<()>>(())
+            })?;
+            true
+        }
+        Token::Function(_) => return Err(Fail::Unported),
+        _ => false,
+    };
+    let text = p.slice_from(start).trim();
+    let parsed = if math {
+        let kind = if percent {
+            CalcKind::LengthPercentage
+        } else {
+            CalcKind::Length
+        };
+        math_function(text, kind)
+    } else {
+        length_percentage(text, &[], true, percent)
+    };
+    match parsed {
         Specified::Parsed(Some(css)) => Ok(css),
         Specified::Parsed(None) => Err(Fail::Invalid),
         Specified::Unported => Err(Fail::Unported),
@@ -156,57 +249,53 @@ fn function(name: &str, p: &mut Parser<'_>) -> R<String> {
             format!("translate3d({x}, {y}, {z})")
         }
         "scale" => {
-            let x = number_or_percentage(p)?;
+            let x = factor(p)?;
             let y = if optional_comma(p) {
-                number_or_percentage(p)?
+                factor(p)?
             } else {
-                x
+                x.clone()
             };
             if x == y {
-                format!("scale({})", n(x))
+                format!("scale({x})")
             } else {
-                format!("scale({}, {})", n(x), n(y))
+                format!("scale({x}, {y})")
             }
         }
-        "scalex" => format!("scaleX({})", n(number_or_percentage(p)?)),
-        "scaley" => format!("scaleY({})", n(number_or_percentage(p)?)),
-        "scalez" => format!("scaleZ({})", n(number_or_percentage(p)?)),
+        "scalex" => format!("scaleX({})", factor(p)?),
+        "scaley" => format!("scaleY({})", factor(p)?),
+        "scalez" => format!("scaleZ({})", factor(p)?),
         "scale3d" => {
-            let x = number_or_percentage(p)?;
+            let x = factor(p)?;
             comma(p)?;
-            let y = number_or_percentage(p)?;
+            let y = factor(p)?;
             comma(p)?;
-            let z = number_or_percentage(p)?;
-            format!("scale3d({}, {}, {})", n(x), n(y), n(z))
+            let z = factor(p)?;
+            format!("scale3d({x}, {y}, {z})")
         }
-        "rotate" => format!("rotate({})", angle_css(&angle(p, true)?)),
-        "rotatex" => format!("rotateX({})", angle_css(&angle(p, true)?)),
-        "rotatey" => format!("rotateY({})", angle_css(&angle(p, true)?)),
-        "rotatez" => format!("rotateZ({})", angle_css(&angle(p, true)?)),
+        "rotate" => format!("rotate({})", angle_text(p)?),
+        "rotatex" => format!("rotateX({})", angle_text(p)?),
+        "rotatey" => format!("rotateY({})", angle_text(p)?),
+        "rotatez" => format!("rotateZ({})", angle_text(p)?),
         "rotate3d" => {
             let axis = numbers(p, 3)?;
             comma(p)?;
-            format!(
-                "rotate3d({}, {})",
-                axis.join(", "),
-                angle_css(&angle(p, true)?)
-            )
+            format!("rotate3d({}, {})", axis.join(", "), angle_text(p)?)
         }
         "skew" => {
-            let x = angle(p, true)?;
+            let x = angle_text(p)?;
             if optional_comma(p) {
-                let y = angle(p, true)?;
-                if y.0 == 0.0 {
-                    format!("skew({})", angle_css(&x))
+                let (y, value) = any_angle(p, true)?;
+                if value == Some(0.0) {
+                    format!("skew({x})")
                 } else {
-                    format!("skew({}, {})", angle_css(&x), angle_css(&y))
+                    format!("skew({x}, {y})")
                 }
             } else {
-                format!("skew({})", angle_css(&x))
+                format!("skew({x})")
             }
         }
-        "skewx" => format!("skewX({})", angle_css(&angle(p, true)?)),
-        "skewy" => format!("skewY({})", angle_css(&angle(p, true)?)),
+        "skewx" => format!("skewX({})", angle_text(p)?),
+        "skewy" => format!("skewY({})", angle_text(p)?),
         "perspective" => {
             if p.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
                 "perspective(none)".into()
@@ -336,22 +425,36 @@ pub fn scale(value: &str) -> Specified {
         if p.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
             return Ok("none".into());
         }
-        let factor = |p: &mut Parser<'_>| {
-            p.try_parse(|p| number_or_percentage(p).map_err(|_| p.new_error_for_next_token::<()>()))
+        // An optional factor; an unported one is not swallowed.
+        let optional = |p: &mut Parser<'_>| -> R<Option<String>> {
+            if p.is_exhausted() {
+                return Ok(None);
+            }
+            let state = p.state();
+            match factor_as(p, false) {
+                Ok(f) => Ok(Some(f)),
+                Err(Fail::Unported) => Err(Fail::Unported),
+                Err(Fail::Invalid) => {
+                    p.reset(&state);
+                    Ok(None)
+                }
+            }
         };
-        let x = number_or_percentage(p)?;
-        let (y, z) = match factor(p) {
-            Ok(y) => (y, factor(p).unwrap_or(1.0)),
-            Err(_) => (x, 1.0),
+        let x = factor_as(p, false)?;
+        let (y, z) = match optional(p)? {
+            Some(y) => (y, optional(p)?.unwrap_or_else(|| "1".into())),
+            None => (x.clone(), "1".into()),
         };
-        let mut out = n(x);
-        if z != 1.0 || x != y {
+        // `z` is compared by value, `x` and `y` as specified (`calc(2)` is not `2`).
+        let z_is_one = factor_value(&z) == Some(1.0);
+        let mut out = x.clone();
+        if !z_is_one || x != y {
             out.push(' ');
-            out.push_str(&n(y));
+            out.push_str(&y);
         }
-        if z != 1.0 {
+        if !z_is_one {
             out.push(' ');
-            out.push_str(&n(z));
+            out.push_str(&z);
         }
         Ok(out)
     })
@@ -360,6 +463,9 @@ pub fn scale(value: &str) -> Specified {
 /// `translate`: `none` or `<length-percentage> [<length-percentage> <length>?]?`; trailing
 /// zeros are omitted (a zero percentage `y` is kept).
 pub fn translate(value: &str) -> Specified {
+    if has_non_math_function(value) {
+        return Specified::Unported;
+    }
     entirely(value, |p| {
         if p.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
             return Ok("none".into());
@@ -387,18 +493,30 @@ pub fn translate(value: &str) -> Specified {
     })
 }
 
-/// Whether `value` has a function at the top level (math functions are not ported yet).
+/// Whether `value` has a function at the top level (math functions are not ported for
+/// numbers and angles yet).
 fn has_function(value: &str) -> bool {
+    has_function_where(value, |_| true)
+}
+
+/// Whether `value` has a top-level function other than a math function.
+fn has_non_math_function(value: &str) -> bool {
+    has_function_where(value, |name| !is_math(name))
+}
+
+fn has_function_where(value: &str, matches: fn(&str) -> bool) -> bool {
     let mut parser = Parser::new(value);
     while let Ok(token) = parser.next() {
-        if matches!(token, Token::Function(_)) {
+        if let Token::Function(name) = token
+            && matches(name)
+        {
             return true;
         }
     }
     false
 }
 
-/// [`rotate`], [`scale`], [`translate`] or [`transform_origin`], left to the fallback when the
+/// An individual transform property ([`rotate`]), left to the fallback when the
 /// value has a math function.
 pub fn individual(value: &str, parse: fn(&str) -> Specified) -> Specified {
     if has_function(value) {
@@ -450,7 +568,7 @@ pub fn transform_origin(value: &str) -> Specified {
     }
     const H: [&str; 2] = ["left", "right"];
     const V: [&str; 2] = ["top", "bottom"];
-    if has_function(value) {
+    if has_non_math_function(value) {
         return Specified::Unported;
     }
     entirely(value, |p| {

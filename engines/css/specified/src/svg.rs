@@ -14,6 +14,14 @@ pub fn svg_length(value: &str, negative: bool) -> Specified {
                 (negative || value >= 0.0).then(|| format!("{}px", value.to_css_string())),
             )
         }
+        // A math function is a length-percentage only (the number quirk is for tokens).
+        Some(Token::Function(name))
+            if wega_css_syntax::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            wega_css_calc::math_function(value, wega_css_calc::CalcKind::LengthPercentage)
+        }
         _ => length_percentage(value, &[], negative, true),
     }
 }
@@ -38,6 +46,16 @@ pub fn dash_array(value: &str) -> Specified {
             }
             expect_item = true;
             continue;
+        }
+        if matches!(token, Token::Function(_))
+            && parser
+                .parse_nested_block(|p| {
+                    while p.next().is_ok() {}
+                    Ok::<_, cssparser::ParseError<()>>(())
+                })
+                .is_err()
+        {
+            return Specified::Parsed(None);
         }
         match svg_length(parser.slice_from(start).trim(), false) {
             Specified::Parsed(Some(item)) => items.push(item),

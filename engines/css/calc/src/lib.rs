@@ -80,6 +80,18 @@ pub fn math_function(value: &str, kind: CalcKind) -> Specified {
     }
 }
 
+/// A math function where a `<number>` is tried before `other` (Stylo's order for
+/// `<number> | <length>` types such as `border-image-width`), or `None` if `value` is not
+/// a single math function.
+pub fn number_or_math(value: &str, other: CalcKind) -> Option<Specified> {
+    let is_math = matches!(wega_css_syntax::single_token(value), Some(cssparser::Token::Function(name))
+        if wega_css_syntax::MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)));
+    is_math.then(|| match math_function(value, CalcKind::Number) {
+        Specified::Parsed(None) => math_function(value, other),
+        number => number,
+    })
+}
+
 /// Whether a tree of type `ty` is accepted where `wanted` is expected (a
 /// `<length-percentage>` accepts a percentage too).
 fn accepts(wanted: CalcType, percentage: Option<Option<BaseType>>, ty: CalcType) -> bool {

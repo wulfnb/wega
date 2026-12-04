@@ -3,7 +3,7 @@
 //! Ported from Stylo `values/specified/list.rs` (`Quotes`, `ListStyleType`),
 //! `values/{specified,generics}/counters.rs` (`CounterPair`, `Content`) and `counter_style/`
 //! (`CounterStyle`, the predefined names) (MPL-2.0).
-use super::{Specified, custom_ident, image};
+use super::{Specified, custom_ident};
 use cssparser::{Parser, Token};
 
 /// `quotes`: `auto`, `none` or pairs of opening and closing `<string>`s.
@@ -62,7 +62,25 @@ pub fn counters(value: &str, default: i32, reset: bool) -> Specified {
         let number = match parser.next().cloned() {
             Ok(Token::Number {
                 int_value: Some(n), ..
-            }) => Some(n.max(i32::MIN + 1)),
+            }) => Some(n.max(i32::MIN + 1).to_string()),
+            Ok(Token::Function(f))
+                if wega_css_syntax::MATH_FUNCTIONS
+                    .iter()
+                    .any(|m| f.eq_ignore_ascii_case(m)) =>
+            {
+                let start = state.position();
+                let _ = parser.parse_nested_block(|p| {
+                    while p.next().is_ok() {}
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
+                match wega_css_calc::math_function(
+                    parser.slice_from(start),
+                    wega_css_calc::CalcKind::Integer,
+                ) {
+                    Specified::Parsed(Some(css)) => Some(css),
+                    other => return other,
+                }
+            }
             // The next counter of a `counter-reset`.
             Ok(Token::Function(f)) if f.eq_ignore_ascii_case("reversed") => {
                 parser.reset(&state);
@@ -77,7 +95,7 @@ pub fn counters(value: &str, default: i32, reset: bool) -> Specified {
         out.push(match (reversed, number) {
             (true, None) => format!("reversed({name})"),
             (true, Some(n)) => format!("reversed({name}) {n}"),
-            (false, n) => format!("{name} {}", n.unwrap_or(default)),
+            (false, n) => format!("{name} {}", n.unwrap_or_else(|| default.to_string())),
         });
     }
     Specified::Parsed((!out.is_empty()).then(|| out.join(" ")))
@@ -142,8 +160,7 @@ const PREDEFINED: &[&str] = &[
     "ethiopic-numeric",
 ];
 
-/// `list-style-type`: `none`, a counter style name or a `<string>`; `symbols()` is
-/// [`Specified::Unported`].
+/// `list-style-type`: `none`, a counter style name, `symbols()` or a `<string>`.
 pub fn list_style_type(value: &str) -> Specified {
     let mut parser = Parser::new(value);
     let parsed = match parser.next().cloned() {
@@ -153,7 +170,7 @@ pub fn list_style_type(value: &str) -> Specified {
         }
         Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("none") => Some("none".into()),
         Ok(Token::Ident(i)) => counter_style_name(&i),
-        Ok(Token::Function(_)) => return Specified::Unported,
+        Ok(Token::Function(f)) if f.eq_ignore_ascii_case("symbols") => symbols(&mut parser),
         _ => None,
     };
     Specified::Parsed(parsed.filter(|_| parser.is_exhausted()))
@@ -165,6 +182,44 @@ fn counter_style_name(ident: &str) -> Option<String> {
         Some(name) => Some((*name).to_owned()),
         None => custom_ident(ident, &["none"]),
     }
+}
+
+/// The arguments of `symbols()` (the parser is just past its name) and the function,
+/// serialized (Stylo `CounterStyle::Symbols`): an optional type (`symbolic`, the default,
+/// omitted) and one or more strings, at least two for `alphabetic` and `numeric`.
+fn symbols(p: &mut Parser<'_>) -> Option<String> {
+    const TYPES: &[&str] = &["cyclic", "numeric", "alphabetic", "symbolic", "fixed"];
+    p.parse_nested_block(|p| {
+        let ty = p
+            .try_parse(|p| {
+                let i = p.expect_ident()?.clone();
+                TYPES
+                    .iter()
+                    .find(|t| i.eq_ignore_ascii_case(t))
+                    .copied()
+                    .ok_or_else(|| p.new_error_for_next_token::<()>())
+            })
+            .unwrap_or("symbolic");
+        let mut strings = Vec::new();
+        while !p.is_exhausted() {
+            let s = p.expect_string()?.clone();
+            let mut out = String::new();
+            cssparser::serialize_string(&s, &mut out).map_err(|_| p.new_error_for_next_token())?;
+            strings.push(out);
+        }
+        if strings.is_empty() || (matches!(ty, "alphabetic" | "numeric") && strings.len() < 2) {
+            return Err(p.new_error_for_next_token());
+        }
+        let mut out = String::from("symbols(");
+        if ty != "symbolic" {
+            out.push_str(ty);
+            out.push(' ');
+        }
+        out.push_str(&strings.join(" "));
+        out.push(')');
+        Ok::<_, cssparser::ParseError<()>>(out)
+    })
+    .ok()
 }
 
 /// The arguments of `counter()` / `counters()`, serialized, or `Err(true)` when unported.
@@ -180,7 +235,9 @@ fn counter_function(p: &mut Parser<'_>, separator: bool) -> Result<String, bool>
     if p.try_parse(|p| p.expect_comma()).is_ok() {
         let style = match p.next().cloned() {
             Ok(Token::Ident(i)) => counter_style_name(&i).ok_or(false)?,
-            Ok(Token::Function(_)) => return Err(true),
+            Ok(Token::Function(f)) if f.eq_ignore_ascii_case("symbols") => {
+                symbols(p).ok_or(false)?
+            }
             _ => return Err(false),
         };
         if style != "decimal" {
@@ -195,8 +252,9 @@ fn counter_function(p: &mut Parser<'_>, separator: bool) -> Result<String, bool>
 }
 
 /// `content`: `normal`, `none`, or strings, images, counters and quote keywords, with
-/// strings and counters as alternative text after a `/`.
-pub fn content(value: &str) -> Specified {
+/// strings and counters as alternative text after a `/`. `image` parses an image (the
+/// gradients live in a crate that builds on this one).
+pub fn content(value: &str, image: impl Fn(&str) -> Specified) -> Specified {
     let mut parser = Parser::new(value);
     if let Ok(word) = parser.try_parse(|p| {
         let word = p.expect_ident()?.to_ascii_lowercase();
@@ -239,12 +297,11 @@ pub fn content(value: &str) -> Specified {
                 match nested {
                     Ok(Ok(item)) => Some(item),
                     Ok(Err(false)) | Err(_) => None,
-                    Ok(Err(true)) if name == "url" => match image(parser.slice_from(start)) {
+                    // Any other function is an image (a `url()`, gradient, `image-set()`…).
+                    Ok(Err(true)) => match image(parser.slice_from(start)) {
                         Specified::Parsed(parsed) => parsed,
                         Specified::Unported => return Specified::Unported,
                     },
-                    // Gradients and other images.
-                    Ok(Err(true)) => return Specified::Unported,
                 }
             }
             Token::Ident(word) if !alt => {

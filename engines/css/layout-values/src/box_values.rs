@@ -150,9 +150,31 @@ pub fn flex_wrap(value: &str) -> Option<String> {
 pub fn aspect_ratio(value: &str) -> super::Specified {
     use cssparser::{ParseError, Parser, ToCss, Token};
     let unported = std::cell::Cell::new(false);
-    let number = |p: &mut Parser<'_>| -> Result<f32, ParseError<()>> {
+    // A non-negative number, or a math function (clamped once computed).
+    let number = |p: &mut Parser<'_>| -> Result<String, ParseError<()>> {
+        let start = p.position();
         match p.next()?.clone() {
-            Token::Number { value, .. } if value >= 0.0 && value.is_finite() => Ok(value),
+            Token::Number { value, .. } if value >= 0.0 && value.is_finite() => {
+                Ok(value.to_css_string())
+            }
+            Token::Function(name)
+                if wega_css_syntax::MATH_FUNCTIONS
+                    .iter()
+                    .any(|f| name.eq_ignore_ascii_case(f)) =>
+            {
+                p.parse_nested_block(|p| {
+                    while p.next().is_ok() {}
+                    Ok::<_, ParseError<()>>(())
+                })?;
+                match super::math_function(p.slice_from(start), super::CalcKind::Number) {
+                    super::Specified::Parsed(Some(css)) => Ok(css),
+                    super::Specified::Parsed(None) => Err(ParseError::unexpected_token()),
+                    super::Specified::Unported => {
+                        unported.set(true);
+                        Err(ParseError::unexpected_token())
+                    }
+                }
+            }
             Token::Function(_) => {
                 unported.set(true);
                 Err(ParseError::unexpected_token())
@@ -164,9 +186,9 @@ pub fn aspect_ratio(value: &str) -> super::Specified {
         let a = number(p)?;
         let b = match p.try_parse(|p| p.expect_delim('/')) {
             Ok(()) => number(p)?,
-            Err(_) => 1.0,
+            Err(_) => "1".to_owned(),
         };
-        Ok(format!("{} / {}", a.to_css_string(), b.to_css_string()))
+        Ok(format!("{a} / {b}"))
     };
     let auto = |p: &mut Parser<'_>| p.try_parse(|p| p.expect_ident_matching("auto")).is_ok();
     let parsed = Parser::new(value).parse_entirely(|p| {
@@ -286,7 +308,29 @@ pub fn line_clamp(value: &str) -> super::Specified {
         match token {
             Ok(Token::Number {
                 int_value: Some(n), ..
-            }) if open && lines.is_none() && n >= 1 => lines = Some(n),
+            }) if open && lines.is_none() && n >= 1 => lines = Some(n.to_string()),
+            // A math function is clamped to at least one once computed.
+            Ok(Token::Function(name))
+                if open
+                    && lines.is_none()
+                    && wega_css_syntax::MATH_FUNCTIONS
+                        .iter()
+                        .any(|f| name.eq_ignore_ascii_case(f)) =>
+            {
+                let start = parser.position();
+                let consumed = parser.parse_nested_block(|p| {
+                    while p.next().is_ok() {}
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
+                let text = format!("{name}({}", parser.slice_from(start));
+                if consumed.is_err() {
+                    return Specified::Parsed(None);
+                }
+                match super::math_function(&text, super::CalcKind::Integer) {
+                    Specified::Parsed(Some(css)) => lines = Some(css),
+                    other => return other,
+                }
+            }
             Ok(Token::Ident(w)) if open && !auto && w.eq_ignore_ascii_case("auto") => auto = true,
             Ok(Token::Ident(w))
                 if !legacy
@@ -321,7 +365,7 @@ pub fn line_clamp(value: &str) -> super::Specified {
     }
     let mut out = Vec::new();
     match lines {
-        Some(n) => out.push(n.to_string()),
+        Some(n) => out.push(n),
         None => auto = true,
     }
     if auto {

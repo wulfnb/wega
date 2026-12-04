@@ -3,8 +3,11 @@
 //! Ported from Stylo `values/specified/border.rs` (`BorderImageSlice`,
 //! `BorderImageSideWidth`, `BorderImageRepeat`), `values/generics/border.rs` and
 //! `values/generics/rect.rs` (`Rect`) (MPL-2.0).
-use super::{Specified, components, length_or_number, length_percentage, number, single_token};
+use super::{
+    CalcKind, Specified, components, length_or_number, length_percentage, number, single_token,
+};
 use cssparser::{ToCss, Token};
+use wega_css_calc::number_or_math;
 
 /// One to four values for the four sides, serialized as briefly as `Rect` does.
 fn rect(parts: &[String], item: impl Fn(&str) -> Specified) -> Specified {
@@ -50,7 +53,13 @@ fn number_or_percentage(part: &str) -> Specified {
             (unit_value >= 0.0).then(|| format!("{}%", (unit_value * 100.0).to_css_string())),
         ),
         Some(Token::Number { .. }) => number("NonNegativeNumber", part),
-        Some(Token::Function(_)) => Specified::Unported,
+        Some(Token::Function(name))
+            if wega_css_syntax::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            wega_css_calc::math_function(part, CalcKind::NumberPercentage)
+        }
         _ => Specified::Parsed(None),
     }
 }
@@ -88,9 +97,14 @@ pub fn border_image_width(value: &str) -> Specified {
     let Some(parts) = components(value) else {
         return Specified::Parsed(None);
     };
-    rect(&parts, |part| match single_token(part) {
-        Some(Token::Number { .. }) => number("NonNegativeNumber", part),
-        _ => length_percentage(part, &["auto"], false, true),
+    rect(&parts, |part| {
+        if let Some(math) = number_or_math(part, CalcKind::LengthPercentage) {
+            return math;
+        }
+        match single_token(part) {
+            Some(Token::Number { .. }) => number("NonNegativeNumber", part),
+            _ => length_percentage(part, &["auto"], false, true),
+        }
     })
 }
 

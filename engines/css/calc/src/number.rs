@@ -89,6 +89,9 @@ pub fn column_count(value: &str) -> Specified {
 /// `tab-size`: a non-negative number (tried first, so `0` stays a number) or a non-negative
 /// length (Stylo `NonNegativeLengthOrNumber`).
 pub fn length_or_number(value: &str) -> Specified {
+    if let Some(math) = crate::number_or_math(value, crate::CalcKind::Length) {
+        return math;
+    }
     match single_token(value) {
         Some(Token::Number { .. }) => number("NonNegativeNumber", value),
         _ => crate::length_percentage(value, &[], false, false),

@@ -243,11 +243,12 @@ fn image_none_and_urls() {
         Some("linear-gradient(red 0%, blue 100%)")
     );
     assert_eq!(
-        engine
-            .parse("background-image", "image-set(url(a.png) 1x)")
-            .unwrap()[0]
-            .0,
-        "fallback"
+        native(
+            "background-image",
+            "image-set(\"a.png\" 2X type(\"image/png\"))"
+        )
+        .as_deref(),
+        Some("image-set(url(\"a.png\") 2x type(\"image/png\"))")
     );
 }
 
@@ -265,7 +266,10 @@ fn transforms_are_native() {
         one("transform-origin", "left top").as_deref(),
         Some("left top 0px")
     );
-    assert_eq!(one("transform", "rotate(calc(1deg))").as_deref(), Some(""));
+    assert_eq!(
+        one("transform", "rotate(calc(1deg))").as_deref(),
+        Some("rotate(calc(1deg))")
+    );
 }
 
 #[test]

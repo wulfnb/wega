@@ -40,6 +40,49 @@ impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
 }
 
 pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
+    match parse_longhand_value(info, value) {
+        Specified::Unported => whole_math_function(info, value),
+        parsed => parsed,
+    }
+}
+
+/// A whole value that is one math function, for the value types whose parsers leave math
+/// to the fallback: the calc kinds the type accepts, tried in Stylo's order.
+fn whole_math_function(info: &Longhand, value: &str) -> Specified {
+    use values::CalcKind::*;
+    let kinds: &[values::CalcKind] = match info.value_type {
+        "AnimationDuration" => &[Time],
+        "AnimationIterationCount" | "FontWeight" | "FontSizeAdjust" => &[Number],
+        "ColumnCount" | "LineClamp" | "MathDepth" | "GridLine" => &[Integer],
+        "Opacity" | "SVGOpacity" | "BorderImageSlice" | "Scale" => &[NumberPercentage],
+        "FontSize" | "SVGLength" | "SVGWidth" => &[LengthPercentage],
+        "LineHeight" => &[Number, LengthPercentage],
+        "NonNegativeLengthOrNumber" => &[Number, Length],
+        "OverflowClipMargin" => &[Length],
+        _ => return Specified::Unported,
+    };
+    let mut p = Parser::new(value);
+    let single_function = matches!(p.next(), Ok(Token::Function(name))
+        if values::MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)))
+        && p.parse_nested_block(|p| {
+            while p.next().is_ok() {}
+            Ok::<_, cssparser::ParseError<()>>(())
+        })
+        .is_ok()
+        && p.is_exhausted();
+    if !single_function {
+        return Specified::Unported;
+    }
+    for kind in kinds {
+        match values::math_function(value, *kind) {
+            Specified::Parsed(None) => continue,
+            other => return other,
+        }
+    }
+    Specified::Parsed(None)
+}
+
+fn parse_longhand_value(info: &Longhand, value: &str) -> Specified {
     use values::*;
     if !info.keywords.is_empty() {
         return Specified::Parsed(keywords(info, value));
@@ -83,6 +126,28 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
             return Specified::Parsed(None);
         }
     }
+    // `fit-content(<length-percentage>)` (Stylo `parse_fit_content_function!`).
+    if matches!(info.value_type, "Size" | "MaxSize" | "FlexBasis") {
+        let mut p = Parser::new(value);
+        if p.expect_function_matching("fit-content").is_ok() {
+            let argument = p.parse_nested_block(|p| {
+                let start = p.position();
+                while p.next().is_ok() {}
+                Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
+            });
+            return match argument {
+                Ok(argument) if p.is_exhausted() => {
+                    match values::length_percentage(argument.trim(), &[], false, true) {
+                        Specified::Parsed(css) => {
+                            Specified::Parsed(css.map(|css| format!("fit-content({css})")))
+                        }
+                        Specified::Unported => Specified::Unported,
+                    }
+                }
+                _ => Specified::Parsed(None),
+            };
+        }
+    }
     // `(keywords handled here, negative values allowed, percentages allowed)`.
     let (words, negative, percent): (&[&str], bool, bool) = match info.value_type {
         "Margin" | "Inset" => (&["auto"], true, true),
@@ -124,8 +189,8 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "SVGPaint" => return svg_paint(value),
         "Transform" => return transform(value),
         "Rotate" => return individual(value, rotate),
-        "Scale" => return individual(value, scale),
-        "Translate" => return individual(value, translate),
+        "Scale" => return scale(value),
+        "Translate" => return translate(value),
         "TransformOrigin" => return transform_origin(value),
         "BoxShadow" => return shadows(value, true),
         "SimpleShadow" => return shadows(value, false),
@@ -164,7 +229,7 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         "BorderImageWidth" => return border_image_width(value),
         "NonNegativeLengthOrNumberRect" => return border_image_outset(value),
         "BorderImageRepeat" => return border_image_repeat(value),
-        "Content" => return content(value),
+        "Content" => return content(value, any_image),
         "Cursor" => return cursor(value),
         "ListStyleType" => return list_style_type(value),
         "CounterIncrement" => return counters(value, 1, false),
@@ -221,12 +286,7 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
             return list(info.list, value, |v| background_clip(v, for_background));
         }
         "BackgroundSize" | "background::BackgroundSize" => return each(background_size),
-        "Image" => {
-            return each(|v| match image(v) {
-                Specified::Unported => wega_css_shapes::gradient(v),
-                parsed => parsed,
-            });
-        }
+        "Image" => return each(any_image),
         "position::HorizontalPosition" => {
             return each(|v| position_component(v, ["left", "right"]));
         }
@@ -260,6 +320,135 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
 
 /// A whole value that is one math function (`calc()`, `min()`, …) when `parsed` left it to
 /// the fallback. Stylo keeps the specified expression and clamps ranges only once computed.
+/// A `url()`, a gradient or an `image-set()`.
+fn any_image(value: &str) -> Specified {
+    let mut parser = Parser::new(value);
+    if let Ok(Token::Function(name)) = parser.next()
+        && (name.eq_ignore_ascii_case("image-set")
+            || name.eq_ignore_ascii_case("-webkit-image-set"))
+    {
+        let inner = parser.parse_nested_block(|p| {
+            let start = p.position();
+            while p.next().is_ok() {}
+            Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
+        });
+        return match inner {
+            Ok(inner) if parser.is_exhausted() => image_set(&inner),
+            _ => Specified::Parsed(None),
+        };
+    }
+    match values::image(value) {
+        Specified::Unported => wega_css_shapes::gradient(value),
+        parsed => parsed,
+    }
+}
+
+/// The items of `image-set()` (Stylo `ImageSet`, `ImageSetItem`): an image (a string is a
+/// URL; no nested `image-set()`), then a resolution (`1x` when omitted) and a `type()` in
+/// either order.
+fn image_set(inner: &str) -> Specified {
+    let mut parser = Parser::new(inner);
+    let mut unported = false;
+    let items = parser.parse_comma_separated(|p| {
+        let start = p.position();
+        while p.next().is_ok() {}
+        let item = p.slice_from(start).trim();
+        match image_set_item(item) {
+            Specified::Parsed(Some(css)) => Ok(css),
+            Specified::Parsed(None) => Err(p.new_error_for_next_token::<()>()),
+            Specified::Unported => {
+                unported = true;
+                Err(p.new_error_for_next_token())
+            }
+        }
+    });
+    match items {
+        _ if unported => Specified::Unported,
+        Ok(items) => Specified::Parsed(Some(format!("image-set({})", items.join(", ")))),
+        Err(_) => Specified::Parsed(None),
+    }
+}
+
+fn image_set_item(item: &str) -> Specified {
+    let Some(parts) = values::components(item) else {
+        return Specified::Parsed(None);
+    };
+    let Some((first, rest)) = parts.split_first() else {
+        return Specified::Parsed(None);
+    };
+    let image = match values::single_token(first) {
+        Some(Token::QuotedString(url)) => {
+            let mut out = String::from("url(");
+            if cssparser::serialize_string(&url, &mut out).is_err() {
+                return Specified::Parsed(None);
+            }
+            out.push(')');
+            out
+        }
+        Some(Token::Function(f))
+            if f.eq_ignore_ascii_case("image-set")
+                || f.eq_ignore_ascii_case("-webkit-image-set") =>
+        {
+            return Specified::Parsed(None);
+        }
+        _ => match any_image(first) {
+            Specified::Parsed(Some(css)) if css != "none" => css,
+            Specified::Parsed(_) => return Specified::Parsed(None),
+            Specified::Unported => return Specified::Unported,
+        },
+    };
+    let is_type = |part: &str| matches!(values::single_token(part), Some(Token::Function(f)) if f.eq_ignore_ascii_case("type"));
+    // `[ <resolution> ]? [ type() ]?`, or `type() <resolution>`.
+    let (resolution, mime) = match rest {
+        [] => (None, None),
+        [t] if is_type(t) => (None, Some(t)),
+        [r] => (Some(r), None),
+        [t, r] if is_type(t) => (Some(r), Some(t)),
+        [r, t] if is_type(t) => (Some(r), Some(t)),
+        _ => return Specified::Parsed(None),
+    };
+    let resolution = match resolution.map(|r| (r, values::single_token(r))) {
+        None => "1x".to_owned(),
+        Some((_, Some(Token::Dimension { value, unit, .. }))) => {
+            let unit = unit.to_ascii_lowercase();
+            if value < 0.0 || !["x", "dppx", "dpi", "dpcm"].contains(&unit.as_str()) {
+                return Specified::Parsed(None);
+            }
+            format!("{}{unit}", cssparser::ToCss::to_css_string(&value))
+        }
+        Some((r, Some(Token::Function(f))))
+            if values::MATH_FUNCTIONS
+                .iter()
+                .any(|m| f.eq_ignore_ascii_case(m)) =>
+        {
+            match values::math_function(r, values::CalcKind::Resolution) {
+                Specified::Parsed(Some(css)) => css,
+                other => return other,
+            }
+        }
+        Some(_) => return Specified::Parsed(None),
+    };
+    let mut out = format!("{image} {resolution}");
+    if let Some(t) = mime {
+        let mut p = Parser::new(t);
+        let string = p.parse_entirely(|p| {
+            p.expect_function()?;
+            p.parse_nested_block(|p| {
+                let s = p.expect_string()?.to_string();
+                p.expect_exhausted()?;
+                Ok::<_, cssparser::ParseError<()>>(s)
+            })
+        });
+        let Ok(string) = string else {
+            return Specified::Parsed(None);
+        };
+        out.push_str(" type(");
+        let _ = cssparser::serialize_string(&string, &mut out);
+        out.push(')');
+    }
+    Specified::Parsed(Some(out))
+}
+
 fn or_math(parsed: Specified, value: &str, kind: values::CalcKind) -> Specified {
     match parsed {
         Specified::Unported => values::math_function(value, kind),
