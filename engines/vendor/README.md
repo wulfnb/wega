@@ -189,3 +189,12 @@ change: it removes the dependency from `Cargo.toml` and the unused
 crate's own published `Cargo.lock` is not used by any workspace and is left as
 published. Remove this copy and the root `[patch.crates-io]` entry once a
 `webdriver` release without `cookie` is available.
+
+## Web Crypto on curve25519-dalek 5.1 (4 December 2026)
+
+`deno_crypto` 0.274.0 is a pinned published source with an MIT license copy.
+`deno/patches/deno_crypto-curve25519-dalek-5.patch` moves it from
+`curve25519-dalek` 4.1.3 and `x25519-dalek` 2.0 to 5.1.0 and 3.0.0, which fix
+RUSTSEC-2026-0620 (AVX-512 scalar multiplication); its Rust and JavaScript sources
+are unchanged. `wega-engine`'s `webcrypto_x25519_matches_rfc_7748` checks X25519
+against the RFC 7748 §6.1 vector. Integrity verification now covers 15 crates.

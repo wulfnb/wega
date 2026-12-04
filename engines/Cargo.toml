@@ -16,6 +16,7 @@ deno_core = { path = "vendor/deno/deno_core" }
 deno_ops = { path = "vendor/deno/deno_ops" }
 serde_v8 = { path = "vendor/deno/serde_v8" }
 deno_v8 = { path = "vendor/deno/deno_v8" }
+deno_crypto = { path = "vendor/deno/deno_crypto" }
 
 blitz-dom = { path = "vendor/blitz/blitz-dom" }
 blitz-paint = { path = "vendor/blitz/blitz-paint" }

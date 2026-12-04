@@ -144,5 +144,16 @@
     "patches": [
       "webdriver/patches/drop-unused-cookie.patch"
     ]
+  },
+  "deno_crypto": {
+    "version": "0.274.0",
+    "directory": "deno/deno_crypto",
+    "sha256": "ef31d2df277d7632c37a87bab384330a8395b8bb988666ff3719c9cf41729640",
+    "patches": [
+      "deno/patches/deno_crypto-curve25519-dalek-5.patch"
+    ],
+    "extra_licenses": [
+      "LICENSE.md"
+    ]
   }
 }
