@@ -430,6 +430,17 @@ text path.
   `cssom`: 925 tests in common, 6 better (`mediaqueries/mq-calc-00*`), none worse.
 - Not yet: the cascade ignores nested style rules and `@container`, as before.
 
+Part 4, value fallbacks on real sites (2026-12-04): no value on the site fixtures goes to
+Stylo any more. Ported: `-webkit-gradient()` (rewritten into a modern linear or radial
+gradient as Stylo does: direction from the two points, stops as sorted percentages, mirrored
+for a shrinking radial), `-webkit-line-clamp` (Stylo's legacy syntax: a positive integer or
+`none`), and the size keywords `-webkit-fill-available` and `stretch` (other keywords are
+invalid rather than left to Stylo). Still with Stylo, and not seen on the sites: math functions
+inside colors, `@font-face` and `@property` descriptors and `-webkit-line-clamp`, `scroll()`
+and `view()`, transform types and `var()` in `@property` initial values, `image-set()`.
+WPT `css-images`, `css-sizing`, `css-overflow`, `css-backgrounds` and `cssom`: 1,752 tests in
+common, no change.
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:

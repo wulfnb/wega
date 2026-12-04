@@ -87,6 +87,7 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
             v.to_ascii_lowercase().contains("perspective")
         }),
         (_, "-webkit-perspective") => legacy("perspective", value, |v| v.parse::<f32>().is_ok()),
+        (_, "-webkit-line-clamp") => webkit_line_clamp(value),
         _ => return Shorthand::Unported,
     };
     match parsed {
@@ -118,6 +119,31 @@ fn legacy(longhand_name: &str, value: &str, legacy_only: fn(&str) -> bool) -> Ou
     }
 }
 
+/// `-webkit-line-clamp` (Stylo `LineClamp::parse_legacy`): a positive integer or `none`.
+fn webkit_line_clamp(value: &str) -> Out<Vec<String>> {
+    let mut p = Parser::new(value);
+    let math = match p.next() {
+        Ok(Token::Ident(word)) if word.eq_ignore_ascii_case("none") => false,
+        Ok(Token::Number {
+            int_value: Some(n), ..
+        }) if *n >= 1 => false,
+        Ok(Token::Function(name))
+            if MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            true
+        }
+        _ => return Err(Fail::Invalid),
+    };
+    if !math && !p.is_exhausted() {
+        return Err(Fail::Invalid);
+    }
+    if math {
+        // ponytail: a positive-integer math function is left to the fallback.
+        return Err(Fail::Unported);
+    }
+    legacy("line-clamp", value, |_| false)
+}
+
 /// Serialize the shorthand `name` from its longhands' serialized values (in the shorthand's
 /// longhand order): `Some(None)` when the values cannot be expressed by the shorthand, `None`
 /// when the shorthand is not ported.
@@ -144,6 +170,9 @@ pub(crate) fn serialize_shorthand(name: &str, values: &[&str]) -> Option<Option<
         (_, "grid-row" | "grid-column") => Some(sides::serialize_grid_line_pair(v[0], v[1])),
         (_, "grid-area") => Some(sides::serialize_grid_area(v)),
         (_, "-webkit-transform" | "-webkit-perspective") => Some(v[0].to_owned()),
+        // Only a legacy-parsed value serializes (Stylo `LineClamp::to_css_legacy`), and the
+        // longhand's serialization does not say whether it was; `none` always does.
+        (_, "-webkit-line-clamp") => (v[0] == "none").then(|| "none".to_owned()),
         (_, "outline") => Some(border::serialize_outline(v)),
         (_, "columns") => Some(border::serialize_columns(v)),
         (_, "text-decoration") => Some(border::serialize_text_decoration(v)),

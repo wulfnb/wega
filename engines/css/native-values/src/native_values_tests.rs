@@ -234,15 +234,21 @@ fn image_none_and_urls() {
         native("background-image", "linear-gradient(180deg, red, blue)").as_deref(),
         Some("linear-gradient(red, blue)")
     );
-    for value in [
-        "image-set(url(a.png) 1x)",
-        "-webkit-gradient(linear, left top, left bottom, from(red), to(blue))",
-    ] {
-        assert_eq!(
-            engine.parse("background-image", value).unwrap()[0].0,
-            "fallback"
-        );
-    }
+    assert_eq!(
+        native(
+            "background-image",
+            "-webkit-gradient(linear, left top, left bottom, from(red), to(blue))"
+        )
+        .as_deref(),
+        Some("linear-gradient(red 0%, blue 100%)")
+    );
+    assert_eq!(
+        engine
+            .parse("background-image", "image-set(url(a.png) 1x)")
+            .unwrap()[0]
+            .0,
+        "fallback"
+    );
 }
 
 #[test]

@@ -8,9 +8,9 @@
 //! `values/generics/image.rs` (`ToCss for Gradient`, `LineDirection::to_css`,
 //! `ToCss for Circle`), MPL-2.0, the Servo build (no `-moz-` gradients).
 //!
-//! `-webkit-gradient()`, and stops whose color decides the default interpolation method
-//! in ways the serialization does not show (`color-mix()`, `light-dark()`, relative
-//! colors), are left to the fallback.
+//! `-webkit-gradient()` is in `webkit_gradient.rs`. Stops whose color decides the default
+//! interpolation method in ways the serialization does not show (`color-mix()`,
+//! `light-dark()`, relative colors) are left to the fallback.
 use crate::parse::{Cx, R, angle, component, invalid, keyword, lp, non_negative_length, run, word};
 use crate::position::position;
 use cssparser::{Delimiter, Parser, Token};
@@ -28,6 +28,9 @@ enum Compat {
 pub fn gradient(value: &str) -> Specified {
     run(value, |cx, p| {
         let name = p.expect_function()?.to_ascii_lowercase();
+        if name == "-webkit-gradient" {
+            return p.parse_nested_block(|p| crate::webkit_gradient::webkit_gradient(cx, p));
+        }
         let (compat, rest) = match name.strip_prefix("-webkit-") {
             Some(rest) => (Compat::WebKit, rest),
             None => (Compat::Modern, name.as_str()),
@@ -40,8 +43,6 @@ pub fn gradient(value: &str) -> Specified {
             ("linear-gradient", _) => p.parse_nested_block(|p| linear(cx, p, compat))?,
             ("radial-gradient", _) => p.parse_nested_block(|p| radial(cx, p, compat))?,
             ("conic-gradient", Compat::Modern) => p.parse_nested_block(|p| conic(cx, p))?,
-            // ponytail: `-webkit-gradient()` is rewritten into a modern gradient by Stylo
-            // (stop sorting, point comparison); left to the fallback until a page needs it.
             _ => return cx.unported(),
         };
         let mut out = String::new();

@@ -52,14 +52,35 @@ pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
         return Specified::Parsed(keyword_enum(info, KEYWORD_TYPES[i].1, value));
     }
     let each = |item: fn(&str) -> Specified| list(info.list, value, item);
-    // The intrinsic sizes and their `-moz-` aliases (Stylo `parse_size_non_length`).
+    // The intrinsic sizes and their `-moz-` aliases (Stylo `parse_size_non_length`), with
+    // `-webkit-fill-available` and `stretch`, whose preferences are on.
     if matches!(info.value_type, "Size" | "MaxSize" | "FlexBasis")
         && let Some(Token::Ident(word)) = single_token(value)
     {
         let word = word.to_ascii_lowercase();
-        let word = word.strip_prefix("-moz-").unwrap_or(&word);
-        if ["min-content", "max-content", "fit-content"].contains(&word) {
+        let word = match word.as_str() {
+            "-moz-min-content" | "-moz-max-content" | "-moz-fit-content" => &word[5..],
+            _ => &word,
+        };
+        if [
+            "min-content",
+            "max-content",
+            "fit-content",
+            "-webkit-fill-available",
+            "stretch",
+        ]
+        .contains(&word)
+        {
             return Specified::Parsed(Some(word.to_owned()));
+        }
+        // Any other keyword but `auto` / `none` / `content` is invalid.
+        let other: &[&str] = match info.value_type {
+            "Size" => &["auto"],
+            "MaxSize" => &["none"],
+            _ => &["content", "auto"],
+        };
+        if !other.contains(&word) {
+            return Specified::Parsed(None);
         }
     }
     // `(keywords handled here, negative values allowed, percentages allowed)`.

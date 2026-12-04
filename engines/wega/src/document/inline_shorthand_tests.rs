@@ -38,6 +38,13 @@ const CORPUS: &[&str] = &[
     "0",
     "1",
     "1 2",
+    // `-webkit-line-clamp`.
+    "2 auto",
+    "2.5",
+    "+3",
+    "NONE",
+    "none 2",
+    "calc(2)",
     "1 2 3",
     "10px",
     "-10px",

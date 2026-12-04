@@ -20,6 +20,7 @@ mod properties;
 mod shape_function;
 mod shapes;
 mod svg_path;
+mod webkit_gradient;
 
 pub use gradient::gradient;
 pub use properties::{clip_path, d, offset_path};
