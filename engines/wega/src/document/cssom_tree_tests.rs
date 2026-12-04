@@ -62,7 +62,7 @@ impl Context for NativeParts {
     }
 }
 
-const SHEETS: &[&str] = &[
+pub(super) const SHEETS: &[&str] = &[
     "a { color: red }",
     "a{color:red;background:blue}",
     "a, b > c { margin: 1px 2px; color: red !important }",

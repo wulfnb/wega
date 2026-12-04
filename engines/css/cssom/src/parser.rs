@@ -482,12 +482,14 @@ impl<'i> QualifiedRuleParser<'i> for RuleParser<'_> {
         input: &mut Parser<'i>,
     ) -> Result<(), Error> {
         self.flush_declarations();
+        let body = input.position();
         let (block, rules) = self.parse_nested(input, Kind::Style, true);
         self.rules.push(CssRule::Style {
             selectors,
             block,
             rules,
             location: start.source_location(),
+            source: input.slice_from(body).to_owned(),
         });
         if self.nesting.is_empty() {
             self.state = State::Body;

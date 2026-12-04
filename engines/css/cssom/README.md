@@ -19,8 +19,8 @@ errors (`HierarchyRequestError`, `InvalidStateError`, `IndexSizeError`, `SyntaxE
 
 ## Expected dependencies
 
-`cssparser`, `wega-css-parser` (`DeclarationBlock`, property table), `wega-css-specified`,
-`wega-css-supports`.
+`cssparser`, `wega-css-parser` (`DeclarationBlock`, property table, the cascade's
+`StyleSheet`), `wega-css-selectors`, `wega-css-specified`, `wega-css-supports`.
 
 ## Dependencies to avoid
 
@@ -28,7 +28,15 @@ errors (`HierarchyRequestError`, `InvalidStateError`, `IndexSizeError`, `SyntaxE
 
 ## Current status
 
-Ported from Stylo `stylesheets/*` (MPL-2.0). `wega-engine`'s `native_rule_tree_matches_stylo`
-and `native_rule_edits_match_stylo` compare it with Stylo's CSSOM. Not wired into the engine
-yet: `@font-face`, `@property` and `@font-feature-values` are still `CssRule::Unported`, and
-native selector and media query serialization are in progress.
+Ported from Stylo `stylesheets/*` (MPL-2.0) and wired into the engine: `document.styleSheets`,
+`insertRule()`/`deleteRule()` and DevTools rule inspection read the tree for every sheet it
+ports; a rule with a value not ported yet (`CssRule::Unported`) leaves the sheet on Stylo.
+
+`StyleSheet::cascade()` (`cascade.rs`) gives the native cascade its sheet from the tree, so a
+sheet is parsed once: conditions, layers and namespaces come from the tree, and each style
+rule's declarations from its block text as written (`CssRule::Style::source`), which the
+cascade parses with its own declaration parser.
+
+Checks in `wega-engine`: `native_rule_tree_matches_stylo` and `native_rule_edits_match_stylo`
+compare the tree with Stylo's CSSOM; `cascade_from_tree_matches_cascade_from_text` compares
+`cascade()` with the cascade parsing the sheet's text.

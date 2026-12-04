@@ -493,17 +493,32 @@ impl NativeResources for WegaDocument {
             {
                 continue;
             }
-            let (Some(css), Some(url)) =
-                (self.native_stylesheet_text(key), self.stylesheet_url(key))
-            else {
+            let Some(url) = self.stylesheet_url(key) else {
                 continue;
             };
+            // The native rule tree gives the cascade its sheet without parsing it again;
+            // a sheet the tree does not port is parsed from its text.
             let mut pieces = Vec::new();
-            self.import_pieces(&css, &url, 0, &[], &mut pieces);
-            pieces.push((css, url, Vec::new()));
+            let own = match self.native_trees.get(&key) {
+                Some(tree) => {
+                    self.import_rule_pieces(&tree.rules, &url, 0, &[], &mut pieces);
+                    tree.cascade()
+                }
+                None => {
+                    let Some(css) = self.native_stylesheet_text(key) else {
+                        continue;
+                    };
+                    self.import_pieces(&css, &url, 0, &[], &mut pieces);
+                    wega_css_parser::StyleSheet::parse(&css)
+                }
+            };
+            let mut pieces: Vec<_> = pieces
+                .into_iter()
+                .map(|(css, base, media)| (wega_css_parser::StyleSheet::parse(&css), base, media))
+                .collect();
+            pieces.push((own, url, Vec::new()));
             let owner_media = node.attr("media").filter(|m| !m.trim().is_empty());
-            for (css, base, media) in pieces {
-                let mut sheet = wega_css_parser::StyleSheet::parse(&css);
+            for (mut sheet, base, media) in pieces {
                 self.report_dropped_css(&sheet.unsupported);
                 for face in &sheet.font_faces {
                     self.fetch_font(face, &base);
@@ -739,3 +754,7 @@ mod cssom_tree_tests;
 #[cfg(test)]
 #[path = "cssom_descriptor_corpus.rs"]
 mod cssom_descriptor_corpus;
+
+#[cfg(test)]
+#[path = "cssom_cascade_tests.rs"]
+mod cssom_cascade_tests;

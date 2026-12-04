@@ -16,7 +16,7 @@ use wega_css_queries::Specified;
 /// condition the native parser does not port marks the sheet as unported.
 pub(super) struct NativeContext {
     values: NativeFirst<inline::StyloValues>,
-    unported: Cell<bool>,
+    pub(super) unported: Cell<bool>,
 }
 
 impl NativeContext {

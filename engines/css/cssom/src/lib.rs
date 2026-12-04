@@ -12,6 +12,7 @@
 //! caller can tell when to fall back.
 #![forbid(unsafe_code)]
 
+mod cascade;
 mod font_face;
 mod font_feature_values;
 mod keyframes;
@@ -64,6 +65,9 @@ pub enum CssRule {
         rules: Vec<CssRule>,
         /// Where the selector starts (line from 0, column from 1), as Stylo records it.
         location: cssparser::SourceLocation,
+        /// The block's text as written, for the native cascade, which parses declarations
+        /// with its own grammar (see [`StyleSheet::cascade`]).
+        source: String,
     },
     NestedDeclarations(DeclarationBlock),
     Media {

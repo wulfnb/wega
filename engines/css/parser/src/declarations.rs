@@ -38,40 +38,57 @@ fn parse_stylesheet(css: &str) -> StyleSheet {
         }
     }
 
-    for rule in &sheet_rules {
-        for decl in &rule.declarations {
-            if matches!(decl.property.as_str(), "font-size" | "line-height")
-                && (decl.value.contains("vw") || decl.value.contains("vh"))
-                && rules.unsupported.len() < 256
-            {
-                rules
-                    .unsupported
-                    .push(format!("viewport-relative typography:{}", decl.property));
-            }
-            if decl.typed == Parsed::Invalid && rules.unsupported.len() < 256 {
-                rules
-                    .unsupported
-                    .push(format!("invalid value:{}: {}", decl.property, decl.value));
-            }
-            if !supported_property(&decl.property) && rules.unsupported.len() < 256 {
-                rules
-                    .unsupported
-                    .push(format!("property:{}", decl.property));
-            }
-        }
-    }
-    rules.unsupported.sort();
-    rules.unsupported.dedup();
-    let mut sheet = StyleSheet {
+    StyleSheet {
         rules: sheet_rules,
         font_faces,
         imports,
         unsupported: rules.unsupported,
         registered_properties: rules.registered,
         index: Default::default(),
-    };
-    sheet.reindex();
-    sheet
+    }
+    .finish()
+}
+
+impl StyleSheet {
+    /// Complete a parsed sheet: report the declarations the cascade drops and index the rules.
+    pub fn finish(mut self) -> Self {
+        let unsupported = &mut self.unsupported;
+        for decl in self.rules.iter().flat_map(|r| &r.declarations) {
+            if unsupported.len() >= 256 {
+                break;
+            }
+            if matches!(decl.property.as_str(), "font-size" | "line-height")
+                && (decl.value.contains("vw") || decl.value.contains("vh"))
+            {
+                unsupported.push(format!("viewport-relative typography:{}", decl.property));
+            }
+            if decl.typed == Parsed::Invalid {
+                unsupported.push(format!("invalid value:{}: {}", decl.property, decl.value));
+            }
+            if !supported_property(&decl.property) {
+                unsupported.push(format!("property:{}", decl.property));
+            }
+        }
+        self.unsupported.sort();
+        self.unsupported.dedup();
+        self.reindex();
+        self
+    }
+}
+
+/// Whether an `@supports` condition holds, as the cascade evaluates it; `None` for a
+/// syntax error, which drops the rule.
+pub fn supports_condition_holds(condition: &str) -> Option<bool> {
+    Parser::new(condition)
+        .parse_entirely(|p| {
+            supports_condition(p, 0).map_err(|_| p.new_error_for_next_token::<()>())
+        })
+        .ok()
+}
+
+/// An `@font-face` rule from its descriptor list (`name: value; …`).
+pub fn font_face_rule(descriptors: &str) -> FontFaceRule {
+    parse_font_face_rule(raw_declarations(descriptors))
 }
 
 pub(crate) struct Declarations;

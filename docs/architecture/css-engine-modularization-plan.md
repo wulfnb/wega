@@ -414,6 +414,22 @@ from Stylo 0.22.0, each module naming its source:
 - **Results:** no WPT test lost against the previous commit in `css/cssom`, `css/css-color`,
   `css/css-values`, the `parsing/` suites and `css-grid`.
 
+Part 4, the cascade reads the rule tree (2026-12-04): for every sheet the native tree ports,
+`wega_css_cssom::StyleSheet::cascade()` gives the native cascade its sheet, so the sheet is
+parsed once and edited sheets no longer go through Stylo's serialization. Conditions, layers,
+namespaces, `@import`, `@font-face` and `@property` come from the tree; each style rule keeps
+its block text (`CssRule::Style::source`), which the cascade parses with its own declaration
+parser, because it applies shorthands as authored. Sheets the tree does not port keep the
+text path.
+- `cascade_from_tree_matches_cascade_from_text` compares the two over 480 sheets (the CSSOM
+  corpora and the site fixtures' `<style>` sheets); every site sheet matches. Intended
+  differences, all where the tree follows Stylo: invalid `@property` rules and `@font-face`
+  descriptors are dropped, media features with `calc()` parse, and rules whose selectors all
+  use a `-webkit-` pseudo-element Stylo rejects are dropped.
+- WPT `css-cascade`, `mediaqueries`, `css-conditional`, `css-namespaces`, `css-fonts` and
+  `cssom`: 925 tests in common, 6 better (`mediaqueries/mq-calc-00*`), none worse.
+- Not yet: the cascade ignores nested style rules and `@container`, as before.
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:

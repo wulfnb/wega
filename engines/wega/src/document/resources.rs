@@ -107,11 +107,22 @@ impl WegaDocument {
         media: &[String],
         out: &mut Vec<(String, Url, Vec<String>)>,
     ) {
+        let imports = wega_css_cssom::StyleSheet::imports(text, &self.native_context());
+        self.import_rule_pieces(&imports, base, depth, media, out);
+    }
+    /// [`Self::import_pieces`] for a sheet's parsed rules (only its `@import` rules count).
+    pub(super) fn import_rule_pieces(
+        &self,
+        rules: &[wega_css_cssom::CssRule],
+        base: &Url,
+        depth: usize,
+        media: &[String],
+        out: &mut Vec<(String, Url, Vec<String>)>,
+    ) {
         if depth >= 8 {
             return;
         }
-        let cx = self.native_context();
-        for import in wega_css_cssom::StyleSheet::imports(text, &cx) {
+        for import in rules {
             let wega_css_cssom::CssRule::Import {
                 url,
                 layer,
@@ -123,17 +134,19 @@ impl WegaDocument {
             };
             // ponytail: layered imports are skipped, as before; cascade layers for imported
             // sheets need the native cascade to take a layer per sheet.
-            if layer != wega_css_cssom::ImportLayer::None
-                || supports.is_some_and(|c| !c.eval(&super::inline::Supports(self)))
+            if *layer != wega_css_cssom::ImportLayer::None
+                || supports
+                    .as_ref()
+                    .is_some_and(|c| !c.eval(&super::inline::Supports(self)))
             {
                 continue;
             }
-            let Ok(url) = base.join(&url) else { continue };
+            let Ok(url) = base.join(url) else { continue };
             let loaded = self.imports.borrow().get(&url).cloned();
             match loaded {
                 Some(Some((final_url, child))) => {
                     let mut media = media.to_vec();
-                    media.extend((!import_media.is_empty()).then_some(import_media));
+                    media.extend((!import_media.is_empty()).then(|| import_media.clone()));
                     self.import_pieces(&child, &final_url, depth + 1, &media, out);
                     out.push((child, final_url, media));
                 }
