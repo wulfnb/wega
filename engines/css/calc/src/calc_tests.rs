@@ -316,6 +316,41 @@ fn progress() {
     ]);
 }
 
+/// Anchor functions, only where the caller allows them (Stylo `AdditionalFunctions`).
+#[test]
+fn anchors() {
+    use super::{Anchors, length_percentage_with_anchors as with};
+    let both = Anchors {
+        anchor: true,
+        anchor_size: true,
+    };
+    let size = Anchors {
+        anchor: false,
+        anchor_size: true,
+    };
+    check_invalid(&[
+        ("calc(anchor(--a top))", Length),
+        ("calc(anchor-size(width))", Length),
+    ]);
+    assert_eq!(
+        with("calc(anchor(--a top) + 1px)", both),
+        Specified::Parsed(Some("calc(anchor(--a top) + 1px)".into()))
+    );
+    assert_eq!(with("calc(anchor(top))", size), Specified::Parsed(None));
+    assert_eq!(
+        with("calc(anchor-size(width) / 2)", size),
+        Specified::Parsed(Some("calc(0.5 * anchor-size(width))".into()))
+    );
+    // A lone fallback length stays as written; a calculation, simplified when parsed, keeps
+    // its `calc()`.
+    assert_eq!(
+        with("calc(anchor(top, 0) + anchor(50%, calc(1px + 2px)))", both),
+        Specified::Parsed(Some(
+            "calc(anchor(top, 0px) + anchor(calc(50%), calc(3px)))".into()
+        ))
+    );
+}
+
 /// Tree-counting functions: numbers known once the element is, so nothing folds into them.
 #[test]
 fn tree_counting() {
@@ -372,7 +407,6 @@ fn negated() {
 fn unported() {
     check_unported(&[
         // Functions behind prefs, needing an element, or substituted before parsing.
-        ("calc(anchor(--a top))", Length),
         ("anchor-size(width)", Length),
         ("calc(var(--x))", Length),
         ("calc(env(foo) + 1px)", Length),

@@ -47,8 +47,9 @@ pub use text::{text_align, text_decoration_inset, text_overflow};
 pub use timeline::{animation_range, animation_timeline};
 pub use ui::cursor;
 pub use wega_css_calc::{
-    CalcKind, animation_iteration_count, border_spacing, column_count, corner_radius,
-    length_or_number, length_percentage, math_function, number, opacity, svg_opacity, time,
+    Anchors, CalcKind, anchor_function, anchor_size_function, animation_iteration_count,
+    border_spacing, column_count, corner_radius, length_or_number, length_percentage,
+    length_percentage_with_anchors, math_function, number, opacity, svg_opacity, time,
 };
 pub use wega_css_color::{caret_color, color, color_scheme, interpolation_method, scrollbar_color};
 pub use wega_css_layout_values::{

@@ -64,7 +64,8 @@ fn four_sides_and_two_values() {
     assert_eq!(round_trip("overflow", "scroll hidden"), "scroll hidden");
     assert_eq!(round_trip("overflow", "overlay"), "auto");
     assert_eq!(round_trip("margin", "calc(1px + 2%)"), "calc(2% + 1px)");
-    assert!(unported("margin", "1px anchor-size(width)"));
+    // Anchor functions are invalid while anchor positioning is off, as in Stylo.
+    assert_eq!(values("margin", "1px anchor-size(width)"), None);
     assert_eq!(values("margin", "1px rgb(1, 2, 3)"), None);
 }
 

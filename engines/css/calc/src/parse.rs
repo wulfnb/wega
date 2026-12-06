@@ -1,8 +1,9 @@
 //! Parsing of math functions into a calculation tree.
 //!
 //! Ported from Stylo `values/specified/calc.rs` (`CalcNode::parse`, `parse_argument`,
-//! `parse_product`, `parse_one`, `MathFunction`, MPL-2.0). `anchor()`, `anchor-size()` and
-//! substitution functions are reported as [`Unported`].
+//! `parse_product`, `parse_one`, `MathFunction`, MPL-2.0). Substitution functions are reported
+//! as [`Unported`].
+use super::anchor::Anchors;
 use super::leaf::{Leaf, TreeCounting};
 use super::node::{MinMaxOp, ModRemOp, Node, RoundingStrategy};
 use super::types::{BaseType, NumericType};
@@ -12,18 +13,18 @@ use cssparser::{ParseError, ParseErrorKind, Parser, Token};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Unported;
 
-type Error = ParseError<Unported>;
+pub(crate) type Error = ParseError<Unported>;
 
 /// Whether `error` reports unported syntax rather than invalid syntax.
 pub(crate) fn is_unported(error: &Error) -> bool {
     matches!(error.kind, ParseErrorKind::Custom(Unported))
 }
 
-fn invalid() -> Error {
+pub(crate) fn invalid() -> Error {
     ParseError::unexpected_token()
 }
 
-fn unported() -> Error {
+pub(crate) fn unported() -> Error {
     ParseError::custom(Unported)
 }
 
@@ -86,9 +87,7 @@ impl Function {
             "progress" => Self::Progress,
             "sibling-count" => Self::SiblingCount,
             "sibling-index" => Self::SiblingIndex,
-            "anchor" | "anchor-size" | "var" | "env" | "attr" => {
-                return Err(unported());
-            }
+            "var" | "env" | "attr" => return Err(unported()),
             _ => return Err(invalid()),
         })
     }
@@ -101,6 +100,8 @@ pub(crate) struct Context {
     /// Whether the value belongs to an element (a declaration, not a media query), so
     /// tree-counting functions are allowed (Stylo `has_element_context`).
     pub(crate) element: bool,
+    /// The anchor functions allowed (Stylo `additional_functions`).
+    pub(crate) anchors: Anchors,
 }
 
 impl Context {
@@ -108,6 +109,7 @@ impl Context {
         Self {
             percentage,
             element,
+            anchors: Anchors::default(),
         }
     }
 }
@@ -295,7 +297,7 @@ pub(crate) fn parse(
 }
 
 /// A sum of products, e.g. `2 + 3 * 100%`.
-fn parse_argument(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
+pub(crate) fn parse_argument(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
     let mut sum = vec![parse_product(cx, input)?];
     loop {
         let start = input.state();
@@ -390,6 +392,14 @@ fn parse_one(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
         },
         Token::ParenthesisBlock => {
             return input.parse_nested_block(|input| parse_argument(cx, input));
+        }
+        Token::Function(name) if cx.anchors.anchor && name.eq_ignore_ascii_case("anchor") => {
+            return super::anchor::parse_in_calc(cx, input);
+        }
+        Token::Function(name)
+            if cx.anchors.anchor_size && name.eq_ignore_ascii_case("anchor-size") =>
+        {
+            return super::anchor::parse_size_in_calc(cx, input);
         }
         Token::Function(name) => {
             let function = Function::from_name(&name)?;

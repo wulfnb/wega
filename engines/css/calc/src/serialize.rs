@@ -16,6 +16,18 @@ enum Level {
     Nested,
 }
 
+impl super::anchor::Fallback {
+    /// Stylo `GenericAnchorFunctionFallback::to_css`.
+    fn to_css(&self, dest: &mut String) {
+        let level = if self.is_calc {
+            Level::CalculationRoot
+        } else {
+            Level::ArgumentRoot
+        };
+        self.node.to_css_impl(dest, level);
+    }
+}
+
 impl Node {
     /// The tree as Stylo serializes a specified math function.
     pub(crate) fn to_css(&self) -> String {
@@ -68,7 +80,7 @@ impl Node {
             // A tree-counting function is its own function at the root.
             Node::Leaf(Leaf::TreeCounting(_)) => None,
             Node::Leaf(_) if level == Level::CalculationRoot => Some("calc("),
-            Node::Leaf(_) => None,
+            Node::Leaf(_) | Node::Anchor(_) | Node::AnchorSize(_) => None,
         };
         if let Some(opening) = opening {
             dest.push_str(opening);
@@ -166,6 +178,12 @@ impl Node {
                 args(dest, &[value, start, end]);
             }
             Node::Leaf(l) => dest.push_str(&l.to_css()),
+            Node::Anchor(anchor) => anchor.to_css(
+                dest,
+                |side, dest| side.to_css_impl(dest, Level::CalculationRoot),
+                |fallback, dest| fallback.to_css(dest),
+            ),
+            Node::AnchorSize(anchor) => anchor.to_css(dest, |fallback, dest| fallback.to_css(dest)),
         }
 
         if opening.is_some() {

@@ -497,6 +497,18 @@ function Stylo does, so values with math no longer go to Stylo; only `anchor()` 
 WPT `css-values`, `css-color`, `css-backgrounds`, `css-sizing` and `cssom`: 2,596 tests, no
 change.
 
+Part 4, anchor functions (2026-12-06): no value in the corpus goes to the Stylo fallback any
+more (`KNOWN_FALLBACKS` is gone). `anchor()` and `anchor-size()` are ported
+(`wega-css-calc::anchor`): whole values and inside math functions, with Stylo's fallbacks (a
+lone length as written, a calculation simplified with its own `calc()`; an `anchor()` side
+percentage simplified in place of its fallback), `inset` taking both, sizes and margins
+`anchor-size()`, and `anchor-size()` falling back to the property's own value. Stylo's
+`layout.css.anchor-positioning.enabled` is off in Wega (layout has no anchor positioning), so
+they are invalid there as in Stylo: `wega_css_native_values::set_anchor_positioning` mirrors
+the preference. `anchor_functions_with_the_preference_on` (ignored: it flips process-wide
+preferences, so it runs alone) turns both on and compares the corpus, with 46 anchor cases;
+they all match. WPT `css-values` and `css-sizing`: 1,281 tests, no change.
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:

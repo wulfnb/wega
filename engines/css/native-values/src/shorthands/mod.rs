@@ -412,7 +412,9 @@ pub(super) fn refine(value_type: &str, text: &str, parsed: Specified) -> Specifi
                 "Color" => any(COLOR_FUNCTIONS),
                 "Image" => true,
                 _ => match lengths {
-                    Some(extra) => any(MATH_FUNCTIONS) || any(extra),
+                    Some(extra) => {
+                        any(MATH_FUNCTIONS) || (crate::anchor_positioning() && any(extra))
+                    }
                     None => true,
                 },
             };

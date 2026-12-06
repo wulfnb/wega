@@ -193,6 +193,7 @@ impl Node {
                     NumericType::number(),
                 ))
             }
+            Node::Anchor(_) | Node::AnchorSize(_) => Err(()),
         }
     }
 }

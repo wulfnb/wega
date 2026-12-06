@@ -4,6 +4,7 @@
 //! `simplify_and_sort`, MPL-2.0), with typed arithmetic on (products of dimensions fold
 //! when every factor is known in its canonical unit).
 //! <https://drafts.csswg.org/css-values-4/#calc-simplification>
+use super::anchor::Side;
 use super::leaf::Leaf;
 use super::node::{MinMaxOp, Node, RoundingStrategy};
 use super::types::NumericType;
@@ -138,6 +139,21 @@ impl Node {
             }
             Node::Leaf(leaf) => {
                 leaf.simplify();
+                None
+            }
+            // Only the side of an `anchor()`, or else its fallback (as Stylo does).
+            Node::Anchor(anchor) => {
+                if let Side::Percentage(side) = &mut anchor.side {
+                    side.simplify_and_sort();
+                } else if let Some(fallback) = &mut anchor.fallback {
+                    fallback.node.simplify_and_sort();
+                }
+                None
+            }
+            Node::AnchorSize(anchor) => {
+                if let Some(fallback) = &mut anchor.fallback {
+                    fallback.node.simplify_and_sort();
+                }
                 None
             }
         }

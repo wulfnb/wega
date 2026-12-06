@@ -39,14 +39,78 @@ impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
     }
 }
 
+/// Stylo's `layout.css.anchor-positioning.enabled`: off in Wega (no anchor positioning in
+/// layout yet), so `anchor()` and `anchor-size()` are invalid, as in Stylo.
+static ANCHOR_POSITIONING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turns `anchor()` and `anchor-size()` on or off, with Stylo's preference of the same name.
+pub fn set_anchor_positioning(enabled: bool) {
+    ANCHOR_POSITIONING.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn anchor_positioning() -> bool {
+    ANCHOR_POSITIONING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
-    match parse_longhand_value(info, value) {
+    let parsed = parse_longhand_value(info, value);
+    if !matches!(parsed, Specified::Parsed(Some(_)))
+        && let Some(anchored) = anchor_functions(info, value)
+    {
+        return anchored;
+    }
+    match parsed {
         Specified::Unported => match whole_math_function(info, value) {
             Specified::Unported => invalid_or_unported(info, value),
             parsed => parsed,
         },
         parsed => parsed,
     }
+}
+
+/// `anchor()` and `anchor-size()`, whole or in a math function, for the properties Stylo
+/// allows them in: insets take both, sizes and margins `anchor-size()`. `None` if `value` is
+/// none of these.
+fn anchor_functions(info: &Longhand, value: &str) -> Option<Specified> {
+    if !anchor_positioning() {
+        return None;
+    }
+    let anchors = match info.value_type {
+        "Inset" => values::Anchors {
+            anchor: true,
+            anchor_size: true,
+        },
+        "Size" | "MaxSize" | "Margin" => values::Anchors {
+            anchor: false,
+            anchor_size: true,
+        },
+        _ => return None,
+    };
+    let Some(Token::Function(name)) = values::single_token(value) else {
+        return None;
+    };
+    if anchors.anchor && name.eq_ignore_ascii_case("anchor") {
+        // The fallback of `anchor()` is an inset without `auto`
+        // (Stylo `parse_as_anchor_function_fallback`).
+        return Some(values::anchor_function(value, &|fallback| {
+            if fallback.eq_ignore_ascii_case("auto") {
+                Specified::Parsed(None)
+            } else {
+                parse_longhand(info, fallback)
+            }
+        }));
+    }
+    if name.eq_ignore_ascii_case("anchor-size") {
+        // The fallback of `anchor-size()` is the property's own value.
+        return Some(values::anchor_size_function(value, &|fallback| {
+            parse_longhand(info, fallback)
+        }));
+    }
+    values::MATH_FUNCTIONS
+        .iter()
+        .any(|f| name.eq_ignore_ascii_case(f))
+        .then(|| values::length_percentage_with_anchors(value, anchors))
 }
 
 /// How a value of these types is built: at most `most` components per item (comma-separated
@@ -123,8 +187,7 @@ const SIMPLE_TYPES: &[(&str, Simple)] = &[
 ];
 
 /// What a parser left to the fallback, for the types of [`SIMPLE_TYPES`]: still left to it
-/// only with a part the native code cannot do (a math function that does not simplify at
-/// parse time, `anchor()`, `anchor-size()`); anything else is invalid.
+/// only with a part the native code cannot do; anything else is invalid.
 fn invalid_or_unported(info: &Longhand, value: &str) -> Specified {
     let Some((_, ty)) = SIMPLE_TYPES.iter().find(|(t, _)| *t == info.value_type) else {
         return Specified::Unported;
@@ -151,9 +214,6 @@ fn invalid_or_unported(info: &Longhand, value: &str) -> Specified {
             .iter()
             .any(|kind| matches!(values::math_function(part, *kind), Specified::Unported))
         }
-        Some(Token::Function(name)) => ["anchor", "anchor-size"]
-            .iter()
-            .any(|f| name.eq_ignore_ascii_case(f)),
         _ => false,
     };
     let items: Vec<&str> = if ty.list {

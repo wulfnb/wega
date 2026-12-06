@@ -3,8 +3,9 @@
 //! Ported from Stylo `values/generics/calc.rs` (`GenericCalcNode`, MPL-2.0), without the
 //! `progress()`, `anchor()` and `anchor-size()` nodes. Typing and resolution follow
 //! `layout.css.calc-typed-arithmetic.enabled`, which is on in Stylo 0.22.
+use super::anchor::{CalcAnchor, CalcAnchorSize};
 use super::leaf::{Leaf, SortKey};
-use super::types::{CalcType, NumericType};
+use super::types::{BaseType, CalcType, NumericType};
 use std::cmp::Ordering;
 use std::mem;
 
@@ -91,6 +92,8 @@ pub(crate) enum Node {
     Exp(Box<Node>),
     Abs(Box<Node>),
     Sign(Box<Node>),
+    Anchor(Box<CalcAnchor>),
+    AnchorSize(Box<CalcAnchorSize>),
     /// `progress([no-clamp] value, start, end)`.
     Progress {
         clamp: bool,
@@ -173,6 +176,9 @@ impl Node {
             Node::Sign(child) => {
                 child.numeric_type()?;
                 NumericType::number()
+            }
+            Node::Anchor(_) | Node::AnchorSize(_) => {
+                NumericType::length().with_percent_hint(BaseType::Length)
             }
             Node::Progress {
                 value, start, end, ..
@@ -310,13 +316,16 @@ impl Node {
             | Node::Log(..)
             | Node::Exp(..)
             | Node::Abs(..)
-            | Node::Progress { .. } => wrap_self_in_negate(self),
+            | Node::Progress { .. }
+            | Node::Anchor(_)
+            | Node::AnchorSize(_) => wrap_self_in_negate(self),
         }
     }
 
     pub(crate) fn sort_key(&self) -> SortKey {
         match self {
             Node::Leaf(l) => l.sort_key(),
+            Node::Anchor(_) | Node::AnchorSize(_) => SortKey::Px,
             _ => SortKey::Other,
         }
     }
@@ -414,7 +423,9 @@ impl Node {
                 | Node::Sqrt(_)
                 | Node::Log(..)
                 | Node::Exp(_)
-                | Node::Progress { .. } => Err(()),
+                | Node::Progress { .. }
+                | Node::Anchor(_)
+                | Node::AnchorSize(_) => Err(()),
             }
         }
         map_internal(self, &mut op)
@@ -475,7 +486,7 @@ impl Node {
                 start.visit_depth_first(f);
                 end.visit_depth_first(f);
             }
-            Node::Leaf(..) => {}
+            Node::Leaf(..) | Node::Anchor(_) | Node::AnchorSize(_) => {}
         }
         f(self);
     }

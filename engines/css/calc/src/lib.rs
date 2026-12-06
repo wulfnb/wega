@@ -6,6 +6,7 @@
 //! type-checked against what the property accepts, and serialized as Stylo serializes the
 //! specified value (keeping the tree, e.g. `calc(1px + 2px)` is `calc(3px)`).
 #![forbid(unsafe_code)]
+pub use anchor::{Anchors, anchor_function, anchor_size_function};
 use cssparser::Parser;
 pub use leaf::dimension;
 pub use length::{border_spacing, corner_radius, length_percentage};
@@ -14,6 +15,7 @@ pub use number::{
 };
 pub use wega_css_syntax::Specified;
 
+mod anchor;
 mod leaf;
 mod length;
 mod node;
@@ -113,6 +115,14 @@ fn math_function_in(value: &str, kind: CalcKind, element: bool) -> Specified {
     }
 }
 
+/// A `<length-percentage>` math function that may hold the anchor functions `anchors`
+/// allows (Stylo `parse_length_or_percentage` with `AllowAnchorPositioningFunctions`).
+pub fn length_percentage_with_anchors(value: &str, anchors: Anchors) -> Specified {
+    let mut cx = Context::new(Some(Some(BaseType::Length)), true);
+    cx.anchors = anchors;
+    parse_with(value, &cx, CalcType::Length)
+}
+
 /// A math function of type `kind`, negated as Stylo negates a specified calc value
 /// (`CalcNode::negate` on the parsed tree, without simplifying again), e.g. the angle of
 /// `rotate: -1 0 0 calc(…)`.
@@ -170,7 +180,12 @@ fn parse_as(
     percentage: Option<Option<BaseType>>,
     wanted: CalcType,
 ) -> Specified {
-    let cx = Context::new(percentage, element);
+    parse_with(value, &Context::new(percentage, element), wanted)
+}
+
+/// [`parse_as`] with a prepared context.
+fn parse_with(value: &str, cx: &Context, wanted: CalcType) -> Specified {
+    let percentage = cx.percentage;
     let mut parser = Parser::new(value);
     let result = parser.parse_entirely(|p| {
         let name = match p.next()? {
@@ -186,7 +201,7 @@ fn parse_as(
                 cssparser::ParseError::custom(parse::Unported)
             }
         })?;
-        parse::parse(&cx, p, function)
+        parse::parse(cx, p, function)
     });
     let mut node = match result {
         Ok(node) => node,

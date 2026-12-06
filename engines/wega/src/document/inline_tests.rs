@@ -144,6 +144,51 @@ const CORPUS: &[&str] = &[
     "anchor(top)",
     "anchor-size(width)",
     "calc(anchor(top) + 1px)",
+    "anchor(--a top)",
+    "anchor(top --a)",
+    "anchor(--a)",
+    "anchor(--a --b top)",
+    "anchor(50%)",
+    "anchor(--a 50%)",
+    "anchor(calc(25% + 5%))",
+    "anchor(10px)",
+    "anchor(center, 10px)",
+    "anchor(top, 0)",
+    "anchor(top, 5)",
+    "anchor(top, 10%)",
+    "anchor(top, auto)",
+    "anchor(top, calc(1px + 2px))",
+    "anchor(top, anchor(--b bottom))",
+    "anchor(top, anchor-size(width))",
+    "anchor(self-start, calc(anchor(bottom) * 2))",
+    "anchor(inside,)",
+    "anchor(TOP)",
+    "anchor-size()",
+    "anchor-size(--a)",
+    "anchor-size(--a height)",
+    "anchor-size(height --a)",
+    "anchor-size(self-inline, 10px)",
+    "anchor-size(10px)",
+    "anchor-size(auto)",
+    "anchor-size(width, auto)",
+    "anchor-size(width, none)",
+    "anchor-size(width, min-content)",
+    "anchor-size(width, anchor-size(height, 5%))",
+    "anchor-size(width 10px)",
+    "anchor-size(top)",
+    "calc(anchor-size(width) / 2)",
+    "calc(anchor-size(width, 1em) * 2 + 10px)",
+    "calc(anchor(--a center) - anchor-size(--a width) / 2)",
+    "min(anchor(top), 10px)",
+    "calc(-1 * anchor(top))",
+    "calc(anchor(50%, 1in) + 1px)",
+    "calc(anchor(calc(10% * 2)) + 0px)",
+    "calc(anchor(top, calc(10px + 5%)))",
+    "calc(anchor(top, 5) + 1px)",
+    "calc(anchor-size(width, anchor(top)))",
+    "calc(anchor(top, anchor-size(height)))",
+    "max(anchor-size(width), 50%)",
+    "clamp(0px, anchor(bottom), 100%)",
     "cross-fade(url(a.png), url(b.png))",
     "image(red)",
     "paint(foo)",
@@ -922,24 +967,31 @@ const WEGA_ONLY: &[(&str, &str)] = &[
     ("word-break", "break-word"),
 ];
 
-/// Corpus values still left to Stylo on purpose: tree-counting functions in math, which the
-/// native calc parser does not port yet, and anchor functions, valid only in some
-/// properties.
-const KNOWN_FALLBACKS: &[&str] = &[
-    "anchor(top)",
-    "anchor-size(width)",
-    "calc(anchor(top) + 1px)",
-];
-
 #[test]
 fn native_values_serialize_as_stylo_does() {
     crate::document::initialize_style_parsing();
+    compare_corpus_with_stylo();
+}
+
+/// The corpus with anchor positioning on in both engines (`anchor()`, `anchor-size()`).
+/// It flips process-wide preferences, so it runs alone:
+/// `cargo test -p wega-engine --lib anchor_functions_with_the_preference_on -- --ignored`.
+#[test]
+#[ignore = "flips process-wide preferences; run alone with --ignored"]
+fn anchor_functions_with_the_preference_on() {
+    crate::document::initialize_style_parsing();
+    style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
+    wega_css_native_values::set_anchor_positioning(true);
+    compare_corpus_with_stylo();
+}
+
+fn compare_corpus_with_stylo() {
     let stylo = StyloValues {
         url: url::Url::parse("https://example.test/").unwrap().into(),
     };
     let native = NativeFirst(Unported);
     let mut mismatches = Vec::new();
-    // Values left to the Stylo fallback: only the known ones, so the worker can do without it.
+    // Values left to the Stylo fallback: none, so the worker can do without it.
     let mut unported = Vec::new();
     for longhand in LONGHANDS {
         // Longhands this Stylo build does not support at all are Wega's call, not a mismatch.
@@ -962,10 +1014,8 @@ fn native_values_serialize_as_stylo_does() {
                 .as_ref()
                 .is_some_and(|v| v.iter().any(|(n, _)| n == UNPORTED))
             {
-                // Valid or not, every other value has a native answer.
-                if !KNOWN_FALLBACKS.contains(value) {
-                    unported.push(format!("{}: {value:?}", longhand.name));
-                }
+                // Valid or not, every value has a native answer.
+                unported.push(format!("{}: {value:?}", longhand.name));
                 continue;
             }
             if WEGA_ONLY.contains(&(longhand.name, *value)) {

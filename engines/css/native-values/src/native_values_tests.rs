@@ -212,8 +212,9 @@ fn lengths_serialize_like_stylo() {
         native("width", "-MOZ-fit-content").as_deref(),
         Some("fit-content")
     );
-    // Left to the fallback: anchor functions. Unknown units and keywords are invalid.
-    assert_eq!(one("width", "anchor-size(width)").unwrap().0, "fallback");
+    // Anchor functions (anchor positioning is off, as in Stylo), unknown units and keywords
+    // are invalid.
+    assert_eq!(engine.parse("width", "anchor-size(width)"), None);
     assert_eq!(engine.parse("width", "1foo"), None);
     assert_eq!(engine.parse("width", "bogus"), None);
     assert_eq!(
