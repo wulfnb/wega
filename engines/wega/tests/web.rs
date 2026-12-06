@@ -283,6 +283,33 @@ fn deno_web_primitives_are_available_and_core_ops_are_private() {
     assert_eq!(view.evaluate_json("[new URL('/x',location.href).pathname,new TextDecoder().decode(new TextEncoder().encode('hello')),new Blob(['test']).size,structuredClone({x:2}).x,typeof crypto.subtle,typeof ReadableStream,typeof Deno]").unwrap(),"[\"/x\",\"hello\",4,2,\"object\",\"function\",\"undefined\"]");
 }
 
+/// X25519 runs on `curve25519-dalek` 5 (vendored `deno_crypto`): the RFC 7748 §6.1 vector, and
+/// a low-order public key, whose all-zero shared secret must be rejected.
+// ponytail: WebCrypto wants an `OperationError` there; Wega throws `TypeError: invalid_argument`,
+// with `curve25519-dalek` 4 as with 5.
+#[test]
+fn webcrypto_x25519_matches_rfc_7748() {
+    let engine = Engine::new(Limits::default(), NetworkPolicy::default(), Arc::new(|| {})).unwrap();
+    let mut view = page(&engine, "https://fixture.test/");
+    view.evaluate(
+        "const hex=h=>Uint8Array.from(h.match(/../g),b=>parseInt(b,16));\
+         const str=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');\
+         (async()=>{const s=crypto.subtle;\
+         const alice=await s.importKey('pkcs8',hex('302e020100300506032b656e04220420'+\
+         '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a'),{name:'X25519'},false,['deriveBits']);\
+         const bob=await s.importKey('raw',hex('de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f'),{name:'X25519'},true,[]);\
+         const zero=await s.importKey('raw',new Uint8Array(32),{name:'X25519'},true,[]);\
+         const shared=str(await s.deriveBits({name:'X25519',public:bob},alice,256));\
+         const low=await s.deriveBits({name:'X25519',public:zero},alice,256).then(()=>'accepted',()=>'rejected');\
+         globalThis.x25519=[shared,low];})().catch(e=>globalThis.x25519=String(e))",
+    )
+    .unwrap();
+    assert_eq!(
+        wait(&mut view, "globalThis.x25519??null"),
+        "[\"4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742\",\"rejected\"]"
+    );
+}
+
 #[test]
 fn real_jquery_ajax_uses_the_bounded_xhr_path() {
     let server = Server::new();
