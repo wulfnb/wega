@@ -497,9 +497,6 @@ fn media_queries_serialize_as_stylo_does() {
             }
         }
     }
-    // Only tree-counting functions and `progress()` (not ported by `wega-css-calc`) may
-    // leave a list unported.
-    unported.retain(|t| !t.contains("sibling-index(") && !t.contains("progress("));
     assert!(unported.is_empty(), "unexpectedly unported: {unported:#?}");
     assert!(
         mismatches.is_empty(),

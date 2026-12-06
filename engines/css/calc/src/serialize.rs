@@ -2,6 +2,7 @@
 //!
 //! Ported from Stylo `values/generics/calc.rs` (`to_css_impl`, MPL-2.0).
 //! <https://drafts.csswg.org/css-values/#calc-serialize>
+use super::leaf::Leaf;
 use super::node::{MinMaxOp, ModRemOp, Node, RoundingStrategy};
 
 /// Where a node is serialized (Stylo `ArgumentLevel`).
@@ -54,6 +55,7 @@ impl Node {
             Node::Exp(_) => Some("exp("),
             Node::Abs(_) => Some("abs("),
             Node::Sign(_) => Some("sign("),
+            Node::Progress { .. } => Some("progress("),
             // Negate nodes are written by their parent sum; Stylo never roots a tree in one.
             Node::Negate(_) => Some("(-1 * "),
             Node::Invert(_) if level == Level::CalculationRoot => Some("calc(1 / "),
@@ -63,6 +65,8 @@ impl Node {
                 Level::ArgumentRoot => None,
                 Level::Nested => Some("("),
             },
+            // A tree-counting function is its own function at the root.
+            Node::Leaf(Leaf::TreeCounting(_)) => None,
             Node::Leaf(_) if level == Level::CalculationRoot => Some("calc("),
             Node::Leaf(_) => None,
         };
@@ -91,10 +95,10 @@ impl Node {
                         continue;
                     }
                     match child {
-                        Node::Leaf(l) if l.is_negative() => {
+                        Node::Leaf(l) if l.is_negative() == Some(true) => {
                             dest.push_str(" - ");
                             let mut negated = l.clone();
-                            negated.map(std::ops::Neg::neg);
+                            let _ = negated.map(std::ops::Neg::neg);
                             dest.push_str(&negated.to_css());
                         }
                         Node::Leaf(l) => {
@@ -150,6 +154,17 @@ impl Node {
                 Some(b) => args(dest, &[a, b]),
                 None => args(dest, &[a]),
             },
+            Node::Progress {
+                clamp,
+                value,
+                start,
+                end,
+            } => {
+                if !clamp {
+                    dest.push_str("no-clamp ");
+                }
+                args(dest, &[value, start, end]);
+            }
             Node::Leaf(l) => dest.push_str(&l.to_css()),
         }
 

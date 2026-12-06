@@ -137,8 +137,16 @@ fn length_unit(unit: &str) -> Option<&'static (&'static str, SortKey, Option<f32
     LENGTH_UNITS.iter().find(|u| u.0 == unit)
 }
 
-/// A leaf of a calculation tree (Stylo `Leaf`, without color components and tree-counting
-/// functions). Units are stored as their canonical lowercase names.
+/// A tree-counting function (Stylo `TreeCountingFunction`), a number known only once the
+/// element is.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(crate) enum TreeCounting {
+    SiblingCount,
+    SiblingIndex,
+}
+
+/// A leaf of a calculation tree (Stylo `Leaf`, without color components). Units are stored
+/// as their canonical lowercase names.
 #[derive(Clone, Debug)]
 pub(crate) enum Leaf {
     Length {
@@ -163,6 +171,7 @@ pub(crate) enum Leaf {
         hint: Option<BaseType>,
     },
     Number(f32),
+    TreeCounting(TreeCounting),
 }
 
 impl Leaf {
@@ -237,21 +246,22 @@ impl Leaf {
                 Some(hint) => NumericType::percent().with_percent_hint(*hint),
                 None => NumericType::percent(),
             },
-            Leaf::Number(_) => NumericType::number(),
+            Leaf::Number(_) | Leaf::TreeCounting(_) => NumericType::number(),
         }
     }
 
     /// The value in its own unit, but angles in degrees, times in seconds and resolutions in
     /// dppx (Stylo `unitless_value`).
-    pub(crate) fn unitless_value(&self) -> f32 {
-        match *self {
+    pub(crate) fn unitless_value(&self) -> Option<f32> {
+        Some(match *self {
             Leaf::Length { value, .. } => value,
             Leaf::Percentage { value, .. } => value,
             Leaf::Number(value) => value,
             Leaf::Resolution { unit, value } => Self::resolution_dppx(unit, value),
             Leaf::Angle { unit, value } => Self::angle_degrees(unit, value),
             Leaf::Time { unit, value } => Self::time_seconds(unit, value),
-        }
+            Leaf::TreeCounting(_) => return None,
+        })
     }
 
     /// The value in the canonical unit of its type, if known at parse time.
@@ -259,7 +269,7 @@ impl Leaf {
         match *self {
             Leaf::Length { unit, value } => Self::length_px(unit, value),
             Leaf::Percentage { value, hint } => (hint == Some(BaseType::Percent)).then_some(value),
-            _ => Some(self.unitless_value()),
+            _ => self.unitless_value(),
         }
     }
 
@@ -270,7 +280,8 @@ impl Leaf {
             | (Leaf::Time { unit: a, .. }, Leaf::Time { unit: b, .. })
             | (Leaf::Resolution { unit: a, .. }, Leaf::Resolution { unit: b, .. }) => a == b,
             (Leaf::Percentage { .. }, Leaf::Percentage { .. })
-            | (Leaf::Number(_), Leaf::Number(_)) => true,
+            | (Leaf::Number(_), Leaf::Number(_))
+            | (Leaf::TreeCounting(_), Leaf::TreeCounting(_)) => true,
             _ => false,
         }
     }
@@ -323,20 +334,24 @@ impl Leaf {
         })
     }
 
-    pub(crate) fn is_negative(&self) -> bool {
-        self.unitless_value().is_sign_negative()
+    /// `None` when the value is not known at parse time.
+    pub(crate) fn is_negative(&self) -> Option<bool> {
+        self.unitless_value().map(|v| v.is_sign_negative())
     }
 
-    pub(crate) fn is_infinite(&self) -> bool {
-        self.unitless_value().is_infinite()
+    /// `None` when the value is not known at parse time.
+    pub(crate) fn is_infinite(&self) -> Option<bool> {
+        self.unitless_value().map(|v| v.is_infinite())
     }
 
-    pub(crate) fn is_zero(&self) -> bool {
-        self.unitless_value() == 0.0
+    /// `None` when the value is not known at parse time.
+    pub(crate) fn is_zero(&self) -> Option<bool> {
+        self.unitless_value().map(|v| v == 0.0)
     }
 
-    pub(crate) fn is_nan(&self) -> bool {
-        self.unitless_value().is_nan()
+    /// `None` when the value is not known at parse time.
+    pub(crate) fn is_nan(&self) -> Option<bool> {
+        self.unitless_value().map(|v| v.is_nan())
     }
 
     /// `NoCalcNumber::get`: NaN as zero, clamped to the finite range.
@@ -353,8 +368,8 @@ impl Leaf {
         if matches!(self, Leaf::Percentage { hint, .. } if *hint != Some(BaseType::Percent)) {
             return None;
         }
-        let self_negative = self.is_negative();
-        if self_negative != other.is_negative() {
+        let self_negative = self.is_negative().unwrap_or(false);
+        if self_negative != other.is_negative().unwrap_or(false) {
             return Some(if self_negative {
                 Ordering::Less
             } else {
@@ -374,7 +389,8 @@ impl Leaf {
             (Leaf::Number(a), Leaf::Number(b)) => {
                 Self::number_get(*a).partial_cmp(&Self::number_get(*b))
             }
-            _ => self.unitless_value().partial_cmp(&other.unitless_value()),
+            (Leaf::TreeCounting(a), Leaf::TreeCounting(b)) => a.partial_cmp(b),
+            _ => self.unitless_value()?.partial_cmp(&other.unitless_value()?),
         }
     }
 
@@ -386,6 +402,7 @@ impl Leaf {
             Leaf::Resolution { .. } => SortKey::Dppx,
             Leaf::Angle { .. } => SortKey::Deg,
             Leaf::Length { unit, .. } => length_unit(unit).map_or(SortKey::Other, |u| u.1),
+            Leaf::TreeCounting(_) => SortKey::Other,
         }
     }
 
@@ -396,10 +413,10 @@ impl Leaf {
                 Some(px) => Self::px(px),
                 None => return,
             },
-            Leaf::Resolution { .. } => Self::dppx(self.unitless_value()),
-            Leaf::Time { .. } => Self::seconds(self.unitless_value()),
-            Leaf::Angle { .. } => Self::deg(self.unitless_value()),
-            Leaf::Percentage { .. } | Leaf::Number(_) => return,
+            Leaf::Resolution { unit, value } => Self::dppx(Self::resolution_dppx(unit, value)),
+            Leaf::Time { unit, value } => Self::seconds(Self::time_seconds(unit, value)),
+            Leaf::Angle { unit, value } => Self::deg(Self::angle_degrees(unit, value)),
+            Leaf::Percentage { .. } | Leaf::Number(_) | Leaf::TreeCounting(_) => return,
         };
     }
 
@@ -434,19 +451,25 @@ impl Leaf {
                     value: op(*a, *b),
                 }
             }
-            (Leaf::Angle { .. }, _) => Self::deg(op(self.unitless_value(), other.unitless_value())),
-            (Leaf::Time { .. }, _) => {
-                Self::seconds(op(self.unitless_value(), other.unitless_value()))
+            (Leaf::Angle { unit: ua, value: a }, Leaf::Angle { unit: ub, value: b }) => {
+                Self::deg(op(Self::angle_degrees(ua, *a), Self::angle_degrees(ub, *b)))
             }
-            (Leaf::Resolution { .. }, _) => {
-                Self::dppx(op(self.unitless_value(), other.unitless_value()))
+            (Leaf::Time { unit: ua, value: a }, Leaf::Time { unit: ub, value: b }) => {
+                Self::seconds(op(Self::time_seconds(ua, *a), Self::time_seconds(ub, *b)))
+            }
+            (Leaf::Resolution { unit: ua, value: a }, Leaf::Resolution { unit: ub, value: b }) => {
+                Self::dppx(op(
+                    Self::resolution_dppx(ua, *a),
+                    Self::resolution_dppx(ub, *b),
+                ))
             }
             _ => return Err(()),
         })
     }
 
-    /// Maps the value with `op`, converting to the canonical unit where Stylo does.
-    pub(crate) fn map(&mut self, mut op: impl FnMut(f32) -> f32) {
+    /// Maps the value with `op`, converting to the canonical unit where Stylo does; fails
+    /// for a value not known at parse time.
+    pub(crate) fn map(&mut self, mut op: impl FnMut(f32) -> f32) -> Result<(), ()> {
         *self = match *self {
             Leaf::Length { unit, value } => match Self::length_px(unit, value) {
                 Some(px) => Self::px(op(px)),
@@ -455,15 +478,17 @@ impl Leaf {
                     value: op(value),
                 },
             },
-            Leaf::Angle { .. } => Self::deg(op(self.unitless_value())),
-            Leaf::Time { .. } => Self::seconds(op(self.unitless_value())),
-            Leaf::Resolution { .. } => Self::dppx(op(self.unitless_value())),
+            Leaf::Angle { unit, value } => Self::deg(op(Self::angle_degrees(unit, value))),
+            Leaf::Time { unit, value } => Self::seconds(op(Self::time_seconds(unit, value))),
+            Leaf::Resolution { unit, value } => Self::dppx(op(Self::resolution_dppx(unit, value))),
             Leaf::Percentage { value, hint } => Leaf::Percentage {
                 value: op(value),
                 hint,
             },
             Leaf::Number(value) => Leaf::Number(op(value)),
+            Leaf::TreeCounting(_) => return Err(()),
         };
+        Ok(())
     }
 
     /// The `sign()` of a leaf as a number leaf, if known at parse time.
@@ -474,7 +499,7 @@ impl Leaf {
         {
             return Err(());
         }
-        Ok(Leaf::Number(calc_sign(leaf.unitless_value())))
+        Ok(Leaf::Number(calc_sign(leaf.unitless_value().ok_or(())?)))
     }
 
     /// The leaf as Stylo serializes it, in its own unit.
@@ -486,6 +511,8 @@ impl Leaf {
             | Leaf::Resolution { unit, value } => dimension(value, unit),
             Leaf::Percentage { value, .. } => dimension(value * 100., "%"),
             Leaf::Number(value) => dimension(value, ""),
+            Leaf::TreeCounting(TreeCounting::SiblingCount) => "sibling-count()".to_owned(),
+            Leaf::TreeCounting(TreeCounting::SiblingIndex) => "sibling-index()".to_owned(),
         }
     }
 }

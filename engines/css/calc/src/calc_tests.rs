@@ -280,23 +280,103 @@ fn invalid_syntax() {
 }
 
 /// What this port leaves to Stylo.
+/// Typed arithmetic: products of dimensions fold when every factor has a canonical value.
+#[test]
+fn typed_arithmetic() {
+    check(&[
+        ("calc(1px * 2px / 1px)", Length, "calc(2px)"),
+        ("calc(1px / 1px)", Number, "calc(1)"),
+        ("calc(1in / 1px)", Number, "calc(96)"),
+        ("calc(1s / 1ms)", Number, "calc(1000)"),
+        ("calc(10% / 20%)", LineHeightNumber, "calc(10% / 20%)"),
+        ("calc(1em / 1px)", Number, "calc(1em / 1px)"),
+    ]);
+    check_invalid(&[("calc(1px * 1px)", Length), ("calc(1px / 1s)", Number)]);
+}
+
+/// `progress()`, folded when its three arguments share a unit (Stylo's simplification).
+#[test]
+fn progress() {
+    check(&[
+        ("progress(1px, 0px, 2px)", Number, "calc(0.5)"),
+        ("progress(3px, 0px, 2px)", Number, "calc(1)"),
+        ("progress(no-clamp 3px, 0px, 2px)", Number, "calc(1.5)"),
+        ("progress(1px, 1px, 1px)", Number, "calc(0)"),
+        ("progress(1em, 0px, 2px)", Number, "progress(1em, 0px, 2px)"),
+        (
+            "calc(1px * progress(1in, 0px, 192px))",
+            Length,
+            "calc(0.5px)",
+        ),
+        ("log(2, progress(1, 0, 2))", Number, "calc(-1)"),
+    ]);
+    check_invalid(&[
+        ("progress(1px, 0s, 2px)", Number),
+        ("progress(1px, 2px)", Number),
+    ]);
+}
+
+/// Tree-counting functions: numbers known once the element is, so nothing folds into them.
+#[test]
+fn tree_counting() {
+    check(&[
+        (
+            "calc(pow(2, sibling-index()))",
+            Integer,
+            "pow(2, sibling-index())",
+        ),
+        ("sibling-count()", Integer, "sibling-count()"),
+        (
+            "calc(sibling-index() * 1px)",
+            Length,
+            "calc(1px * sibling-index())",
+        ),
+        (
+            "calc(-1 * sibling-index())",
+            Number,
+            "calc(-1 * sibling-index())",
+        ),
+    ]);
+    check_invalid(&[
+        ("sibling-index(1)", Number),
+        ("calc(sibling-index() * 1px)", Number),
+    ]);
+    assert_eq!(
+        super::math_function_without_element("sibling-index()", Number),
+        Specified::Parsed(None)
+    );
+}
+
+/// Stylo `Angle::neg` on a calc angle: the tree negated in place, not simplified again.
+#[test]
+fn negated() {
+    use super::negated_math_function;
+    let negated = |v| negated_math_function(v, Angle);
+    assert_eq!(
+        negated("calc(10deg)"),
+        Specified::Parsed(Some("calc(-10deg)".into()))
+    );
+    assert_eq!(
+        negated("calc(10deg * sibling-index() - 1turn)"),
+        Specified::Parsed(Some("calc(360deg - (10deg * sibling-index()))".into()))
+    );
+    // A product is wrapped (Stylo's release build writes the root Negate this way).
+    assert_eq!(
+        negated("calc(sibling-index() * 1deg)"),
+        Specified::Parsed(Some("(-1 * (1deg * sibling-index()))".into()))
+    );
+    assert_eq!(negated("calc(1px)"), Specified::Parsed(None));
+}
+
 #[test]
 fn unported() {
     check_unported(&[
-        // Typed arithmetic (a product of dimensions) that may be valid.
-        ("calc(1px * 2px / 1px)", Length),
-        ("calc(1px / 1px)", Number),
         // Functions behind prefs, needing an element, or substituted before parsing.
-        ("calc(1em + progress(1px, 0px, 2px))", Length),
-        ("calc(pow(2, sibling-index()))", Integer),
-        ("sibling-count()", Integer),
         ("calc(anchor(--a top))", Length),
         ("anchor-size(width)", Length),
         ("calc(var(--x))", Length),
         ("calc(env(foo) + 1px)", Length),
         ("calc(attr(x type(<length>)))", Length),
-        ("round(1px, progress(1px, 0px, 2px))", Length),
-        ("log(2, progress(1, 0, 2))", Number),
         // Not a math function at all.
         ("var(--x)", Length),
         ("rgb(1 2 3)", Length),

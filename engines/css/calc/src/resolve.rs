@@ -176,6 +176,23 @@ impl Node {
                 let (value, _) = c.resolve_internal()?;
                 Ok((calc_sign(value), NumericType::number()))
             }
+            Node::Progress {
+                clamp,
+                value,
+                start,
+                end,
+            } => {
+                let (value, value_ty) = value.resolve_internal()?;
+                let (start, start_ty) = start.resolve_internal()?;
+                let (end, end_ty) = end.resolve_internal()?;
+                NumericType::add_two_types(&value_ty, &start_ty)?;
+                NumericType::add_two_types(&value_ty, &end_ty)?;
+                NumericType::add_two_types(&start_ty, &end_ty)?;
+                Ok((
+                    super::node::progress(*clamp, value, start, end),
+                    NumericType::number(),
+                ))
+            }
         }
     }
 }

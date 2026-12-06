@@ -2,8 +2,7 @@
 //! `transform-origin`.
 //!
 //! Ported from Stylo `values/specified/transform.rs`, `values/generics/transform.rs` and
-//! `values/specified/angle.rs` (MPL-2.0). The `rotate` property leaves math functions to the
-//! fallback.
+//! `values/specified/angle.rs` and `values/specified/number.rs` (MPL-2.0).
 use super::{CalcKind, MATH_FUNCTIONS, Specified, length_percentage, math_function};
 use cssparser::{ParseError, Parser, Token};
 
@@ -364,57 +363,118 @@ pub fn transform(value: &str) -> Specified {
 /// `rotate`: `none`, an angle, or an axis (`x`, `y`, `z` or three numbers) and an angle in
 /// either order, serialized as Stylo does (axis-aligned axes as keywords or a bare angle).
 pub fn rotate(value: &str) -> Specified {
+    /// An angle or a number: a literal, or a math function kept as Stylo serializes it.
+    enum Part<T> {
+        Literal(T),
+        Math(String),
+    }
+    fn math_part<T>(p: &mut Parser<'_>, kind: CalcKind) -> Option<R<Part<T>>> {
+        let start = p.position();
+        math(p, kind).map(|r| r.map(|_| Part::Math(p.slice_from(start).trim().to_owned())))
+    }
+    let angle_part = |p: &mut Parser<'_>| -> R<Part<(f32, String)>> {
+        match math_part(p, CalcKind::Angle) {
+            Some(part) => part,
+            None => angle(p, false).map(Part::Literal),
+        }
+    };
+    let number_part = |p: &mut Parser<'_>| -> R<Part<f32>> {
+        match math_part(p, CalcKind::Number) {
+            Some(part) => part,
+            None => number(p).map(Part::Literal),
+        }
+    };
+    let math_css = |source: &str, kind: CalcKind, negate: bool| -> R<String> {
+        let parsed = if negate {
+            wega_css_calc::negated_math_function(source, kind)
+        } else {
+            math_function(source, kind)
+        };
+        match parsed {
+            Specified::Parsed(Some(css)) => Ok(css),
+            Specified::Parsed(None) => Err(Fail::Invalid),
+            Specified::Unported => Err(Fail::Unported),
+        }
+    };
     entirely(value, |p| {
         if p.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
             return Ok("none".into());
         }
-        let first =
-            p.try_parse(|p| angle(p, false).map_err(|_| p.new_error_for_next_token::<()>()));
+        let first = p.try_parse(|p| angle_part(p).map_err(|_| p.new_error_for_next_token::<()>()));
         let axis = p
             .try_parse(|p| {
                 let ident = p.expect_ident()?.to_ascii_lowercase();
-                match ident.as_str() {
-                    "x" => Ok([1.0, 0.0, 0.0]),
-                    "y" => Ok([0.0, 1.0, 0.0]),
-                    "z" => Ok([0.0, 0.0, 1.0]),
-                    _ => Err(p.new_error_for_next_token::<()>()),
-                }
+                let axis = match ident.as_str() {
+                    "x" => [1.0, 0.0, 0.0],
+                    "y" => [0.0, 1.0, 0.0],
+                    "z" => [0.0, 0.0, 1.0],
+                    _ => return Err(p.new_error_for_next_token::<()>()),
+                };
+                Ok(axis.map(Part::Literal))
             })
             .or_else(|_| {
                 p.try_parse(|p| {
-                    let mut v = [0.0; 3];
-                    for slot in &mut v {
-                        *slot = number(p).map_err(|_| p.new_error_for_next_token::<()>())?;
+                    let mut parts = Vec::with_capacity(3);
+                    for _ in 0..3 {
+                        parts.push(number_part(p).map_err(|_| p.new_error_for_next_token::<()>())?);
                     }
-                    Ok::<_, ParseError<()>>(v)
+                    let [x, y, z]: [Part<f32>; 3] = parts.try_into().ok().expect("three parts");
+                    Ok::<_, ParseError<()>>([x, y, z])
                 })
             })
             .ok();
-        let (value, unit) = match first {
+        let angle = match first {
             Ok(a) => a,
-            Err(_) => angle(p, false)?,
+            Err(_) => angle_part(p)?,
         };
-        let Some([x, y, z]) = axis else {
-            return Ok(angle_css(&(value, unit)));
+        let angle_css = |negate: bool| -> R<String> {
+            match &angle {
+                Part::Literal((value, unit)) => Ok(angle_css(&(
+                    if negate { -value } else { *value },
+                    unit.clone(),
+                ))),
+                Part::Math(source) => math_css(source, CalcKind::Angle, negate),
+            }
+        };
+        let Some(axis) = axis else {
+            return angle_css(false);
+        };
+        let number_css = |part: &Part<f32>| -> R<String> {
+            match part {
+                Part::Literal(v) => Ok(n(*v)),
+                Part::Math(source) => math_css(source, CalcKind::Number, false),
+            }
+        };
+        let general = || -> R<String> {
+            Ok(format!(
+                "{} {} {} {}",
+                number_css(&axis[0])?,
+                number_css(&axis[1])?,
+                number_css(&axis[2])?,
+                angle_css(false)?
+            ))
+        };
+        // A math function in the axis is never zero nor parallel to an axis (Stylo compares
+        // only literal numbers).
+        let [Part::Literal(x), Part::Literal(y), Part::Literal(z)] = axis else {
+            return general();
         };
         // `|a × b|² ≈ 0` with euclid's f32 epsilon, as Stylo's `is_parallel_to`.
         let parallel = |[ax, ay, az]: [f32; 3]| {
             let c = [y * az - z * ay, z * ax - x * az, x * ay - y * ax];
             (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).abs() <= 1e-6
         };
-        let signed =
-            |negative: bool| angle_css(&(if negative { -value } else { value }, unit.clone()));
-        Ok(if x == 0.0 && y == 0.0 && z == 0.0 {
-            format!("{} {} {} {}", n(x), n(y), n(z), signed(false))
+        if x == 0.0 && y == 0.0 && z == 0.0 {
+            general()
         } else if parallel([1.0, 0.0, 0.0]) {
-            format!("x {}", signed(x < 0.0))
+            Ok(format!("x {}", angle_css(x < 0.0)?))
         } else if parallel([0.0, 1.0, 0.0]) {
-            format!("y {}", signed(y < 0.0))
+            Ok(format!("y {}", angle_css(y < 0.0)?))
         } else if parallel([0.0, 0.0, 1.0]) {
-            signed(z < 0.0)
+            angle_css(z < 0.0)
         } else {
-            format!("{} {} {} {}", n(x), n(y), n(z), signed(false))
-        })
+            general()
+        }
     })
 }
 
@@ -493,12 +553,6 @@ pub fn translate(value: &str) -> Specified {
     })
 }
 
-/// Whether `value` has a function at the top level (math functions are not ported for
-/// numbers and angles yet).
-fn has_function(value: &str) -> bool {
-    has_function_where(value, |_| true)
-}
-
 /// Whether `value` has a top-level function other than a math function.
 fn has_non_math_function(value: &str) -> bool {
     has_function_where(value, |name| !is_math(name))
@@ -514,15 +568,6 @@ fn has_function_where(value: &str, matches: fn(&str) -> bool) -> bool {
         }
     }
     false
-}
-
-/// An individual transform property ([`rotate`]), left to the fallback when the
-/// value has a math function.
-pub fn individual(value: &str, parse: fn(&str) -> Specified) -> Specified {
-    if has_function(value) {
-        return Specified::Unported;
-    }
-    parse(value)
 }
 
 /// `transform-origin`: an x component, a y component and a depth length (Stylo

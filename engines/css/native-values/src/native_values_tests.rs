@@ -83,8 +83,8 @@ fn numbers_serialize_like_stylo() {
     assert_eq!(native("z-index", "10").as_deref(), Some("10"));
     assert_eq!(native("z-index", "1px"), None);
     assert_eq!(
-        engine.parse("order", "calc(sibling-index())").unwrap()[0].0,
-        "fallback"
+        native("order", "calc(sibling-index())").as_deref(),
+        Some("sibling-index()")
     );
 }
 

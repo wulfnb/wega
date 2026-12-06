@@ -7,7 +7,7 @@
 //! `values::serialize_specified_dimension` (MPL-2.0). Math functions are parsed and
 //! serialized by `wega-css-calc`.
 use cssparser::{Parser, ToCss, Token};
-use wega_css_calc::{CalcKind, math_function};
+use wega_css_calc::{CalcKind, math_function_without_element};
 use wega_css_syntax::{MATH_FUNCTIONS, Specified};
 
 use crate::features::ValueType;
@@ -158,7 +158,7 @@ fn parse_math<'i>(
         while i.next().is_ok() {}
         Ok::<_, crate::ParseError>(())
     })?;
-    match math_function(input.slice_from(start), kind) {
+    match math_function_without_element(input.slice_from(start), kind) {
         Specified::Parsed(Some(css)) => Ok(FeatureValue::Math(css)),
         Specified::Parsed(None) => error(input),
         Specified::Unported => {

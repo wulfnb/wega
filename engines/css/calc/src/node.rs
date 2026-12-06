@@ -91,6 +91,28 @@ pub(crate) enum Node {
     Exp(Box<Node>),
     Abs(Box<Node>),
     Sign(Box<Node>),
+    /// `progress([no-clamp] value, start, end)`.
+    Progress {
+        clamp: bool,
+        value: Box<Node>,
+        start: Box<Node>,
+        end: Box<Node>,
+    },
+}
+
+/// `progress()`'s result (Stylo `ProgressClampingMode::evaluate`): NaN is 0, and clamped to
+/// `[0, 1]` unless `no-clamp`.
+pub(crate) fn progress(clamp: bool, value: f32, start: f32, end: f32) -> f32 {
+    if start == end && clamp {
+        return 0.0;
+    }
+    let progress = (value - start) / (end - start);
+    let progress = if progress.is_nan() { 0.0 } else { progress };
+    if clamp {
+        progress.clamp(0.0, 1.0)
+    } else {
+        progress
+    }
 }
 
 /// The type all of `children` can be added as.
@@ -116,7 +138,8 @@ impl Node {
     /// Whether a product distributes over this node.
     pub(crate) fn is_product_distributive(&self) -> bool {
         match self {
-            Node::Leaf(_) => true,
+            // A value not known at parse time cannot take the product.
+            Node::Leaf(l) => l.unitless_value().is_some(),
             Node::Sum(children) => children.iter().all(Node::is_product_distributive),
             _ => false,
         }
@@ -149,6 +172,14 @@ impl Node {
             } => NumericType::add_two_types(&dividend.numeric_type()?, &divisor.numeric_type()?)?,
             Node::Sign(child) => {
                 child.numeric_type()?;
+                NumericType::number()
+            }
+            Node::Progress {
+                value, start, end, ..
+            } => {
+                let value = value.numeric_type()?;
+                NumericType::add_two_types(&value, &start.numeric_type()?)?;
+                NumericType::add_two_types(&value, &end.numeric_type()?)?;
                 NumericType::number()
             }
             Node::Sin(child) | Node::Cos(child) | Node::Tan(child) => {
@@ -212,7 +243,11 @@ impl Node {
         }
 
         match self {
-            Node::Leaf(leaf) => leaf.map(std::ops::Neg::neg),
+            Node::Leaf(leaf) => {
+                if leaf.map(std::ops::Neg::neg).is_err() {
+                    wrap_self_in_negate(self);
+                }
+            }
             Node::Negate(value) => {
                 let result = mem::replace(value.as_mut(), Node::dummy());
                 *self = result;
@@ -274,7 +309,8 @@ impl Node {
             | Node::Sqrt(..)
             | Node::Log(..)
             | Node::Exp(..)
-            | Node::Abs(..) => wrap_self_in_negate(self),
+            | Node::Abs(..)
+            | Node::Progress { .. } => wrap_self_in_negate(self),
         }
     }
 
@@ -338,10 +374,7 @@ impl Node {
     pub(crate) fn map(&mut self, mut op: impl FnMut(f32) -> f32) -> Result<(), ()> {
         fn map_internal(node: &mut Node, op: &mut impl FnMut(f32) -> f32) -> Result<(), ()> {
             match node {
-                Node::Leaf(l) => {
-                    l.map(op);
-                    Ok(())
-                }
+                Node::Leaf(l) => l.map(op),
                 Node::Negate(v) | Node::Invert(v) | Node::Abs(v) | Node::Sign(v) => {
                     map_internal(v, op)
                 }
@@ -380,7 +413,8 @@ impl Node {
                 | Node::Pow(..)
                 | Node::Sqrt(_)
                 | Node::Log(..)
-                | Node::Exp(_) => Err(()),
+                | Node::Exp(_)
+                | Node::Progress { .. } => Err(()),
             }
         }
         map_internal(self, &mut op)
@@ -433,6 +467,13 @@ impl Node {
                 if let Some(b) = b {
                     b.visit_depth_first(f);
                 }
+            }
+            Node::Progress {
+                value, start, end, ..
+            } => {
+                value.visit_depth_first(f);
+                start.visit_depth_first(f);
+                end.visit_depth_first(f);
             }
             Node::Leaf(..) => {}
         }

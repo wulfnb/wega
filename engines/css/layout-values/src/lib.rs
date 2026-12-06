@@ -24,7 +24,7 @@ pub use grid_template::{
     track_list, track_size,
 };
 pub use position::{NotPorted, position, position_xy, serialize_position};
-pub use transform::{individual, rotate, scale, transform, transform_origin, translate};
+pub use transform::{rotate, scale, transform, transform_origin, translate};
 
 use wega_css_calc::{CalcKind, length_percentage, math_function};
 use wega_css_syntax::{

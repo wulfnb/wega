@@ -331,7 +331,7 @@ fn parse_longhand_value(info: &Longhand, value: &str) -> Specified {
         "ColorScheme" => return color_scheme(value),
         "SVGPaint" => return svg_paint(value),
         "Transform" => return transform(value),
-        "Rotate" => return individual(value, rotate),
+        "Rotate" => return rotate(value),
         "Scale" => return scale(value),
         "Translate" => return translate(value),
         "TransformOrigin" => return transform_origin(value),

@@ -53,9 +53,9 @@ pub use wega_css_calc::{
 pub use wega_css_color::{caret_color, color, color_scheme, interpolation_method, scrollbar_color};
 pub use wega_css_layout_values::{
     Axis, Grammar, NotPorted, alignment, aspect_ratio, corner_shape, display, flex_wrap,
-    grid_auto_flow, grid_line, grid_template, grid_template_areas, implicit_tracks, individual,
-    line_clamp, overflow_clip_margin, position, position_xy, rotate, scale, serialize_position,
-    transform, transform_origin, translate,
+    grid_auto_flow, grid_line, grid_template, grid_template_areas, implicit_tracks, line_clamp,
+    overflow_clip_margin, position, position_xy, rotate, scale, serialize_position, transform,
+    transform_origin, translate,
 };
 pub use wega_css_syntax::{
     MATH_FUNCTIONS, Specified, components, custom_ident, list, pair, single_token,

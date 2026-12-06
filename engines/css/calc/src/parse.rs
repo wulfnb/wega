@@ -1,14 +1,12 @@
 //! Parsing of math functions into a calculation tree.
 //!
 //! Ported from Stylo `values/specified/calc.rs` (`CalcNode::parse`, `parse_argument`,
-//! `parse_product`, `parse_one`, `MathFunction`, MPL-2.0). `progress()`, `sibling-count()`,
-//! `sibling-index()`, `anchor()`, `anchor-size()` and substitution functions are reported as
-//! [`Unported`], as are products of two dimensions (typed arithmetic).
-use super::leaf::Leaf;
+//! `parse_product`, `parse_one`, `MathFunction`, MPL-2.0). `anchor()`, `anchor-size()` and
+//! substitution functions are reported as [`Unported`].
+use super::leaf::{Leaf, TreeCounting};
 use super::node::{MinMaxOp, ModRemOp, Node, RoundingStrategy};
 use super::types::{BaseType, NumericType};
 use cssparser::{ParseError, ParseErrorKind, Parser, Token};
-use std::cell::Cell;
 
 /// Valid syntax this port does not handle; the caller falls back to Stylo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +51,9 @@ pub(crate) enum Function {
     Exp,
     Abs,
     Sign,
+    Progress,
+    SiblingCount,
+    SiblingIndex,
 }
 
 impl Function {
@@ -82,27 +83,31 @@ impl Function {
             "exp" => Self::Exp,
             "abs" => Self::Abs,
             "sign" => Self::Sign,
-            "progress" | "sibling-count" | "sibling-index" | "anchor" | "anchor-size" | "var"
-            | "env" | "attr" => return Err(unported()),
+            "progress" => Self::Progress,
+            "sibling-count" => Self::SiblingCount,
+            "sibling-index" => Self::SiblingIndex,
+            "anchor" | "anchor-size" | "var" | "env" | "attr" => {
+                return Err(unported());
+            }
             _ => return Err(invalid()),
         })
     }
 }
 
-/// What a calculation may contain (Stylo `CalcParseFlags`), plus whether it used typed
-/// arithmetic.
+/// What a calculation may contain (Stylo `CalcParseFlags`).
 pub(crate) struct Context {
     /// `None` if percentages are not allowed, else their percent hint.
     pub(crate) percentage: Option<Option<BaseType>>,
-    /// Set when a product multiplies or divides by a non-number.
-    pub(crate) typed_arithmetic: Cell<bool>,
+    /// Whether the value belongs to an element (a declaration, not a media query), so
+    /// tree-counting functions are allowed (Stylo `has_element_context`).
+    pub(crate) element: bool,
 }
 
 impl Context {
-    pub(crate) fn new(percentage: Option<Option<BaseType>>) -> Self {
+    pub(crate) fn new(percentage: Option<Option<BaseType>>, element: bool) -> Self {
         Self {
             percentage,
-            typed_arithmetic: Cell::new(false),
+            element,
         }
     }
 }
@@ -117,11 +122,6 @@ fn try_parse<'i, T>(
         Err(e) if is_unported(&e) => Err(e),
         Err(_) => Ok(None),
     }
-}
-
-/// Whether `node` is not known to be a number.
-fn is_non_number(node: &Node) -> bool {
-    !node.numeric_type().is_ok_and(|t| t.is_number())
 }
 
 /// Parses the arguments of `function`, whose name was just consumed.
@@ -147,6 +147,33 @@ pub(crate) fn parse(
 
         Ok(match function {
             Function::Calc => parse_argument(cx, input)?,
+            Function::Progress => {
+                let clamp = input
+                    .try_parse(|i| i.expect_ident_matching("no-clamp"))
+                    .is_err();
+                let value = boxed(cx, input)?;
+                let start = second(cx, input)?;
+                let end = second(cx, input)?;
+                consistent(&[&value, &start])?;
+                consistent(&[&value, &end])?;
+                consistent(&[&start, &end])?;
+                Node::Progress {
+                    clamp,
+                    value,
+                    start,
+                    end,
+                }
+            }
+            Function::SiblingCount | Function::SiblingIndex => {
+                if !cx.element {
+                    return Err(invalid());
+                }
+                input.expect_exhausted()?;
+                Node::Leaf(Leaf::TreeCounting(match function {
+                    Function::SiblingCount => TreeCounting::SiblingCount,
+                    _ => TreeCounting::SiblingIndex,
+                }))
+            }
             Function::Clamp => {
                 let none = |input: &mut Parser<'_>| {
                     input.try_parse(|i| i.expect_ident_matching("none")).is_ok()
@@ -330,12 +357,7 @@ fn parse_product(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
                     Some(number) if number != 1.0 && left.is_product_distributive() => {
                         left.map(|l| l / number).map_err(|()| invalid())?;
                     }
-                    _ => {
-                        if is_non_number(&rhs) {
-                            cx.typed_arithmetic.set(true);
-                        }
-                        product.push(Node::Invert(Box::new(rhs)));
-                    }
+                    _ => product.push(Node::Invert(Box::new(rhs))),
                 }
             }
             _ => {
@@ -343,9 +365,6 @@ fn parse_product(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
                 break;
             }
         }
-    }
-    if product.iter().filter(|n| is_non_number(n)).count() >= 2 {
-        cx.typed_arithmetic.set(true);
     }
     Ok(if product.len() == 1 {
         product.pop().expect("one node")

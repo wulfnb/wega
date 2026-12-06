@@ -476,6 +476,27 @@ on any corpus value, valid or not, left to the fallback, except the four in `KNO
 WPT `css-values`, `css-color`, `css-backgrounds`, `css-sizing` and `cssom`: 2,596 tests in
 common, no change.
 
+Part 4, the rest of the math functions (2026-12-06): `wega-css-calc` parses every math
+function Stylo does, so values with math no longer go to Stylo; only `anchor()` and
+`anchor-size()` are left in `KNOWN_FALLBACKS`.
+- **Typed arithmetic:** products and quotients of dimensions fold when every factor is known
+  in its canonical unit (`calc(2px / 1px)` is `calc(2)`, `calc(1in / 1px)` is `calc(96)`);
+  otherwise they stay as written (`calc(1em / 1px)`, `calc(10% / 20%)` in `line-height`).
+- **Tree-counting functions:** `sibling-index()` and `sibling-count()` are number leaves
+  that nothing folds into (Stylo's `Leaf::TreeCountingFunction`: no value at parse time, so
+  `abs()`, `sign()`, `round()`, comparisons and products stop at them). Media and container
+  queries reject them (no element), through `math_function_without_element`.
+- **`progress([no-clamp] value, start, end)`:** folded when the three arguments share a
+  unit, clamped to `[0, 1]` unless `no-clamp`.
+- **`rotate`** takes math angles and axis numbers, which went to Stylo before. A math axis
+  number is never zero nor parallel to an axis (Stylo compares literal numbers only); a
+  reversed axis negates a math angle in place (`negated_math_function`, Stylo `Angle::neg`).
+  Stylo's debug build asserts when that negation puts a `Negate` node at the root
+  (`calc(sibling-index() * 1deg)` on `-1 0 0`), so the corpus leaves those out and a unit
+  test pins the release output.
+WPT `css-values`, `css-color`, `css-backgrounds`, `css-sizing` and `cssom`: 2,596 tests, no
+change.
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:
