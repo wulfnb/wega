@@ -505,7 +505,7 @@ pub(crate) fn calc_sign(value: f32) -> f32 {
 
 /// Stylo `serialize_specified_dimension` without the calc wrapper: infinite and NaN values
 /// serialize as keywords, multiplied by one unit when there is a unit.
-pub(crate) fn dimension(value: f32, unit: &str) -> String {
+pub fn dimension(value: f32, unit: &str) -> String {
     let mut out = if value.is_nan() {
         "NaN".to_owned()
     } else if value == f32::INFINITY {

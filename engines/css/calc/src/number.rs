@@ -2,7 +2,7 @@
 //!
 //! Ported from Stylo `values/specified/{number,time,effects}.rs` and the animation and
 //! column types (MPL-2.0); math functions are not ported yet.
-use cssparser::{Parser, ToCss, Token};
+use cssparser::{Parser, Token};
 use wega_css_syntax::{Specified, single_token};
 
 /// `NonNegativeNumber`, `Integer` or `ZIndex` (`auto | <integer>`), by Stylo value type
@@ -19,8 +19,8 @@ pub fn number(value_type: &str, value: &str) -> Specified {
         ("ZIndex", Token::Ident(ident)) if ident.eq_ignore_ascii_case("auto") => {
             Specified::Parsed(Some("auto".into()))
         }
-        ("NonNegativeNumber", Token::Number { value, .. }) if value.is_finite() => {
-            Specified::Parsed((value >= 0.0).then(|| value.to_css_string()))
+        ("NonNegativeNumber", Token::Number { value, .. }) => {
+            Specified::Parsed((value >= 0.0).then(|| crate::dimension(value, "")))
         }
         ("Integer" | "ZIndex", Token::Number { int_value, .. }) => {
             Specified::Parsed(int_value.map(|i| i.to_string()))
@@ -33,7 +33,7 @@ pub fn number(value_type: &str, value: &str) -> Specified {
 /// `<time>` in `s` or `ms`, serialized in its unit (Stylo `NoCalcTime`).
 pub fn time(value: &str, non_negative: bool) -> Specified {
     match single_token(value) {
-        Some(Token::Dimension { value, unit, .. }) if value.is_finite() => {
+        Some(Token::Dimension { value, unit, .. }) => {
             let unit = unit.to_ascii_lowercase();
             if unit != "s" && unit != "ms" {
                 return Specified::Parsed(None);
@@ -41,7 +41,7 @@ pub fn time(value: &str, non_negative: bool) -> Specified {
             if non_negative && value < 0.0 {
                 return Specified::Parsed(None);
             }
-            Specified::Parsed(Some(format!("{}{unit}", value.to_css_string())))
+            Specified::Parsed(Some(crate::dimension(value, &unit)))
         }
         // Only a dimension or a math function is a time.
         Some(Token::Function(_)) => Specified::Unported,
@@ -52,11 +52,9 @@ pub fn time(value: &str, non_negative: bool) -> Specified {
 /// `opacity`: a number, or a percentage serialized as the equivalent number.
 pub fn opacity(value: &str) -> Specified {
     match single_token(value) {
-        Some(Token::Number { value, .. }) if value.is_finite() => {
-            Specified::Parsed(Some(value.to_css_string()))
-        }
-        Some(Token::Percentage { unit_value, .. }) if unit_value.is_finite() => {
-            Specified::Parsed(Some(unit_value.to_css_string()))
+        Some(Token::Number { value, .. }) => Specified::Parsed(Some(crate::dimension(value, ""))),
+        Some(Token::Percentage { unit_value, .. }) => {
+            Specified::Parsed(Some(crate::dimension(unit_value, "")))
         }
         _ => Specified::Unported,
     }

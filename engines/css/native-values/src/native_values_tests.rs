@@ -212,10 +212,14 @@ fn lengths_serialize_like_stylo() {
         native("width", "-MOZ-fit-content").as_deref(),
         Some("fit-content")
     );
-    // Left to the fallback: anchor functions, other keywords, unknown units.
-    for (p, v) in [("width", "anchor-size(width)"), ("width", "1foo")] {
-        assert_eq!(one(p, v).unwrap().0, "fallback", "{p}: {v}");
-    }
+    // Left to the fallback: anchor functions. Unknown units and keywords are invalid.
+    assert_eq!(one("width", "anchor-size(width)").unwrap().0, "fallback");
+    assert_eq!(engine.parse("width", "1foo"), None);
+    assert_eq!(engine.parse("width", "bogus"), None);
+    assert_eq!(
+        native("width", "1e999px").as_deref(),
+        Some("infinity * 1px")
+    );
 }
 
 #[test]

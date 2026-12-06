@@ -141,17 +141,11 @@ fn invalid_colors() {
 }
 
 #[test]
-fn quirky_and_math_values_fall_back() {
-    // The hashless hex quirk (quirks mode only) is left to the fallback.
-    unported("ff0000");
-    unported("123");
-    unported("123abc");
-    // Only integers are quirky.
-    invalid("1e3");
-    unported("abc");
-    // Too long for a quirky color.
-    invalid("1234567");
-    invalid("12px34");
+fn quirky_values_are_invalid_and_math_falls_back() {
+    // No hashless hex quirk: values parse as in a no-quirks document.
+    for quirky in ["ff0000", "123", "123abc", "abc", "1e3", "1234567", "12px34"] {
+        invalid(quirky);
+    }
     // Math functions.
     unported("rgb(calc(255) 0 0)");
     unported("hsl(120 calc(50%) 50%)");

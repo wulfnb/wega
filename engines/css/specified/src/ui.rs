@@ -3,7 +3,7 @@
 //! Ported from Stylo `values/{specified,generics}/ui.rs` (`Cursor`, `CursorImage`,
 //! `CursorKind`, MPL-2.0).
 use super::{Specified, image};
-use cssparser::{Parser, ToCss, Token};
+use cssparser::{Parser, Token};
 
 /// Stylo's `CursorKind` keywords, with its `-moz-` parse aliases.
 const CURSOR_KINDS: &[&str] = &[
@@ -68,30 +68,78 @@ pub fn cursor(value: &str) -> Specified {
             out.push_str(keyword);
             return Specified::Parsed(Some(out));
         }
+        // `Some(true)` for a URL still to parse, `Some(false)` for an image set written out.
         let is_url = match &token {
-            Token::UnquotedUrl(_) => true,
+            Token::UnquotedUrl(_) => Some(true),
             Token::Function(f) if f.eq_ignore_ascii_case("url") => {
                 let _ = parser.parse_nested_block(|p| {
                     while p.next().is_ok() {}
                     Ok::<_, cssparser::ParseError<()>>(())
                 });
-                true
+                Some(true)
             }
-            Token::Function(_) => return Specified::Unported,
-            _ => false,
+            // `image-set()` of URLs (Stylo `Image::parse_only_url`); no other image.
+            Token::Function(f)
+                if f.eq_ignore_ascii_case("image-set")
+                    || f.eq_ignore_ascii_case("-webkit-image-set") =>
+            {
+                let inner = parser.parse_nested_block(|p| {
+                    let start = p.position();
+                    while p.next().is_ok() {}
+                    Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
+                });
+                let Ok(inner) = inner else {
+                    return Specified::Parsed(None);
+                };
+                let url_only = |v: &str| match image(v) {
+                    Specified::Unported => Specified::Parsed(None),
+                    parsed => parsed,
+                };
+                match super::image_set(&inner, url_only) {
+                    Specified::Parsed(Some(set)) => out.push_str(&set),
+                    other => return other,
+                }
+                Some(false)
+            }
+            _ => None,
         };
-        let url = match is_url.then(|| image(parser.slice_from(start))) {
-            Some(Specified::Parsed(Some(url))) => url,
-            Some(Specified::Unported) => return Specified::Unported,
-            _ => return Specified::Parsed(None),
+        let Some(is_url) = is_url else {
+            return Specified::Parsed(None);
         };
-        out.push_str(&url);
+        if is_url {
+            match image(parser.slice_from(start)) {
+                Specified::Parsed(Some(url)) => out.push_str(&url),
+                Specified::Unported => return Specified::Unported,
+                Specified::Parsed(None) => return Specified::Parsed(None),
+            }
+        }
         let mut hotspot = Vec::new();
         while hotspot.len() < 2 {
             let state = parser.state();
             match parser.next().cloned() {
-                Ok(Token::Number { value, .. }) => hotspot.push(value),
-                Ok(Token::Function(_)) => return Specified::Unported,
+                Ok(Token::Number { value, .. }) => {
+                    hotspot.push(wega_css_calc::dimension(value, ""))
+                }
+                Ok(Token::Function(name))
+                    if super::MATH_FUNCTIONS
+                        .iter()
+                        .any(|f| name.eq_ignore_ascii_case(f)) =>
+                {
+                    let start = state.position();
+                    if parser
+                        .parse_nested_block(|p| {
+                            while p.next().is_ok() {}
+                            Ok::<_, cssparser::ParseError<()>>(())
+                        })
+                        .is_err()
+                    {
+                        return Specified::Parsed(None);
+                    }
+                    match super::math_function(parser.slice_from(start), super::CalcKind::Number) {
+                        Specified::Parsed(Some(n)) => hotspot.push(n),
+                        other => return other,
+                    }
+                }
                 _ => {
                     parser.reset(&state);
                     break;
@@ -100,7 +148,7 @@ pub fn cursor(value: &str) -> Specified {
         }
         match hotspot.as_slice() {
             [] => {}
-            [x, y] => out.push_str(&format!(" {} {}", x.to_css_string(), y.to_css_string())),
+            [x, y] => out.push_str(&format!(" {x} {y}")),
             _ => return Specified::Parsed(None),
         }
         if parser.expect_comma().is_err() {

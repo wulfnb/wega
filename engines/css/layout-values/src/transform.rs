@@ -5,7 +5,7 @@
 //! `values/specified/angle.rs` (MPL-2.0). The `rotate` property leaves math functions to the
 //! fallback.
 use super::{CalcKind, MATH_FUNCTIONS, Specified, length_percentage, math_function};
-use cssparser::{ParseError, Parser, ToCss, Token};
+use cssparser::{ParseError, Parser, Token};
 
 /// A failure while parsing: invalid, or a part not ported yet.
 #[derive(Debug)]
@@ -29,7 +29,7 @@ impl From<ParseError<()>> for Fail {
 }
 
 fn n(v: f32) -> String {
-    v.to_css_string()
+    wega_css_calc::dimension(v, "")
 }
 
 /// A literal number.
@@ -143,7 +143,7 @@ fn angle_text(p: &mut Parser<'_>) -> R<String> {
 }
 
 fn angle_css((value, unit): &(f32, String)) -> String {
-    format!("{}{unit}", n(*value))
+    wega_css_calc::dimension(*value, unit)
 }
 
 fn is_math(name: &str) -> bool {
@@ -568,7 +568,15 @@ pub fn transform_origin(value: &str) -> Specified {
     }
     const H: [&str; 2] = ["left", "right"];
     const V: [&str; 2] = ["top", "bottom"];
-    if has_non_math_function(value) {
+    // A math function the native code cannot simplify (`sibling-index()`) is left to the
+    // fallback: the parse below would take it for a missing component.
+    let unported_math = wega_css_syntax::components(value).is_some_and(|parts| {
+        parts.iter().any(|part| {
+            matches!(wega_css_syntax::single_token(part), Some(Token::Function(name)) if is_math(&name))
+                && matches!(math_function(part, CalcKind::LengthPercentage), Specified::Unported)
+        })
+    });
+    if unported_math || has_non_math_function(value) {
         return Specified::Unported;
     }
     entirely(value, |p| {

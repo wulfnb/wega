@@ -2,7 +2,7 @@
 //!
 //! Ported from Stylo `values/specified/length.rs` (MPL-2.0): `NoCalcLength` units and
 //! serialization; math functions are not ported yet.
-use cssparser::{Parser, ToCss, Token};
+use cssparser::{Parser, Token};
 use wega_css_syntax::{Specified, pair};
 
 /// Length units Stylo's `NoCalcLength` accepts in the Servo build, as it serializes them.
@@ -26,7 +26,6 @@ pub fn length_percentage(value: &str, words: &[&str], negative: bool, percent: b
     if !parser.is_exhausted() {
         return Specified::Unported;
     }
-    let number = |v: f32| v.to_css_string();
     let (value, serialized) = match token {
         Token::Ident(ident) => {
             return match words.iter().find(|w| ident.eq_ignore_ascii_case(w)) {
@@ -40,10 +39,10 @@ pub fn length_percentage(value: &str, words: &[&str], negative: bool, percent: b
             if !LENGTH_UNITS.contains(&unit.as_str()) {
                 return Specified::Unported;
             }
-            (value, format!("{}{unit}", number(value)))
+            (value, crate::dimension(value, &unit))
         }
         Token::Percentage { unit_value, .. } if percent => {
-            (unit_value, format!("{}%", number(unit_value * 100.0)))
+            (unit_value, crate::dimension(unit_value * 100.0, "%"))
         }
         // Length-only types reject percentages.
         Token::Percentage { .. } => return Specified::Parsed(None),
@@ -67,9 +66,6 @@ pub fn length_percentage(value: &str, words: &[&str], negative: bool, percent: b
         }
         _ => return Specified::Unported,
     };
-    if !value.is_finite() {
-        return Specified::Unported;
-    }
     if value < 0.0 && !negative {
         return Specified::Parsed(None);
     }

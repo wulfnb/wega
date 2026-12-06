@@ -85,14 +85,13 @@ const SYSTEM_COLORS: &[&str] = &[
 ];
 
 /// A `<color>`, serialized as Stylo serializes specified colors. A math function in it is
-/// [`Specified::Unported`], and so is an invalid value that the hashless hex quirk would
-/// accept (whether the document is in quirks mode is not known here).
+/// [`Specified::Unported`]. The hashless hex quirk does not apply: values are parsed as in a
+/// no-quirks document, as the Stylo fallback did.
 pub fn color(value: &str) -> Specified {
     let mut parser = Parser::new(value);
     match parser.parse_entirely(parse_color) {
         Ok(serialized) => Specified::Parsed(Some(serialized)),
         Err(e) if is_unported(&e) => Specified::Unported,
-        Err(_) if is_quirky_color(value) => Specified::Unported,
         Err(_) => Specified::Parsed(None),
     }
 }
@@ -162,35 +161,6 @@ fn parse_color_with(input: &mut Parser) -> PResult<String> {
             .parse_nested_block(|arguments| Ok(function::parse(&name, arguments)?.to_specified())),
         _ => Err(ParseError::unexpected_token()),
     }
-}
-
-/// Whether `value` is a `<quirky-color>`, a hex color without its `#` (Stylo
-/// `Color::parse_quirky_color`).
-fn is_quirky_color(value: &str) -> bool {
-    let (number, unit) = match single_token(value) {
-        Some(Token::Ident(ident)) => {
-            return (ident.len() == 3 || ident.len() == 6)
-                && parse_hash_color(ident.as_bytes()).is_ok();
-        }
-        Some(Token::Number {
-            int_value: Some(n), ..
-        }) => (n, String::new()),
-        Some(Token::Dimension {
-            int_value: Some(n),
-            unit,
-            ..
-        }) => (n, unit.to_string()),
-        _ => return false,
-    };
-    if !(0..=999_999).contains(&number) {
-        return false;
-    }
-    let digits = number.to_string();
-    let Some(padding) = 6usize.checked_sub(digits.len() + unit.len()) else {
-        return false;
-    };
-    let hex = format!("{}{digits}{unit}", "0".repeat(padding));
-    parse_hash_color(hex.as_bytes()).is_ok()
 }
 
 /// `caret-color`: `auto` or a color (Stylo `CaretColor`).

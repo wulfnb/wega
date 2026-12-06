@@ -86,7 +86,7 @@ pub fn counters(value: &str, default: i32, reset: bool) -> Specified {
                 parser.reset(&state);
                 None
             }
-            Ok(Token::Function(_)) => return Specified::Unported,
+            Ok(Token::Function(_)) => return Specified::Parsed(None),
             _ => {
                 parser.reset(&state);
                 None

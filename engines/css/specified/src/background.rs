@@ -138,3 +138,109 @@ pub fn background_repeat(value: &str) -> Specified {
         (h, v) => format!("{h} {v}"),
     }))
 }
+
+/// The items of `image-set()` (Stylo `ImageSet`, `ImageSetItem`): an image (a string is a
+/// URL; no nested `image-set()`), then a resolution (`1x` when omitted) and a `type()` in
+/// either order. `image` parses any other image.
+pub fn image_set(inner: &str, image: impl Fn(&str) -> Specified + Copy) -> Specified {
+    let mut parser = Parser::new(inner);
+    let mut unported = false;
+    let items = parser.parse_comma_separated(|p| {
+        let start = p.position();
+        while p.next().is_ok() {}
+        let item = p.slice_from(start).trim();
+        match image_set_item(item, image) {
+            Specified::Parsed(Some(css)) => Ok(css),
+            Specified::Parsed(None) => Err(p.new_error_for_next_token::<()>()),
+            Specified::Unported => {
+                unported = true;
+                Err(p.new_error_for_next_token())
+            }
+        }
+    });
+    match items {
+        _ if unported => Specified::Unported,
+        Ok(items) => Specified::Parsed(Some(format!("image-set({})", items.join(", ")))),
+        Err(_) => Specified::Parsed(None),
+    }
+}
+
+fn image_set_item(item: &str, image: impl Fn(&str) -> Specified) -> Specified {
+    let Some(parts) = super::components(item) else {
+        return Specified::Parsed(None);
+    };
+    let Some((first, rest)) = parts.split_first() else {
+        return Specified::Parsed(None);
+    };
+    let image = match super::single_token(first) {
+        Some(Token::QuotedString(url)) => {
+            let mut out = String::from("url(");
+            if cssparser::serialize_string(&url, &mut out).is_err() {
+                return Specified::Parsed(None);
+            }
+            out.push(')');
+            out
+        }
+        Some(Token::Function(f))
+            if f.eq_ignore_ascii_case("image-set")
+                || f.eq_ignore_ascii_case("-webkit-image-set") =>
+        {
+            return Specified::Parsed(None);
+        }
+        _ => match image(first) {
+            Specified::Parsed(Some(css)) if css != "none" => css,
+            Specified::Parsed(_) => return Specified::Parsed(None),
+            Specified::Unported => return Specified::Unported,
+        },
+    };
+    let is_type = |part: &str| matches!(super::single_token(part), Some(Token::Function(f)) if f.eq_ignore_ascii_case("type"));
+    // `[ <resolution> ]? [ type() ]?`, or `type() <resolution>`.
+    let (resolution, mime) = match rest {
+        [] => (None, None),
+        [t] if is_type(t) => (None, Some(t)),
+        [r] => (Some(r), None),
+        [t, r] if is_type(t) => (Some(r), Some(t)),
+        [r, t] if is_type(t) => (Some(r), Some(t)),
+        _ => return Specified::Parsed(None),
+    };
+    let resolution = match resolution.map(|r| (r, super::single_token(r))) {
+        None => "1x".to_owned(),
+        Some((_, Some(Token::Dimension { value, unit, .. }))) => {
+            let unit = unit.to_ascii_lowercase();
+            if value < 0.0 || !["x", "dppx", "dpi", "dpcm"].contains(&unit.as_str()) {
+                return Specified::Parsed(None);
+            }
+            format!("{}{unit}", cssparser::ToCss::to_css_string(&value))
+        }
+        Some((r, Some(Token::Function(f))))
+            if super::MATH_FUNCTIONS
+                .iter()
+                .any(|m| f.eq_ignore_ascii_case(m)) =>
+        {
+            match super::math_function(r, super::CalcKind::Resolution) {
+                Specified::Parsed(Some(css)) => css,
+                other => return other,
+            }
+        }
+        Some(_) => return Specified::Parsed(None),
+    };
+    let mut out = format!("{image} {resolution}");
+    if let Some(t) = mime {
+        let mut p = Parser::new(t);
+        let string = p.parse_entirely(|p| {
+            p.expect_function()?;
+            p.parse_nested_block(|p| {
+                let s = p.expect_string()?.to_string();
+                p.expect_exhausted()?;
+                Ok::<_, cssparser::ParseError<()>>(s)
+            })
+        });
+        let Ok(string) = string else {
+            return Specified::Parsed(None);
+        };
+        out.push_str(" type(");
+        let _ = cssparser::serialize_string(&string, &mut out);
+        out.push(')');
+    }
+    Specified::Parsed(Some(out))
+}

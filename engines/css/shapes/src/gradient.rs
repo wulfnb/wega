@@ -24,7 +24,39 @@ enum Compat {
     WebKit,
 }
 
-/// A `<gradient>`, or [`Specified::Unported`] for any other function (`image-set()`, …).
+/// `image(<color>)` (Stylo `Image::Image`).
+fn image_color(cx: &Cx, p: &mut Parser<'_>) -> R<String> {
+    let start = p.position();
+    while p.next().is_ok() {}
+    match color(p.slice_from(start)) {
+        Specified::Parsed(Some(c)) => Ok(format!("image({c})")),
+        Specified::Parsed(None) => invalid(),
+        Specified::Unported => cx.unported(),
+    }
+}
+
+/// `paint(<ident>, <argument>#?)` (Stylo `PaintWorklet`): each argument is kept as written,
+/// like a custom property value.
+fn paint(p: &mut Parser<'_>) -> R<String> {
+    let mut out = String::from("paint(");
+    let name = p.expect_ident()?.clone();
+    cssparser::serialize_identifier(&name, &mut out).or_else(|_| invalid())?;
+    if p.try_parse(|p| p.expect_comma()).is_ok() {
+        let arguments = p.parse_comma_separated(|p| {
+            let start = p.position();
+            while p.next().is_ok() {}
+            Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).trim().to_owned())
+        })?;
+        for argument in arguments {
+            out.push_str(", ");
+            out.push_str(&argument);
+        }
+    }
+    out.push(')');
+    Ok(out)
+}
+
+/// A `<gradient>`, `image()` or `paint()`, or invalid.
 pub fn gradient(value: &str) -> Specified {
     run(value, |cx, p| {
         let name = p.expect_function()?.to_ascii_lowercase();
@@ -43,7 +75,10 @@ pub fn gradient(value: &str) -> Specified {
             ("linear-gradient", _) => p.parse_nested_block(|p| linear(cx, p, compat))?,
             ("radial-gradient", _) => p.parse_nested_block(|p| radial(cx, p, compat))?,
             ("conic-gradient", Compat::Modern) => p.parse_nested_block(|p| conic(cx, p))?,
-            _ => return cx.unported(),
+            ("image", Compat::Modern) => return p.parse_nested_block(|p| image_color(cx, p)),
+            ("paint", Compat::Modern) => return p.parse_nested_block(paint),
+            // `cross-fade()` and `light-dark()` images are behind preferences that are off.
+            _ => return invalid(),
         };
         let mut out = String::new();
         if compat == Compat::WebKit {

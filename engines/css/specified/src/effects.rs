@@ -1,26 +1,27 @@
 //! Shadows, filters and `clip`: `box-shadow`, `text-shadow`, `filter`, `backdrop-filter`.
 //!
 //! Ported from Stylo `values/{specified,generics}/effects.rs` (MPL-2.0), Servo build (no
-//! `url()` filters). Math functions are not ported yet.
+//! `url()` filters).
 use super::{Specified, color, components, length_percentage, single_token};
 use cssparser::{Parser, ToCss, Token};
 
 /// A component that is a length (`Ok(Some)`), not one (`Ok(None)`), or unported (`Err`).
 fn length(part: &str) -> Result<Option<String>, ()> {
-    match length_percentage(part, &[], true, false) {
-        Specified::Parsed(l) => Ok(l),
-        Specified::Unported => match single_token(part) {
-            // An identifier is no length (it may be a color), nor is a function other than
-            // a math function.
-            Some(Token::Ident(_)) | Some(Token::Hash(_)) | Some(Token::IDHash(_)) => Ok(None),
-            Some(Token::Function(name))
-                if !super::MATH_FUNCTIONS
-                    .iter()
-                    .any(|f| name.eq_ignore_ascii_case(f)) =>
-            {
-                Ok(None)
+    match single_token(part) {
+        Some(Token::Function(name))
+            if super::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            match super::math_function(part, super::CalcKind::Length) {
+                Specified::Parsed(l) => Ok(l),
+                Specified::Unported => Err(()),
             }
-            _ => Err(()),
+        }
+        // Anything else that is not a length (a color, a number, another unit).
+        _ => match length_percentage(part, &[], true, false) {
+            Specified::Parsed(l) => Ok(l),
+            Specified::Unported => Ok(None),
         },
     }
 }

@@ -8,8 +8,8 @@ use cssparser::{ToCss, Token};
 /// non-negative length-percentage.
 pub fn line_height(value: &str) -> Specified {
     match single_token(value) {
-        Some(Token::Number { value, .. }) if value.is_finite() => {
-            Specified::Parsed((value >= 0.0).then(|| value.to_css_string()))
+        Some(Token::Number { value, .. }) => {
+            Specified::Parsed((value >= 0.0).then(|| wega_css_calc::dimension(value, "")))
         }
         _ => length_percentage(value, &["normal"], false, true),
     }
@@ -117,8 +117,8 @@ pub fn font_width(value: &str) -> Specified {
                 .find(|k| i.eq_ignore_ascii_case(k))
                 .map(|k| (*k).to_owned()),
         ),
-        Some(Token::Percentage { unit_value, .. }) if unit_value.is_finite() => Specified::Parsed(
-            (unit_value >= 0.0).then(|| format!("{}%", (unit_value * 100.0).to_css_string())),
+        Some(Token::Percentage { unit_value, .. }) => Specified::Parsed(
+            (unit_value >= 0.0).then(|| wega_css_calc::dimension(unit_value * 100.0, "%")),
         ),
         Some(Token::Function(name))
             if wega_css_syntax::MATH_FUNCTIONS
@@ -290,7 +290,9 @@ pub fn math_depth(value: &str) -> Specified {
 /// serialized) and a non-negative number or `from-font` (Stylo `FontSizeAdjust`).
 pub fn font_size_adjust(value: &str) -> Specified {
     let factor = |token: Token<'_>| match token {
-        Token::Number { value, .. } if value >= 0.0 => Ok(Some(value.to_css_string())),
+        Token::Number { value, .. } if value >= 0.0 => {
+            Ok(Some(wega_css_calc::dimension(value, "")))
+        }
         Token::Ident(i) if i.eq_ignore_ascii_case("from-font") => Ok(Some("from-font".into())),
         Token::Function(_) => Err(()),
         _ => Ok(None),

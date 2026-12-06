@@ -41,8 +41,151 @@ impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
 
 pub(crate) fn parse_longhand(info: &Longhand, value: &str) -> Specified {
     match parse_longhand_value(info, value) {
-        Specified::Unported => whole_math_function(info, value),
+        Specified::Unported => match whole_math_function(info, value) {
+            Specified::Unported => invalid_or_unported(info, value),
+            parsed => parsed,
+        },
         parsed => parsed,
+    }
+}
+
+/// How a value of these types is built: at most `most` components per item (comma-separated
+/// items when `list`), each a token or function. Their parsers know every keyword and literal,
+/// so the fallback is only for what they could not do (see [`invalid_or_unported`]).
+struct Simple {
+    most: usize,
+    list: bool,
+}
+
+const fn simple(most: usize) -> Simple {
+    Simple { most, list: false }
+}
+
+const fn simple_list(most: usize) -> Simple {
+    Simple { most, list: true }
+}
+
+const SIMPLE_TYPES: &[(&str, Simple)] = &[
+    ("AnimationDuration", simple_list(1)),
+    ("AnimationIterationCount", simple_list(1)),
+    ("AspectRatio", simple(4)),
+    ("BackgroundSize", simple_list(2)),
+    ("BaselineShift", simple(1)),
+    ("BorderCornerRadius", simple(2)),
+    ("BorderImageWidth", simple(4)),
+    ("BorderSideOffset", simple(1)),
+    ("BorderSideWidth", simple(1)),
+    ("BorderSpacing", simple(2)),
+    ("ColumnCount", simple(1)),
+    ("FlexBasis", simple(1)),
+    ("FontSize", simple(1)),
+    ("FontSizeAdjust", simple(2)),
+    ("FontWeight", simple(1)),
+    ("Image", simple_list(1)),
+    ("Inset", simple(1)),
+    ("Integer", simple(1)),
+    ("LengthPercentage", simple(1)),
+    ("LengthPercentageOrAuto", simple(1)),
+    ("LetterSpacing", simple(1)),
+    ("LineClamp", simple(3)),
+    ("LineHeight", simple(1)),
+    ("Margin", simple(1)),
+    ("MathDepth", simple(1)),
+    ("MaxSize", simple(1)),
+    ("NonNegativeLengthOrNumber", simple(1)),
+    ("NonNegativeLengthOrNumberRect", simple(4)),
+    ("NonNegativeLengthPercentage", simple(1)),
+    ("NonNegativeLengthPercentageOrAuto", simple(1)),
+    ("NonNegativeNumber", simple(1)),
+    ("Opacity", simple(1)),
+    ("OverflowClipMargin", simple(2)),
+    ("Perspective", simple(1)),
+    ("Rotate", simple(4)),
+    ("SVGLength", simple(1)),
+    ("SVGOpacity", simple(1)),
+    ("SVGStrokeDashArray", simple(usize::MAX)),
+    ("SVGWidth", simple(1)),
+    ("Scale", simple(3)),
+    ("Size", simple(1)),
+    ("TextDecorationInset", simple(2)),
+    ("TextDecorationLength", simple(1)),
+    ("TextIndent", simple(3)),
+    ("Time", simple_list(1)),
+    ("TransformOrigin", simple(3)),
+    ("Translate", simple(3)),
+    ("WordSpacing", simple(1)),
+    ("ZIndex", simple(1)),
+    ("background::BackgroundSize", simple_list(2)),
+    ("length::NonNegativeLengthOrAuto", simple(1)),
+    ("length::NonNegativeLengthPercentageOrNormal", simple(1)),
+    ("position::HorizontalPosition", simple_list(2)),
+    ("position::VerticalPosition", simple_list(2)),
+];
+
+/// What a parser left to the fallback, for the types of [`SIMPLE_TYPES`]: still left to it
+/// only with a part the native code cannot do (a math function that does not simplify at
+/// parse time, `anchor()`, `anchor-size()`); anything else is invalid.
+fn invalid_or_unported(info: &Longhand, value: &str) -> Specified {
+    let Some((_, ty)) = SIMPLE_TYPES.iter().find(|(t, _)| *t == info.value_type) else {
+        return Specified::Unported;
+    };
+    let unported_part = |part: &String| match values::single_token(part) {
+        Some(Token::Function(name))
+            if values::MATH_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f)) =>
+        {
+            use values::CalcKind::*;
+            // Unported for one type means it holds something the port cannot decide.
+            [
+                Number,
+                LineHeightNumber,
+                Percentage,
+                NumberPercentage,
+                LengthPercentage,
+                Angle,
+                AnglePercentage,
+                Time,
+                Resolution,
+            ]
+            .iter()
+            .any(|kind| matches!(values::math_function(part, *kind), Specified::Unported))
+        }
+        Some(Token::Function(name)) => ["anchor", "anchor-size"]
+            .iter()
+            .any(|f| name.eq_ignore_ascii_case(f)),
+        _ => false,
+    };
+    let items: Vec<&str> = if ty.list {
+        let mut items = Vec::new();
+        let mut parser = Parser::new(value);
+        let split = parser.parse_comma_separated(|p| {
+            let start = p.position();
+            while p.next().is_ok() {}
+            Ok::<_, cssparser::ParseError<()>>(p.slice_from(start))
+        });
+        match split {
+            Ok(parts) => items.extend(parts),
+            Err(_) => return Specified::Parsed(None),
+        }
+        items
+    } else {
+        vec![value]
+    };
+    let mut unported = false;
+    for item in items {
+        let Some(parts) = values::components(item) else {
+            return Specified::Parsed(None);
+        };
+        if parts.is_empty() || parts.len() > ty.most {
+            return Specified::Parsed(None);
+        }
+        unported |= parts.iter().any(unported_part);
+    }
+    if unported {
+        Specified::Unported
+    } else {
+        Specified::Parsed(None)
     }
 }
 
@@ -56,7 +199,7 @@ fn whole_math_function(info: &Longhand, value: &str) -> Specified {
         "ColumnCount" | "LineClamp" | "MathDepth" | "GridLine" => &[Integer],
         "Opacity" | "SVGOpacity" | "BorderImageSlice" | "Scale" => &[NumberPercentage],
         "FontSize" | "SVGLength" | "SVGWidth" => &[LengthPercentage],
-        "LineHeight" => &[Number, LengthPercentage],
+        "LineHeight" => &[LineHeightNumber, LengthPercentage],
         "NonNegativeLengthOrNumber" => &[Number, Length],
         "OverflowClipMargin" => &[Length],
         _ => return Specified::Unported,
@@ -333,7 +476,7 @@ fn any_image(value: &str) -> Specified {
             Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
         });
         return match inner {
-            Ok(inner) if parser.is_exhausted() => image_set(&inner),
+            Ok(inner) if parser.is_exhausted() => values::image_set(&inner, any_image),
             _ => Specified::Parsed(None),
         };
     }
@@ -341,112 +484,6 @@ fn any_image(value: &str) -> Specified {
         Specified::Unported => wega_css_shapes::gradient(value),
         parsed => parsed,
     }
-}
-
-/// The items of `image-set()` (Stylo `ImageSet`, `ImageSetItem`): an image (a string is a
-/// URL; no nested `image-set()`), then a resolution (`1x` when omitted) and a `type()` in
-/// either order.
-fn image_set(inner: &str) -> Specified {
-    let mut parser = Parser::new(inner);
-    let mut unported = false;
-    let items = parser.parse_comma_separated(|p| {
-        let start = p.position();
-        while p.next().is_ok() {}
-        let item = p.slice_from(start).trim();
-        match image_set_item(item) {
-            Specified::Parsed(Some(css)) => Ok(css),
-            Specified::Parsed(None) => Err(p.new_error_for_next_token::<()>()),
-            Specified::Unported => {
-                unported = true;
-                Err(p.new_error_for_next_token())
-            }
-        }
-    });
-    match items {
-        _ if unported => Specified::Unported,
-        Ok(items) => Specified::Parsed(Some(format!("image-set({})", items.join(", ")))),
-        Err(_) => Specified::Parsed(None),
-    }
-}
-
-fn image_set_item(item: &str) -> Specified {
-    let Some(parts) = values::components(item) else {
-        return Specified::Parsed(None);
-    };
-    let Some((first, rest)) = parts.split_first() else {
-        return Specified::Parsed(None);
-    };
-    let image = match values::single_token(first) {
-        Some(Token::QuotedString(url)) => {
-            let mut out = String::from("url(");
-            if cssparser::serialize_string(&url, &mut out).is_err() {
-                return Specified::Parsed(None);
-            }
-            out.push(')');
-            out
-        }
-        Some(Token::Function(f))
-            if f.eq_ignore_ascii_case("image-set")
-                || f.eq_ignore_ascii_case("-webkit-image-set") =>
-        {
-            return Specified::Parsed(None);
-        }
-        _ => match any_image(first) {
-            Specified::Parsed(Some(css)) if css != "none" => css,
-            Specified::Parsed(_) => return Specified::Parsed(None),
-            Specified::Unported => return Specified::Unported,
-        },
-    };
-    let is_type = |part: &str| matches!(values::single_token(part), Some(Token::Function(f)) if f.eq_ignore_ascii_case("type"));
-    // `[ <resolution> ]? [ type() ]?`, or `type() <resolution>`.
-    let (resolution, mime) = match rest {
-        [] => (None, None),
-        [t] if is_type(t) => (None, Some(t)),
-        [r] => (Some(r), None),
-        [t, r] if is_type(t) => (Some(r), Some(t)),
-        [r, t] if is_type(t) => (Some(r), Some(t)),
-        _ => return Specified::Parsed(None),
-    };
-    let resolution = match resolution.map(|r| (r, values::single_token(r))) {
-        None => "1x".to_owned(),
-        Some((_, Some(Token::Dimension { value, unit, .. }))) => {
-            let unit = unit.to_ascii_lowercase();
-            if value < 0.0 || !["x", "dppx", "dpi", "dpcm"].contains(&unit.as_str()) {
-                return Specified::Parsed(None);
-            }
-            format!("{}{unit}", cssparser::ToCss::to_css_string(&value))
-        }
-        Some((r, Some(Token::Function(f))))
-            if values::MATH_FUNCTIONS
-                .iter()
-                .any(|m| f.eq_ignore_ascii_case(m)) =>
-        {
-            match values::math_function(r, values::CalcKind::Resolution) {
-                Specified::Parsed(Some(css)) => css,
-                other => return other,
-            }
-        }
-        Some(_) => return Specified::Parsed(None),
-    };
-    let mut out = format!("{image} {resolution}");
-    if let Some(t) = mime {
-        let mut p = Parser::new(t);
-        let string = p.parse_entirely(|p| {
-            p.expect_function()?;
-            p.parse_nested_block(|p| {
-                let s = p.expect_string()?.to_string();
-                p.expect_exhausted()?;
-                Ok::<_, cssparser::ParseError<()>>(s)
-            })
-        });
-        let Ok(string) = string else {
-            return Specified::Parsed(None);
-        };
-        out.push_str(" type(");
-        let _ = cssparser::serialize_string(&string, &mut out);
-        out.push(')');
-    }
-    Specified::Parsed(Some(out))
 }
 
 fn or_math(parsed: Specified, value: &str, kind: values::CalcKind) -> Specified {

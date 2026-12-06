@@ -23,7 +23,7 @@ mod ui;
 
 pub use anchor::{position_area, position_try_fallbacks};
 pub use background::{
-    background_clip, background_repeat, background_size, image, position_component,
+    background_clip, background_repeat, background_size, image, image_set, position_component,
 };
 pub use border_image::{
     border_image_outset, border_image_repeat, border_image_slice, border_image_width,

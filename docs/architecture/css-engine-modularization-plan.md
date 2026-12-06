@@ -457,6 +457,25 @@ above. WPT `css-values`, `css-backgrounds`, `css-transforms`, `css-sizing`, `css
 tests, no change (the tests that differed between runs, script deadlines on a loaded machine,
 give the same result for both builds when rerun side by side).
 
+Part 4, invalid values answered natively (2026-12-04): a value the native parsers reject no
+longer goes to Stylo to be rejected there. `native_values_serialize_as_stylo_does` now fails
+on any corpus value, valid or not, left to the fallback, except the four in `KNOWN_FALLBACKS`:
+`sibling-index()` in math (tree-counting functions are not in the calc port) and `anchor()`
+/ `anchor-size()` (valid only in some properties, not checked yet).
+- For lengths, numbers and the other simple types (`SIMPLE_TYPES` in `wega-css-native-values`),
+  what a parser leaves unanswered is invalid unless a part is a math function that does not
+  simplify at parse time or an anchor function.
+- Infinite numbers serialize as Stylo does (`infinity * 1px`, `calc::dimension`).
+- Hashless colors (`color: 0`) are invalid: the CSSOM path parses as a no-quirks document,
+  as its Stylo fallback did. Quirks mode for CSSOM values is still to do.
+- Ported on the way: `image(<color>)`, `paint()`, `image-set()` in `cursor`, math in cursor
+  hotspots; `cross-fade()` and `light-dark()` images are invalid (their preferences are off).
+- The number of `line-height` takes percentages hinted as lengths (Stylo
+  `parse_line_height_number`, `CalcKind::LineHeightNumber`), so `calc(10% / 20%)` is a valid
+  number that stays with Stylo (typed arithmetic) rather than an invalid value.
+WPT `css-values`, `css-color`, `css-backgrounds`, `css-sizing` and `cssom`: 2,596 tests in
+common, no change.
+
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
 approximations made during the bug-fix rounds:

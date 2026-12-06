@@ -148,15 +148,13 @@ pub fn flex_wrap(value: &str) -> Option<String> {
 /// `aspect-ratio`: `auto || <ratio>`, written `auto` first and the ratio as `a / b` (a single
 /// number gains `/ 1`). Ported from Stylo `AspectRatio` and `Ratio` (MPL-2.0).
 pub fn aspect_ratio(value: &str) -> super::Specified {
-    use cssparser::{ParseError, Parser, ToCss, Token};
+    use cssparser::{ParseError, Parser, Token};
     let unported = std::cell::Cell::new(false);
     // A non-negative number, or a math function (clamped once computed).
     let number = |p: &mut Parser<'_>| -> Result<String, ParseError<()>> {
         let start = p.position();
         match p.next()?.clone() {
-            Token::Number { value, .. } if value >= 0.0 && value.is_finite() => {
-                Ok(value.to_css_string())
-            }
+            Token::Number { value, .. } if value >= 0.0 => Ok(wega_css_calc::dimension(value, "")),
             Token::Function(name)
                 if wega_css_syntax::MATH_FUNCTIONS
                     .iter()

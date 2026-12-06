@@ -6,7 +6,7 @@
 use super::{
     CalcKind, Specified, components, length_or_number, length_percentage, number, single_token,
 };
-use cssparser::{ToCss, Token};
+use cssparser::Token;
 use wega_css_calc::number_or_math;
 
 /// One to four values for the four sides, serialized as briefly as `Rect` does.
@@ -50,7 +50,7 @@ fn rect(parts: &[String], item: impl Fn(&str) -> Specified) -> Specified {
 fn number_or_percentage(part: &str) -> Specified {
     match single_token(part) {
         Some(Token::Percentage { unit_value, .. }) => Specified::Parsed(
-            (unit_value >= 0.0).then(|| format!("{}%", (unit_value * 100.0).to_css_string())),
+            (unit_value >= 0.0).then(|| wega_css_calc::dimension(unit_value * 100.0, "%")),
         ),
         Some(Token::Number { .. }) => number("NonNegativeNumber", part),
         Some(Token::Function(name))

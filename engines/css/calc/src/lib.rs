@@ -7,6 +7,7 @@
 //! specified value (keeping the tree, e.g. `calc(1px + 2px)` is `calc(3px)`).
 #![forbid(unsafe_code)]
 use cssparser::Parser;
+pub use leaf::dimension;
 pub use length::{border_spacing, corner_radius, length_percentage};
 pub use number::{
     animation_iteration_count, column_count, length_or_number, number, opacity, svg_opacity, time,
@@ -35,6 +36,9 @@ pub enum CalcKind {
     LengthPercentage,
     /// `<number>`.
     Number,
+    /// The `<number>` of `line-height`: percentages are allowed and resolve against a
+    /// length, so `calc(10% / 20%)` is a number (Stylo `parse_line_height_number`).
+    LineHeightNumber,
     /// `<integer>`: a math function resolving to a number (rounded at computed time).
     Integer,
     /// `<percentage>`.
@@ -62,6 +66,9 @@ pub fn math_function(value: &str, kind: CalcKind) -> Specified {
             parse_as(value, Some(Some(BaseType::Length)), CalcType::Length)
         }
         CalcKind::Number | CalcKind::Integer => parse_as(value, None, CalcType::Number),
+        CalcKind::LineHeightNumber => {
+            parse_as(value, Some(Some(BaseType::Length)), CalcType::Number)
+        }
         CalcKind::Percentage => percentage(),
         CalcKind::Angle => parse_as(value, None, CalcType::Angle),
         CalcKind::Time => parse_as(value, None, CalcType::Time),

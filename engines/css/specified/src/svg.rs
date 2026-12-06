@@ -4,16 +4,14 @@
 //! pixels in every mode (`AllowQuirks::Always`); `context-value` is behind a preference
 //! that is off.
 use super::{Specified, length_percentage, single_token};
-use cssparser::{Parser, ToCss, Token};
+use cssparser::{Parser, Token};
 
 /// One SVG length: a length-percentage, or a unitless number serialized as pixels.
 pub fn svg_length(value: &str, negative: bool) -> Specified {
     match single_token(value) {
-        Some(Token::Number { value, .. }) if value.is_finite() && value != 0.0 => {
-            Specified::Parsed(
-                (negative || value >= 0.0).then(|| format!("{}px", value.to_css_string())),
-            )
-        }
+        Some(Token::Number { value, .. }) if value != 0.0 => Specified::Parsed(
+            (negative || value >= 0.0).then(|| wega_css_calc::dimension(value, "px")),
+        ),
         // A math function is a length-percentage only (the number quirk is for tokens).
         Some(Token::Function(name))
             if wega_css_syntax::MATH_FUNCTIONS
