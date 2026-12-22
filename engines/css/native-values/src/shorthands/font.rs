@@ -149,7 +149,7 @@ pub(super) fn font_variant(value: &str) -> Out<Vec<String>> {
         }
         try_one!(ligatures, c.longhand("font-variant-ligatures", 4));
         try_one!(caps, c.longhand("font-variant-caps", 1));
-        try_one!(alternates, c.longhand("font-variant-alternates", 1));
+        try_one!(alternates, c.longhand("font-variant-alternates", 7));
         try_one!(numeric, c.longhand("font-variant-numeric", 5));
         try_one!(east_asian, c.longhand("font-variant-east-asian", 3));
         try_one!(position, c.longhand("font-variant-position", 1));

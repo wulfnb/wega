@@ -7,6 +7,7 @@
 //! specified value (keeping the tree, e.g. `calc(1px + 2px)` is `calc(3px)`).
 #![forbid(unsafe_code)]
 pub use anchor::{Anchors, anchor_function, anchor_size_function};
+pub use color::{ColorMath, ColorMathType, color_component, percentage};
 use cssparser::Parser;
 pub use leaf::dimension;
 pub use length::{border_spacing, corner_radius, length_percentage};
@@ -16,6 +17,7 @@ pub use number::{
 pub use wega_css_syntax::Specified;
 
 mod anchor;
+mod color;
 mod leaf;
 mod length;
 mod node;

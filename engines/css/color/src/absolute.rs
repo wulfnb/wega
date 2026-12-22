@@ -284,19 +284,20 @@ fn hwb_to_rgb(from: [f32; 3]) -> [f32; 3] {
 }
 
 /// Resolve a color function without an origin color to an absolute color (Stylo
-/// `ColorFunction::to_absolute_color`).
-pub(super) fn resolve(function: &ColorFunction) -> AbsoluteColor {
-    let [c0, c1, c2] = function.channels.map(|c| c.resolve());
+/// `ColorFunction::to_absolute_color`), if its components are known at parse time.
+pub(super) fn resolve(function: &ColorFunction) -> Result<AbsoluteColor, ()> {
+    let [c0, c1, c2] = &function.channels;
+    let (c0, c1, c2) = (c0.resolve()?, c1.resolve()?, c2.resolve()?);
     let alpha = function
         .alpha
-        .resolve()
+        .resolve()?
         .map(|v| normalize(v.to_number(1.0)).clamp(0.0, 1.0));
     let hue = |v: Option<Value>| v.map(|v| normalize_hue(v.to_number(1.0)));
     let scaled = |v: Option<Value>, basis: f32| v.map(|v| v.to_number(basis));
     // HSL and HWB without an origin keep the legacy `rgb()` serialization, so their
     // percentages are clamped into [0, 100].
     let clamped = |v: Option<Value>| v.map(|v| v.to_number(100.0).clamp(0.0, 100.0));
-    match function.function {
+    Ok(match function.function {
         Function::Rgb => {
             let channel = |v: Option<Value>| {
                 v.map(|v| clamp_floor_256_f32(v.to_number(255.0)) as f32 / 255.0)
@@ -346,5 +347,5 @@ pub(super) fn resolve(function: &ColorFunction) -> AbsoluteColor {
         ),
         // `alpha()` always has an origin, so it is never resolved here.
         Function::Alpha => AbsoluteColor::new(ColorSpace::Srgb, [None; 3], alpha),
-    }
+    })
 }

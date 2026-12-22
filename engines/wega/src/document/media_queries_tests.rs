@@ -440,7 +440,7 @@ const CONTAINER_EXTRA: &[&str] = &[
 
 #[test]
 fn media_queries_serialize_as_stylo_does() {
-    crate::document::initialize_style_parsing();
+    crate::document::stylo_oracle::initialize_style_parsing();
     let url: UrlExtraData = url::Url::parse("about:blank").unwrap().into();
 
     let mut media: Vec<String> = MEDIA_LISTS.iter().map(|s| (*s).to_owned()).collect();

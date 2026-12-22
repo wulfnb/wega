@@ -1,8 +1,7 @@
-//! Native property values for CSSOM declaration blocks, with a fallback [`ValueEngine`] for
-//! value types not ported yet. This crate maps each longhand to its value parser in
-//! `wega_css_specified` (keyword properties are handled here, from the property
-//! table); each parser validates and serializes specified values as Stylo does, so moving a
-//! type here changes no output.
+//! Native property values for CSSOM declaration blocks. This crate maps each longhand to
+//! its value parser in `wega_css_specified` (keyword properties are handled here, from the
+//! property table); each parser validates and serializes specified values as Stylo does,
+//! which the engine's differential tests check.
 #![forbid(unsafe_code)]
 
 mod shorthands;
@@ -12,30 +11,23 @@ use wega_css_parser::ValueEngine;
 use wega_css_parser::properties_table::{KEYWORD_TYPES, Longhand, longhand};
 use wega_css_specified::{self as values, Specified};
 
-/// Native values first, `fallback` for the rest.
-pub struct NativeFirst<F: ValueEngine>(pub F);
+/// Wega's value engine. A value no parser handles ([`Specified::Unported`]) is invalid.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Native;
 
-impl<F: ValueEngine> ValueEngine for NativeFirst<F> {
+impl ValueEngine for Native {
     fn parse(&self, property: &str, value: &str) -> Option<Vec<(String, String)>> {
         if let Shorthand::Parsed(parsed) = parse_shorthand(property, value) {
             return parsed;
         }
-        if let Some(info) = longhand(property) {
-            match parse_longhand(info, value) {
-                Specified::Parsed(parsed) => {
-                    return parsed.map(|value| vec![(property.to_owned(), value)]);
-                }
-                Specified::Unported => {}
-            }
+        match parse_longhand(longhand(property)?, value) {
+            Specified::Parsed(Some(value)) => Some(vec![(property.to_owned(), value)]),
+            Specified::Parsed(None) | Specified::Unported => None,
         }
-        self.0.parse(property, value)
     }
 
     fn serialize_shorthand(&self, shorthand: &str, longhands: &[&str]) -> Option<String> {
-        if let Some(serialized) = serialize_shorthand(shorthand, longhands) {
-            return serialized;
-        }
-        self.0.serialize_shorthand(shorthand, longhands)
+        serialize_shorthand(shorthand, longhands).flatten()
     }
 }
 

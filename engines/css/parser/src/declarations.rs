@@ -179,6 +179,57 @@ pub fn raw_declarations(css: &str) -> Vec<Declaration> {
         .collect()
 }
 
+/// Tell `report` the text and start of each item of a declaration list that does not parse
+/// or that `valid(property, value)` refuses.
+pub(crate) fn report_dropped(
+    css: &str,
+    valid: &dyn Fn(&str, &str) -> bool,
+    report: &mut dyn FnMut(&str, cssparser::SourceLocation),
+) {
+    struct Validated<'a>(&'a dyn Fn(&str, &str) -> bool);
+    impl<'i> AtRuleParser<'i> for Validated<'_> {
+        type Prelude = ();
+        type AtRule = ();
+        type Error = ();
+    }
+    impl<'i> QualifiedRuleParser<'i> for Validated<'_> {
+        type Prelude = ();
+        type QualifiedRule = ();
+        type Error = ();
+    }
+    impl<'i> DeclarationParser<'i> for Validated<'_> {
+        type Declaration = ();
+        type Error = ();
+        fn parse_value(
+            &mut self,
+            name: CowRcStr<'i>,
+            input: &mut Parser<'i>,
+            start: &ParserState,
+        ) -> Result<(), Error> {
+            let decl = Declarations.parse_value(name, input, start)?;
+            if (self.0)(&decl.property, &decl.value) {
+                Ok(())
+            } else {
+                Err(ParseError::unexpected_token())
+            }
+        }
+    }
+    impl<'i> RuleBodyItemParser<'i, (), ()> for Validated<'_> {
+        fn parse_declarations(&self) -> bool {
+            true
+        }
+        fn parse_qualified(&self) -> bool {
+            false
+        }
+    }
+    let mut parser = Parser::new(css);
+    for item in RuleBodyParser::new(&mut parser, &mut Validated(valid)) {
+        if let Err((_, text, location)) = item {
+            report(text, location);
+        }
+    }
+}
+
 /// Whether every `var()` in `value` is `var(<custom-property-name> [, <declaration-value>?]?)`.
 /// A fallback may not contain a top-level `;` or `!` (CSS Variables 1 §3), so
 /// `var(--x, !important)` makes the whole declaration invalid at parse time.

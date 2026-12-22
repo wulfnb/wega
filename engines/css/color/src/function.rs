@@ -227,7 +227,7 @@ fn parse_relative_alpha(arguments: &mut Parser, origin: Option<String>) -> PResu
     Ok(ColorFunction {
         function: Function::Alpha,
         origin: Some(origin),
-        channels: [Component::AlphaOmitted; 3],
+        channels: [const { Component::AlphaOmitted }; 3],
         alpha,
     })
 }
@@ -268,7 +268,7 @@ impl ColorFunction {
         }
         // An alpha of 1 is omitted, but only without an origin (otherwise it differs from
         // the omitted alpha, which is the origin's).
-        let omit_alpha = match self.alpha {
+        let omit_alpha = match &self.alpha {
             Component::AlphaOmitted => true,
             Component::Value(v) => self.origin.is_none() && v.to_number(1.0) == 1.0,
             _ => false,
@@ -281,13 +281,14 @@ impl ColorFunction {
         out
     }
 
-    /// The serialized specified value: an absolute color function is resolved to an
-    /// absolute color at parse time, a relative one is kept as written.
+    /// The serialized specified value: an absolute color function whose components are known
+    /// is resolved to an absolute color at parse time, any other is kept as written.
     pub(super) fn to_specified(&self) -> String {
-        if self.origin.is_some() {
-            self.to_css()
-        } else {
-            super::absolute::resolve(self).serialize()
+        if self.origin.is_none()
+            && let Ok(color) = super::absolute::resolve(self)
+        {
+            return color.serialize();
         }
+        self.to_css()
     }
 }

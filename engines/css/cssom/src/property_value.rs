@@ -7,21 +7,15 @@
 //! parser and its multipliers), with the per-type parsers of `values/specified/{length,
 //! angle,time,resolution,percentage,color,image}.rs` and `url/servo.rs` (MPL-2.0).
 //!
-//! Every data type takes one component value, except the transform types, which are not
-//! ported. Math functions, gradients and other image functions are not ported either; colors
-//! are checked by `wega-css-color`.
-use crate::font_face::{PResult, invalid, is_math_function, is_unported, unported};
+//! Every data type takes one component value, except the transform types. Images and
+//! transforms are checked by the context's value engine, as values of `border-image-source`
+//! and `transform`.
+use crate::Context;
+use crate::font_face::{PResult, invalid, math_with, skip_block};
 use crate::property_rule::{Component, Multiplier, Name, is_css_wide_keyword, is_custom_ident};
 use cssparser::{BasicParseErrorKind, ParseError, Parser, Token};
+use wega_css_calc::{CalcKind, math_function};
 use wega_css_specified::Specified;
-
-/// The result of checking an initial value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Check {
-    Valid,
-    Invalid,
-    Unported,
-}
 
 /// Length units without font-relative ones (computationally dependent) and without container
 /// query units (Gecko only), as Stylo `LengthUnit::from_str_with_flags`.
@@ -41,19 +35,90 @@ fn url(input: &mut Parser<'_>) -> PResult<()> {
     Ok(())
 }
 
+/// Whether `css` holds a unit that depends on the element (font-relative or container query
+/// units), at any depth. Percentages do not count.
+fn is_dependent(css: &str) -> bool {
+    fn walk(input: &mut Parser<'_>) -> PResult<bool> {
+        while let Ok(token) = input.next().cloned() {
+            let found = match token {
+                Token::Dimension { unit, .. } => {
+                    !has_unit(&unit, LENGTH_UNITS)
+                        && ![
+                            "deg", "grad", "rad", "turn", "s", "ms", "dpi", "dpcm", "dppx", "x",
+                        ]
+                        .iter()
+                        .any(|u| unit.eq_ignore_ascii_case(u))
+                }
+                Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock => input.parse_nested_block(walk)?,
+                _ => false,
+            };
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    walk(&mut Parser::new(css)).unwrap_or(true)
+}
+
+/// The text of the next function, with its arguments; nothing is consumed if there is none.
+fn function<'i>(input: &mut Parser<'i>) -> PResult<&'i str> {
+    input.try_parse(|p| {
+        p.skip_whitespace();
+        let start = p.position();
+        p.expect_function()?;
+        skip_block(p)?;
+        Ok(p.slice_from(start))
+    })
+}
+
+/// A function that is a valid, independent value of `property`.
+fn function_of(property: &str, input: &mut Parser<'_>, cx: &dyn Context) -> PResult<()> {
+    let text = function(input)?;
+    if !is_dependent(text) && cx.values().parse(property, text).is_some() {
+        Ok(())
+    } else {
+        invalid()
+    }
+}
+
+/// Stylo `Transform::parse`: `none`, or functions separated by optional whitespace.
+fn transform(input: &mut Parser<'_>, cx: &dyn Context) -> PResult<()> {
+    if input.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
+        return Ok(());
+    }
+    function_of("transform", input, cx)?;
+    loop {
+        input.skip_whitespace();
+        if input
+            .try_parse(|p| function_of("transform", p, cx))
+            .is_err()
+        {
+            return Ok(());
+        }
+    }
+}
+
 /// One component value of data type `ty`.
-fn data_type(ty: &str, input: &mut Parser<'_>) -> PResult<()> {
-    match ty {
-        "transform-function" | "transform-list" => return unported(),
+fn data_type(ty: &str, input: &mut Parser<'_>, cx: &dyn Context) -> PResult<()> {
+    let math_kind = match ty {
+        "transform-function" => return transform(input, cx),
+        "transform-list" => {
+            transform(input, cx)?;
+            while separator(Multiplier::Space, input)? {
+                transform(input, cx)?;
+            }
+            return Ok(());
+        }
         "url" => return url(input),
         "image" => {
             if input.try_parse(url).is_ok() {
                 return Ok(());
             }
-            return match input.next()? {
-                Token::Function(_) => unported(),
-                _ => invalid(),
-            };
+            return function_of("border-image-source", input, cx);
         }
         "color" => {
             input.skip_whitespace();
@@ -62,28 +127,40 @@ fn data_type(ty: &str, input: &mut Parser<'_>) -> PResult<()> {
                 input.next()?,
                 Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock
             ) {
-                input.parse_nested_block(|p| {
-                    while p.next().is_ok() {}
-                    Ok(())
-                })?;
+                skip_block(input)?;
             }
-            return match wega_css_specified::color(input.slice_from(start)) {
-                Specified::Parsed(Some(_)) => Ok(()),
-                Specified::Parsed(None) => invalid(),
-                Specified::Unported => unported(),
+            let text = input.slice_from(start);
+            return match wega_css_specified::color(text) {
+                Specified::Parsed(Some(_)) if !is_dependent(text) => Ok(()),
+                _ => invalid(),
             };
         }
-        _ => {}
+        "length" => Some(CalcKind::Length),
+        "length-percentage" => Some(CalcKind::LengthPercentage),
+        "percentage" => Some(CalcKind::Percentage),
+        "number" => Some(CalcKind::Number),
+        "integer" => Some(CalcKind::Integer),
+        "angle" => Some(CalcKind::Angle),
+        "time" => Some(CalcKind::Time),
+        "resolution" => Some(CalcKind::Resolution),
+        _ => None,
+    };
+    if let Some(kind) = math_kind {
+        let independent_math = input.try_parse(|p| {
+            p.skip_whitespace();
+            let start = p.position();
+            math_with(p, |text| math_function(text, kind))?;
+            if is_dependent(p.slice_from(start)) {
+                return invalid();
+            }
+            Ok(())
+        });
+        if independent_math.is_ok() {
+            return Ok(());
+        }
     }
     let token = input.next()?.clone();
     let valid = match (ty, &token) {
-        (_, Token::Function(name)) if is_math_function(name) && ty != "string" => {
-            return if ty == "custom-ident" {
-                invalid()
-            } else {
-                unported()
-            };
-        }
         ("length" | "length-percentage", Token::Dimension { unit, .. }) => {
             has_unit(unit, LENGTH_UNITS)
         }
@@ -104,9 +181,9 @@ fn data_type(ty: &str, input: &mut Parser<'_>) -> PResult<()> {
 }
 
 /// One component value of `component`, without its multiplier.
-fn one(component: &Component, input: &mut Parser<'_>) -> PResult<()> {
+fn one(component: &Component, input: &mut Parser<'_>, cx: &dyn Context) -> PResult<()> {
     match &component.name {
-        Name::DataType(ty) => data_type(ty, input),
+        Name::DataType(ty) => data_type(ty, input, cx),
         Name::Ident(name) => {
             let ident = input.expect_ident()?;
             if is_custom_ident(ident) && ident.as_ref() == name.as_str() {
@@ -133,19 +210,19 @@ fn separator(multiplier: Multiplier, input: &mut Parser<'_>) -> PResult<bool> {
 }
 
 /// A value of `component` with its multiplier (Stylo `Parser::parse_value`).
-fn value(component: &Component, input: &mut Parser<'_>) -> PResult<()> {
-    one(component, input)?;
+fn value(component: &Component, input: &mut Parser<'_>, cx: &dyn Context) -> PResult<()> {
+    one(component, input, cx)?;
     if let Some(multiplier) = component.multiplier {
         while separator(multiplier, input)? {
-            one(component, input)?;
+            one(component, input, cx)?;
         }
     }
     Ok(())
 }
 
-/// Check initial value `css` (with no substitution functions) against the syntax
+/// Whether initial value `css` (with no substitution functions) matches the syntax
 /// `components` (the universal syntax when empty).
-pub(crate) fn check(css: &str, components: &[Component]) -> Check {
+pub(crate) fn is_valid(css: &str, components: &[Component], cx: &dyn Context) -> bool {
     let mut input = Parser::new(css);
     input.skip_whitespace();
     let wide = input.try_parse(|p| {
@@ -158,17 +235,12 @@ pub(crate) fn check(css: &str, components: &[Component]) -> Check {
         }
     });
     if wide.is_ok() {
-        return Check::Invalid;
+        return false;
     }
-    if components.is_empty() {
-        return Check::Valid;
-    }
-    for component in components {
-        match input.try_parse(|p| p.parse_entirely(|p| value(component, p))) {
-            Ok(()) => return Check::Valid,
-            Err(e) if is_unported(&e) => return Check::Unported,
-            Err(_) => {}
-        }
-    }
-    Check::Invalid
+    components.is_empty()
+        || components.iter().any(|component| {
+            input
+                .try_parse(|p| p.parse_entirely(|p| value(component, p, cx)))
+                .is_ok()
+        })
 }

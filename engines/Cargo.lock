@@ -6869,6 +6869,7 @@ name = "wega-css-color"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
+ "wega-css-calc",
  "wega-css-syntax",
 ]
 
@@ -6877,6 +6878,7 @@ name = "wega-css-cssom"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.38.0",
+ "wega-css-calc",
  "wega-css-parser",
  "wega-css-selectors",
  "wega-css-specified",
@@ -7017,7 +7019,6 @@ dependencies = [
  "peniko",
  "percent-encoding",
  "reqwest",
- "selectors",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -7025,7 +7026,6 @@ dependencies = [
  "skia-safe",
  "smol_str",
  "stylo",
- "stylo_dom",
  "stylo_static_prefs",
  "stylo_traits",
  "tempfile",

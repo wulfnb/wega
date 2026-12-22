@@ -1,19 +1,9 @@
 //! Tests for `native_values`.
 use super::*;
 
-struct Never;
-impl ValueEngine for Never {
-    fn parse(&self, _: &str, _: &str) -> Option<Vec<(String, String)>> {
-        Some(vec![("fallback".into(), String::new())])
-    }
-    fn serialize_shorthand(&self, _: &str, _: &[&str]) -> Option<String> {
-        None
-    }
-}
-
 #[test]
 fn keyword_properties_are_native() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let one = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         one("background-attachment", "FIXED").as_deref(),
@@ -25,16 +15,15 @@ fn keyword_properties_are_native() {
     );
     assert_eq!(one("background-attachment", "sideways"), None);
     assert_eq!(one("background-attachment", "fixed fixed"), None);
-    // Math inside a color is not ported yet: the fallback answers.
     assert_eq!(
-        engine.parse("color", "rgb(calc(1) 2 3)").unwrap()[0].0,
-        "fallback"
+        one("color", "rgb(calc(1) 2 3)").as_deref(),
+        Some("rgb(1, 2, 3)")
     );
 }
 
 #[test]
 fn color_keywords_and_hex_serialize_like_stylo() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |v: &str| engine.parse("color", v).map(|v| v[0].1.clone());
     assert_eq!(native("Red").as_deref(), Some("red"));
     assert_eq!(native("TRANSPARENT").as_deref(), Some("transparent"));
@@ -46,18 +35,12 @@ fn color_keywords_and_hex_serialize_like_stylo() {
         Some("rgba(18, 52, 86, 0.47)")
     );
     assert_eq!(native("#12"), None);
-    assert_eq!(
-        engine
-            .parse("background-color", "rgb(1 calc(2) 3)")
-            .unwrap()[0]
-            .0,
-        "fallback"
-    );
+    assert_eq!(native("rgb(1 calc(2) 3)").as_deref(), Some("rgb(1, 2, 3)"));
 }
 
 #[test]
 fn keyword_enum_types_are_native() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("float", "INLINE-START").as_deref(),
@@ -73,7 +56,7 @@ fn keyword_enum_types_are_native() {
 
 #[test]
 fn numbers_serialize_like_stylo() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(native("flex-grow", "2.50").as_deref(), Some("2.5"));
     assert_eq!(native("flex-grow", "-1"), None);
@@ -90,7 +73,7 @@ fn numbers_serialize_like_stylo() {
 
 #[test]
 fn times_opacity_line_height_weights_and_radii() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("transition-delay", "-1S, 200MS").as_deref(),
@@ -120,7 +103,7 @@ fn times_opacity_line_height_weights_and_radii() {
 
 #[test]
 fn repeat_iteration_columns_caret_spacing() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("background-repeat", "repeat no-repeat, SPACE space").as_deref(),
@@ -151,7 +134,7 @@ fn repeat_iteration_columns_caret_spacing() {
 
 #[test]
 fn position_components_serialize_as_written() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("background-position-x", "Center, RIGHT 10px, 0, left").as_deref(),
@@ -167,7 +150,7 @@ fn position_components_serialize_as_written() {
 
 #[test]
 fn background_clip_and_size() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("background-clip", "TEXT, border-box").as_deref(),
@@ -191,7 +174,7 @@ fn background_clip_and_size() {
 
 #[test]
 fn lengths_serialize_like_stylo() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let one = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].clone());
     let native = |p: &str, v: &str| one(p, v).map(|(_, v)| v);
     assert_eq!(native("width", "10PX").as_deref(), Some("10px"));
@@ -225,7 +208,7 @@ fn lengths_serialize_like_stylo() {
 
 #[test]
 fn image_none_and_urls() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let native = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         native("background-image", "url(a.png), NONE, url( 'b \"c.png' )").as_deref(),
@@ -259,7 +242,7 @@ fn image_none_and_urls() {
 
 #[test]
 fn transforms_are_native() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let one = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         one("transform", "translate(10px, 0) Scale(2,2)").as_deref(),
@@ -279,7 +262,7 @@ fn transforms_are_native() {
 
 #[test]
 fn shadows_and_filters_are_native() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let one = |p: &str, v: &str| engine.parse(p, v).map(|v| v[0].1.clone());
     assert_eq!(
         one("box-shadow", "inset 1px 2px RED").as_deref(),
@@ -300,7 +283,7 @@ fn shadows_and_filters_are_native() {
 /// against Stylo cannot cover it.
 #[test]
 fn writing_mode_keywords_and_aliases() {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     let one = |v: &str| engine.parse("writing-mode", v).map(|v| v[0].1.clone());
     assert_eq!(one("VERTICAL-LR").as_deref(), Some("vertical-lr"));
     assert_eq!(one("tb-rl").as_deref(), Some("vertical-rl"));

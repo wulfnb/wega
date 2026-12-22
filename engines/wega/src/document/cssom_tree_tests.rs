@@ -2,65 +2,11 @@
 //! corpus, each top-level rule's type and `cssText` must match, and so must the results of
 //! `insertRule()` / `deleteRule()` sequences. Selectors, media lists and container
 //! conditions, all native (`wega-css-selectors`, `wega-css-queries`).
+use super::cssom::NativeContext;
 use super::cssom_descriptor_corpus::DESCRIPTOR_SHEETS;
+use super::stylo_oracle::StyloSheet;
 use super::*;
-use wega_css_cssom::{Context, CssomError as TreeError, Namespaces, StyleSheet};
-use wega_css_native_values::NativeFirst;
-
-fn document(css: &str) -> (WegaDocument, NodeKey) {
-    let html = format!("<!doctype html><style>{css}</style>");
-    let doc = WegaDocument::from_html(&html, DocumentSetup::default());
-    let owner = doc.stylesheet_owner_nodes().next().expect("a stylesheet");
-    (doc, owner)
-}
-
-/// Stylo's top-level rules: `(type, cssText)`.
-fn stylo_rules(doc: &WegaDocument, owner: NodeKey) -> Vec<(u16, String)> {
-    let count = doc.stylo_rule_count(owner).unwrap_or(0);
-    (0..count)
-        .filter_map(|i| doc.stylo_rule_info(owner, i))
-        .map(|info| (info.rule_type, info.css_text))
-        .collect()
-}
-
-/// The native serializers of selectors, media lists and container conditions, with the
-/// engine's value engine (native values, Stylo for values not ported).
-struct NativeParts {
-    values: NativeFirst<inline::StyloValues>,
-}
-
-impl Context for NativeParts {
-    fn values(&self) -> &dyn wega_css_parser::ValueEngine {
-        &self.values
-    }
-    fn selectors(&self, text: &str, nested: bool, namespaces: &Namespaces) -> Option<String> {
-        wega_css_selectors::with_namespaces(|| {
-            if let Some(url) = &namespaces.default {
-                wega_css_selectors::declare_namespace(None, url);
-            }
-            for (prefix, url) in &namespaces.prefixes {
-                wega_css_selectors::declare_namespace(Some(prefix), url);
-            }
-            if nested {
-                wega_css_selectors::serialize_nested_selector_list(text)
-            } else {
-                wega_css_selectors::serialize_selector_list(text)
-            }
-        })
-    }
-    fn media_list(&self, text: &str) -> String {
-        match wega_css_queries::media_query_list(text) {
-            wega_css_queries::Specified::Parsed(css) => css.unwrap_or_default(),
-            wega_css_queries::Specified::Unported => unreachable!("unported media list {text}"),
-        }
-    }
-    fn container_condition(&self, text: &str) -> Option<String> {
-        match wega_css_queries::container_condition(text) {
-            wega_css_queries::Specified::Parsed(css) => css,
-            wega_css_queries::Specified::Unported => unreachable!("unported container {text}"),
-        }
-    }
-}
+use wega_css_cssom::{CssomError as TreeError, StyleSheet};
 
 pub(super) const SHEETS: &[&str] = &[
     "a { color: red }",
@@ -111,40 +57,15 @@ pub(super) const SHEETS: &[&str] = &[
     "a { background: red; background-color: blue !important }",
 ];
 
-fn tree(css: &str, cx: &NativeParts) -> StyleSheet {
-    StyleSheet::parse(css, cx)
-}
-
-fn native_rules(sheet: &StyleSheet, cx: &NativeParts) -> Vec<(u16, String)> {
+fn native_rules(sheet: &StyleSheet) -> Vec<(u16, String)> {
     sheet
         .rules
         .iter()
-        .map(|r| (r.rule_type(), r.to_css(cx)))
+        .map(|r| (r.rule_type(), r.to_css(&NativeContext)))
         .collect()
 }
 
-fn parts(doc: &WegaDocument) -> NativeParts {
-    NativeParts {
-        values: NativeFirst(inline::StyloValues {
-            url: doc.url().clone().into(),
-        }),
-    }
-}
-
-/// Sheets whose rule tree is still [`wega_css_cssom::CssRule::Unported`], with the reason;
-/// every other sheet of the corpus must be native.
-const UNPORTED: &[&str] = &[
-    // The transform data types of `@property` initial values are not ported.
-    r#"@property --x { syntax: '<transform-list>+'; inherits: false; initial-value: none }"#,
-    r#"@property --x { syntax: '<transform-function>'; inherits: false; initial-value: scale(2) }"#,
-    // Math functions in descriptor values are not ported.
-    r#"@font-face { font-weight: calc(100 + 200) }"#,
-    r#"@property --x { syntax: '<length>'; inherits: false; initial-value: calc(1px + 2px) }"#,
-    // Substitution functions in an initial value are not ported.
-    r#"@property --x { syntax: '*'; inherits: false; initial-value: var(--y) }"#,
-];
-
-/// Wega's Stylo loader creates `@import` sheets without their media list, so Stylo drops
+/// The oracle's loader creates `@import` sheets without their media list, so Stylo drops
 /// the media from `cssText`; the native tree keeps it, as CSSOM requires.
 const IMPORT_MEDIA: &[&str] = &[
     "@import 'a.css' screen;",
@@ -153,19 +74,10 @@ const IMPORT_MEDIA: &[&str] = &[
 
 #[test]
 fn native_rule_tree_matches_stylo() {
-    crate::document::initialize_style_parsing();
     let mut mismatches = Vec::new();
     for css in SHEETS.iter().chain(DESCRIPTOR_SHEETS) {
-        let (doc, owner) = document(css);
-        let cx = parts(&doc);
-        let sheet = tree(css, &cx);
-        if sheet.is_unported() {
-            if !UNPORTED.contains(css) {
-                mismatches.push(format!("{css:?}: still unported"));
-            }
-            continue;
-        }
-        let (ours, theirs) = (native_rules(&sheet, &cx), stylo_rules(&doc, owner));
+        let ours = native_rules(&StyleSheet::parse(css, &NativeContext));
+        let theirs = StyloSheet::parse(css).rules();
         if ours != theirs && !IMPORT_MEDIA.contains(css) {
             mismatches.push(format!("{css:?}:\n  native {ours:?}\n  Stylo  {theirs:?}"));
         }
@@ -241,29 +153,23 @@ const EDITS: &[(&str, &[Edit])] = &[
 
 #[test]
 fn native_rule_edits_match_stylo() {
-    crate::document::initialize_style_parsing();
     let mut mismatches = Vec::new();
     for (css, edits) in EDITS {
-        let (mut doc, owner) = document(css);
-        let cx = parts(&doc);
-        let mut sheet = tree(css, &cx);
+        let mut stylo = StyloSheet::parse(css);
+        let mut sheet = StyleSheet::parse(css, &NativeContext);
         for (rule, index) in edits.iter() {
             let (ours, theirs) = match rule {
                 Some(rule) => (
-                    sheet.insert_rule(rule, *index, &cx).map(|_| ()),
-                    doc.stylo_insert_rule(owner, rule, *index).map(|_| ()),
+                    sheet.insert_rule(rule, *index, &NativeContext).map(|_| ()),
+                    stylo.insert(rule, *index),
                 ),
-                None => (
-                    sheet.delete_rule(*index),
-                    doc.stylo_delete_rule(owner, *index),
-                ),
+                None => (sheet.delete_rule(*index), stylo.delete(*index)),
             };
             let ours = ours.map_err(TreeError::dom_exception_name);
-            let theirs = theirs.map_err(|e| e.dom_exception_name());
-            let (rules, stylo) = (native_rules(&sheet, &cx), stylo_rules(&doc, owner));
-            if ours != theirs || rules != stylo {
+            let (rules, expected) = (native_rules(&sheet), stylo.rules());
+            if ours != theirs || rules != expected {
                 mismatches.push(format!(
-                    "{css:?} {rule:?}@{index}: native {ours:?} {rules:?}\n  Stylo {theirs:?} {stylo:?}"
+                    "{css:?} {rule:?}@{index}: native {ours:?} {rules:?}\n  Stylo {theirs:?} {expected:?}"
                 ));
                 break;
             }
@@ -278,7 +184,7 @@ fn native_rule_edits_match_stylo() {
 }
 
 /// Every DevTools read of a sheet (rule lists at each depth, style rule declarations),
-/// walking the tree from `path`, as `{:?}` lines.
+/// walking the tree from `path`, one line per rule or declaration.
 fn devtools_reads(doc: &WegaDocument, owner: NodeKey, path: Vec<u32>, out: &mut Vec<String>) {
     use super::inspection::DocumentRead;
     use wega_dom::inspect::{StyleInspect, StyleItem, StyleRead, StyleReadError};
@@ -289,49 +195,76 @@ fn devtools_reads(doc: &WegaDocument, owner: NodeKey, path: Vec<u32>, out: &mut 
             .map(|_| view.read_style(&query, 0))
             .find(|page| !matches!(page, Err(StyleReadError::Timeout)))
             .expect("a read within the budget")
+            .expect("a page")
+            .items
     };
-    let page = read(StyleRead::Rules {
+    for item in read(StyleRead::Rules {
         owner,
         path: path.clone(),
-    });
-    out.push(format!("{path:?} {page:?}"));
-    for item in page.map(|p| p.items).unwrap_or_default() {
-        if let StyleItem::Rule(rule) = item {
-            let decls = read(StyleRead::Declarations {
-                owner,
-                path: rule.path.clone(),
-            });
-            out.push(format!("{:?} {decls:?}", rule.path));
-            if rule.children > 0 {
-                devtools_reads(doc, owner, rule.path, out);
+    }) {
+        let StyleItem::Rule(rule) = item else {
+            continue;
+        };
+        let at = rule.source.map(|s| (s.line, s.column));
+        out.push(format!(
+            "{:?} {} {:?} {at:?}",
+            rule.path,
+            rule.kind,
+            rule.selector.unwrap_or_default()
+        ));
+        for item in read(StyleRead::Declarations {
+            owner,
+            path: rule.path.clone(),
+        }) {
+            if let StyleItem::Declaration(decl) = item {
+                out.push(format!("  {}: {}", decl.name, decl.value));
             }
+        }
+        if rule.children > 0 {
+            devtools_reads(doc, owner, rule.path, out);
         }
     }
 }
 
+/// The expected lines were recorded while these reads were compared with the same walk of
+/// Stylo's rule tree.
 #[test]
-fn devtools_reads_native_tree_as_stylo() {
-    crate::document::initialize_style_parsing();
-    let mut mismatches = Vec::new();
-    let nested = [
-        "a {\n  color: red;\n  & b { margin: 0 }\n  c: d\n}\n\n  @media print {\n x, y { padding: 1px 2px } }",
-        "@layer l { @supports (display: grid) { a { display: grid } } }",
-    ];
-    for css in SHEETS.iter().chain(DESCRIPTOR_SHEETS).chain(&nested) {
-        let (mut doc, owner) = document(css);
-        if !doc.native_trees.contains_key(&owner) {
-            continue;
-        }
-        let mut ours = Vec::new();
-        devtools_reads(&doc, owner, Vec::new(), &mut ours);
-        doc.native_trees.remove(&owner);
-        let mut theirs = Vec::new();
-        devtools_reads(&doc, owner, Vec::new(), &mut theirs);
-        if ours != theirs && !IMPORT_MEDIA.contains(css) {
-            mismatches.push(format!(
-                "{css:?}:\n  native {ours:#?}\n  Stylo  {theirs:#?}"
-            ));
-        }
-    }
-    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+fn devtools_reads_walk_the_rule_tree() {
+    let css = "a {\n  color: red;\n  & b { opacity: 0 }\n  c: d\n}\n\n  @media print {\n x, y { gap: 1px 2px } }";
+    let html = format!("<!doctype html><style>{css}</style>");
+    let doc = WegaDocument::from_html(&html, DocumentSetup::default());
+    let owner = doc.stylesheet_owner_nodes().next().expect("a stylesheet");
+    let mut reads = Vec::new();
+    devtools_reads(&doc, owner, Vec::new(), &mut reads);
+    assert_eq!(
+        reads,
+        [
+            r#"[0] style "a" Some((1, 1))"#,
+            "  color: red",
+            r#"[0, 0] style "& b" Some((3, 3))"#,
+            "  opacity: 0",
+            r#"[1] media "print" None"#,
+            r#"[1, 0] style "x, y" Some((8, 2))"#,
+            "  row-gap: 1px",
+            "  column-gap: 2px",
+        ]
+    );
+}
+
+/// The HTML parser appends a `<style>` element's text in pieces; the sheet is parsed for
+/// the empty element, the first piece and when the element closes, not for each piece.
+#[test]
+fn a_style_element_is_not_parsed_for_every_piece_of_text() {
+    let css = "a { color: red }\n".repeat(200);
+    let doc = WegaDocument::from_html(
+        &format!("<!doctype html><style>{css}</style>"),
+        DocumentSetup::default(),
+    );
+    let owner = doc.stylesheet_owner_nodes().next().expect("a stylesheet");
+    assert_eq!(doc.stylesheet_rule_count(owner), Some(200));
+    assert!(
+        doc.stylesheet_generation() <= 3,
+        "parsed {} times",
+        doc.stylesheet_generation()
+    );
 }

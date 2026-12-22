@@ -130,6 +130,23 @@ impl DeclarationBlock {
         block
     }
 
+    /// Tell `report` each declaration of a declaration list that [`Self::parse`] drops: its
+    /// text and where it starts.
+    pub fn report_dropped(
+        css: &str,
+        engine: &dyn ValueEngine,
+        report: &mut dyn FnMut(&str, cssparser::SourceLocation),
+    ) {
+        crate::declarations::report_dropped(
+            css,
+            &|property, value| {
+                canonical_property(property)
+                    .is_some_and(|name| Self::expand(&name, value, engine).is_some())
+            },
+            report,
+        );
+    }
+
     /// Add `property: value` as parsing a declaration list does (a later declaration
     /// replaces an earlier one unless that one is `!important` and this is not). Returns
     /// whether the declaration is valid, which a rule parser needs to tell a declaration

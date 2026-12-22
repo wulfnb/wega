@@ -1,24 +1,91 @@
 //! Native CSSOM values against Stylo: for every longhand, each value in a corpus of edge
 //! cases must serialize exactly as Stylo serializes it, or be left to Stylo (unported).
 use super::*;
+use crate::document::stylo_oracle::{StyloValues, initialize_style_parsing};
 use wega_css_parser::{
     ValueEngine,
     properties_table::{KEYWORD_TYPES, LONGHANDS},
 };
 
-/// Marks values the native engine does not handle, so only native results are compared.
-struct Unported;
-const UNPORTED: &str = "\u{0}unported";
-impl ValueEngine for Unported {
-    fn parse(&self, _: &str, _: &str) -> Option<Vec<(String, String)>> {
-        Some(vec![(UNPORTED.into(), String::new())])
-    }
-    fn serialize_shorthand(&self, _: &str, _: &[&str]) -> Option<String> {
-        None
-    }
-}
-
-const CORPUS: &[&str] = &[
+pub(super) const CORPUS: &[&str] = &[
+    // Math functions inside colors.
+    "rgb(calc(255) 0 0)",
+    "rgb(calc(100%) 0 0)",
+    "rgb(calc(50% + 10%) calc(20%) 0%)",
+    "rgb(calc(1px) 0 0)",
+    "rgb(calc(1 + 10%) 0 0)",
+    "rgb(calc(1), calc(2), calc(3), calc(0.5))",
+    "rgb(calc(1), calc(2%), 3)",
+    "rgb(1%, calc(2), 3%)",
+    "rgb(calc(10%), 2%, calc(3%), calc(50%))",
+    "rgb(0 0 0 / calc(1 / 3))",
+    "rgb(0 0 0 / calc(50% * 1.5))",
+    "rgb(0 0 0 / clamp(0, 2, 1))",
+    "rgb(max(300, 1) min(-5, 2) calc(12.5))",
+    "rgb(calc(infinity) calc(-infinity) calc(NaN))",
+    "rgb(calc(0 / 0) 0 0 / calc(NaN))",
+    "rgb(1e39 0 0)",
+    "lab(1e39 -1e39 0)",
+    "lab(calc(50%) calc(10 * 2) calc(NaN))",
+    "lab(calc(infinity) calc(infinity) calc(-infinity) / calc(infinity))",
+    "lch(calc(50) calc(50%) calc(180deg / 2))",
+    "lch(50 10 calc(0.5turn))",
+    "lch(50 10 calc(10%))",
+    "oklab(calc(0.5) calc(10%) 0 / calc(0.2 + 0.3))",
+    "oklch(calc(0.5) calc(0.1 + 0.1) calc(90))",
+    "oklch(0.5 0.1 calc(1rad) / 50%)",
+    "hsl(calc(120) calc(50%) calc(50%))",
+    "hsl(calc(120deg), calc(50%), calc(50%), calc(1))",
+    "hsl(calc(120), calc(50), 50%)",
+    "hsl(calc(10%) 50% 50%)",
+    "hsl(calc(infinity) 100% 50%)",
+    "hwb(calc(60deg * 2) calc(10%) calc(5 * 2))",
+    "color(srgb calc(0.5) calc(50%) 0 / calc(50%))",
+    "color(srgb calc(infinity) 0 0)",
+    "color(xyz calc(1 / 3) 0 none)",
+    "rgb(sibling-index() 0 0)",
+    "rgb(calc(sibling-index() * 10) 0 0 / 1)",
+    "rgb(calc(sibling-index() * 10) 0% none / 0.5)",
+    "hsl(calc(sibling-index() * 10deg) 50% 50%)",
+    "lab(calc(sibling-count() * 1%) 0 0)",
+    "color(srgb sibling-index() 0 0)",
+    "rgb(calc(sign(1em - 1px)) 0 0)",
+    "rgb(calc(1em / 1px) 0 0)",
+    "rgb(from red calc(r / 2) g b)",
+    "rgb(from red calc(r + g) calc(g * 2 + 1) calc(b) / calc(alpha / 2))",
+    "rgb(from red calc(R + 10%) g b)",
+    "rgb(from red max(r, g, 10) min(r, 1) clamp(0, b, 255))",
+    "rgb(from red calc(h) g b)",
+    "rgb(calc(r) 0 0)",
+    "rgb(from currentcolor calc(alpha * 255) 0 0)",
+    "rgb(from red 1e39 g b)",
+    "rgb(from red calc(255) 1e39% -1e39 / calc(1))",
+    "hsl(from red calc(h + 180) s l)",
+    "hsl(from red calc(h + 180deg) s l)",
+    "hsl(from red calc(10 + h - 5) calc(s * 0.5) calc(l * 1% / 1%))",
+    "hwb(from red h calc(w + 5) b)",
+    "lab(from red calc(l - 10) a calc(b * -1))",
+    "lch(from red l c calc(h + 30))",
+    "oklch(from red calc(l * .8) calc(c * 1.1) h / calc(alpha - .5))",
+    "oklch(from red calc(0.6 + l - pi) c calc(1rad + 2deg))",
+    "color(from red srgb calc(r * 0.5) g b)",
+    "color(from red xyz calc(x + y) y z)",
+    "alpha(from red / calc(alpha * 0.5))",
+    "alpha(from red / calc(r))",
+    "color-mix(red calc(20%), blue)",
+    "color-mix(in srgb, red calc(20%), blue 80%)",
+    "color-mix(in srgb, calc(50%) red, calc(50%) blue)",
+    "color-mix(in srgb, red calc(10% + 20%), blue, green)",
+    "color-mix(in srgb, red calc(150%), blue)",
+    "color-mix(in srgb, red calc(-10%), blue)",
+    "color-mix(in srgb, red calc(0.5), blue)",
+    "color-mix(in srgb, red calc(1% * sibling-index()), blue)",
+    "color-mix(in lch longer hue, rgb(calc(1) 2 3) 10%, blue)",
+    "light-dark(rgb(0 0 min(1, 2)), red)",
+    "contrast-color(rgb(calc(1) 2 3))",
+    "linear-gradient(rgb(calc(1) 2 3), blue calc(10% + 5px))",
+    "0 0 calc(1px + 2px) rgb(0 0 0 / calc(.1 * 2))",
+    "drop-shadow(0 0 2px rgb(0 0 0 / calc(.1 * 2)))",
     // Values real sites (tests/fixtures/site_corpus) left to Stylo.
     "0 1px 1px rgba(0,0,0,0.15)",
     "0 4px 8px 3px rgba(60,64,67,.15),0 1px 3px rgba(60,64,67,.3)",
@@ -969,7 +1036,7 @@ const WEGA_ONLY: &[(&str, &str)] = &[
 
 #[test]
 fn native_values_serialize_as_stylo_does() {
-    crate::document::initialize_style_parsing();
+    initialize_style_parsing();
     compare_corpus_with_stylo();
 }
 
@@ -979,7 +1046,7 @@ fn native_values_serialize_as_stylo_does() {
 #[test]
 #[ignore = "flips process-wide preferences; run alone with --ignored"]
 fn anchor_functions_with_the_preference_on() {
-    crate::document::initialize_style_parsing();
+    initialize_style_parsing();
     style_config::set_pref!("layout.css.anchor-positioning.enabled", true);
     wega_css_native_values::set_anchor_positioning(true);
     compare_corpus_with_stylo();
@@ -989,10 +1056,8 @@ fn compare_corpus_with_stylo() {
     let stylo = StyloValues {
         url: url::Url::parse("https://example.test/").unwrap().into(),
     };
-    let native = NativeFirst(Unported);
+    let native = Native;
     let mut mismatches = Vec::new();
-    // Values left to the Stylo fallback: none, so the worker can do without it.
-    let mut unported = Vec::new();
     for longhand in LONGHANDS {
         // Longhands this Stylo build does not support at all are Wega's call, not a mismatch.
         if stylo.property_id(longhand.name).is_none() {
@@ -1010,14 +1075,6 @@ fn compare_corpus_with_stylo() {
         for value in keywords.chain(CORPUS.iter().copied()) {
             let value = &value;
             let ours = native.parse(longhand.name, value);
-            if ours
-                .as_ref()
-                .is_some_and(|v| v.iter().any(|(n, _)| n == UNPORTED))
-            {
-                // Valid or not, every value has a native answer.
-                unported.push(format!("{}: {value:?}", longhand.name));
-                continue;
-            }
             if WEGA_ONLY.contains(&(longhand.name, *value)) {
                 continue;
             }
@@ -1035,12 +1092,6 @@ fn compare_corpus_with_stylo() {
         "{} mismatches:\n{}",
         mismatches.len(),
         mismatches.join("\n")
-    );
-    assert!(
-        unported.is_empty(),
-        "{} values fall back to Stylo:\n{}",
-        unported.len(),
-        unported.join("\n")
     );
 }
 
@@ -1103,11 +1154,11 @@ fn native_anchor_values_serialize_as_stylo_does() {
         "--a !",
         "",
     ];
-    crate::document::initialize_style_parsing();
+    initialize_style_parsing();
     let stylo = StyloValues {
         url: url::Url::parse("https://example.test/").unwrap().into(),
     };
-    let native = NativeFirst(Unported);
+    let native = Native;
     let keywords: Vec<&str> = KEYWORDS.split_whitespace().collect();
     let pairs = keywords
         .iter()
@@ -1122,12 +1173,6 @@ fn native_anchor_values_serialize_as_stylo_does() {
     for longhand in ["position-area", "position-try-fallbacks"] {
         for value in &values {
             let ours = native.parse(longhand, value);
-            assert!(
-                !ours
-                    .as_ref()
-                    .is_some_and(|v| v.iter().any(|(n, _)| n == UNPORTED)),
-                "{longhand}: {value:?} unported"
-            );
             let theirs = stylo.parse(longhand, value);
             if ours != theirs {
                 mismatches.push(format!(

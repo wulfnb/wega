@@ -3,6 +3,11 @@
 use super::*;
 use style::parser::ParserContext;
 use style::stylesheets::supports_rule::parse_condition_or_declaration;
+use style::{
+    context::QuirksMode,
+    stylesheets::{CssRuleType, Origin},
+};
+use style_traits::ParsingMode;
 
 fn stylo_supports(url: &style::stylesheets::UrlExtraData, condition: &str) -> bool {
     let mut parser = cssparser::Parser::new(condition);
@@ -127,7 +132,7 @@ const WEGA_ONLY: &[&str] = &["selector(:has(a))", "selector(a:has(> b))"];
 
 #[test]
 fn native_supports_matches_stylo() {
-    crate::document::initialize_style_parsing();
+    crate::document::stylo_oracle::initialize_style_parsing();
     let doc = WegaDocument::from_html("", DocumentSetup::default());
     let url: style::stylesheets::UrlExtraData = doc.url().clone().into();
     let mismatches: Vec<String> = CORPUS

@@ -17,7 +17,6 @@
 //!   is parsed from the tree's serialization.
 use super::cssom_descriptor_corpus::DESCRIPTOR_SHEETS;
 use super::cssom_tree_tests::SHEETS;
-use super::*;
 
 /// A rule as the cascade sees it, without redundant `*` and `all`.
 fn normalized(rule: &wega_css_parser::Rule) -> String {
@@ -71,8 +70,6 @@ fn site_sheets() -> Vec<String> {
 
 #[test]
 fn cascade_from_tree_matches_cascade_from_text() {
-    crate::document::initialize_style_parsing();
-    let doc = WegaDocument::from_html("<!doctype html>", DocumentSetup::default());
     let sites = site_sheets();
     assert!(sites.len() > 5, "site fixtures have <style> sheets");
     let (mut compared, mut mismatches) = (0, Vec::new());
@@ -82,11 +79,7 @@ fn cascade_from_tree_matches_cascade_from_text() {
         .map(|s| s.to_string())
         .chain(sites);
     for css in sheets {
-        let cx = doc.native_context();
-        let tree = wega_css_cssom::StyleSheet::parse(&css, &cx);
-        if tree.is_unported() || cx.unported.get() {
-            continue;
-        }
+        let tree = wega_css_cssom::StyleSheet::parse(&css, &super::cssom::NativeContext);
         compared += 1;
         let (native, mut text) = (tree.cascade(), wega_css_parser::StyleSheet::parse(&css));
         let native_rules: Vec<_> = native.rules.iter().map(normalized).collect();

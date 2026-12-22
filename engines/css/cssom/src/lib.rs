@@ -7,9 +7,7 @@
 //! nested_declarations_rule}.rs` (MPL-2.0). Selectors, media lists and container conditions
 //! are serialized by the [`Context`]; declaration blocks by `wega-css-parser`'s
 //! [`DeclarationBlock`] with the context's value engine. `@font-face`, `@property` and
-//! `@font-feature-values` descriptors are parsed by their own modules; a rule with a value
-//! those do not port (math functions and the like) is kept as [`CssRule::Unported`], so a
-//! caller can tell when to fall back.
+//! `@font-feature-values` descriptors are parsed by their own modules.
 #![forbid(unsafe_code)]
 
 mod cascade;
@@ -20,6 +18,7 @@ mod parser;
 mod property_rule;
 mod property_value;
 
+use cssparser::SourceLocation;
 pub use font_face::FontFace;
 pub use font_feature_values::FontFeatureValues;
 pub use keyframes::Keyframe;
@@ -39,6 +38,45 @@ pub trait Context {
     fn media_list(&self, text: &str) -> String;
     /// An `@container` prelude, serialized, or `None` if invalid.
     fn container_condition(&self, text: &str) -> Option<String>;
+    /// Called for each part of a sheet that parsing drops.
+    fn dropped(&self, _part: Dropped<'_>) {}
+}
+
+/// A part of a sheet dropped because it is invalid or not supported.
+#[derive(Debug, Clone, Copy)]
+pub struct Dropped<'a> {
+    pub kind: DroppedKind,
+    /// The part as written.
+    pub css: &'a str,
+    /// Where it starts (the line counts from 0, the column from 1).
+    pub location: SourceLocation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedKind {
+    Declaration,
+    FontFaceDescriptor,
+    PropertyDescriptor,
+    FontFeatureValues,
+    KeyframeRule,
+    Rule,
+}
+
+/// Runs a block's or a sheet's parser to its end, reporting what it drops.
+fn exhaust<'i, T, E>(
+    items: impl Iterator<Item = Result<T, (E, &'i str, SourceLocation)>>,
+    kind: DroppedKind,
+    cx: &dyn Context,
+) {
+    for item in items {
+        if let Err((_, css, location)) = item {
+            cx.dropped(Dropped {
+                kind,
+                css,
+                location,
+            });
+        }
+    }
 }
 
 /// The `@namespace` declarations of a sheet: the default namespace and prefixes.
@@ -104,11 +142,6 @@ pub enum CssRule {
     FontFace(FontFace),
     FontFeatureValues(FontFeatureValues),
     Property(PropertyRule),
-    /// A rule this crate does not serialize yet, with its CSSOM type and source text.
-    Unported {
-        rule_type: u16,
-        text: String,
-    },
 }
 
 /// Errors of CSSOM rule mutations, as `DOMException` names.
@@ -173,20 +206,6 @@ impl CssRule {
             CssRule::Container { .. } => 18,
             CssRule::Property(_) => 20,
             CssRule::NestedDeclarations(_) => 24,
-            CssRule::Unported { rule_type, .. } => *rule_type,
-        }
-    }
-
-    /// Whether the rule or one nested in it is [`CssRule::Unported`].
-    pub fn is_unported(&self) -> bool {
-        match self {
-            CssRule::Unported { .. } => true,
-            CssRule::Style { rules, .. }
-            | CssRule::Media { rules, .. }
-            | CssRule::Supports { rules, .. }
-            | CssRule::Container { rules, .. }
-            | CssRule::LayerBlock { rules, .. } => rules.iter().any(CssRule::is_unported),
-            _ => false,
         }
     }
 
@@ -301,7 +320,6 @@ impl CssRule {
             CssRule::FontFace(rule) => out.push_str(&rule.to_css()),
             CssRule::FontFeatureValues(rule) => out.push_str(&rule.to_css()),
             CssRule::Property(rule) => out.push_str(&rule.to_css()),
-            CssRule::Unported { text, .. } => out.push_str(text),
         }
         out
     }
@@ -324,11 +342,6 @@ impl StyleSheet {
     /// The [`CssRule::Import`] rules that apply to the sheet `css`.
     pub fn imports(css: &str, cx: &dyn Context) -> Vec<CssRule> {
         parser::imports(css, cx)
-    }
-
-    /// Whether any rule is [`CssRule::Unported`].
-    pub fn is_unported(&self) -> bool {
-        self.rules.iter().any(CssRule::is_unported)
     }
 
     /// `insertRule(rule, index)` on the top-level rule list.

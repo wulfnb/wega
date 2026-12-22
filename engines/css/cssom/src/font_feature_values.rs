@@ -4,7 +4,8 @@
 //! `FontFeatureValuesRule`, `FFVDeclaration`, `SingleValue`, `PairValues`, `VectorValues`,
 //! `update_or_push`) (MPL-2.0), as the Servo build parses it: the blocks are recognized only
 //! inside the rule.
-use crate::font_face::{PResult, Unported, family_name, invalid};
+use crate::font_face::{PResult, family_name, invalid};
+use crate::{Context, DroppedKind};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, Parser, ParserState, QualifiedRuleParser,
     RuleBodyItemParser, RuleBodyParser, Token,
@@ -93,18 +94,18 @@ struct Declarations<'a> {
 impl<'i> AtRuleParser<'i> for Declarations<'_> {
     type Prelude = ();
     type AtRule = ();
-    type Error = Unported;
+    type Error = ();
 }
 
 impl<'i> QualifiedRuleParser<'i> for Declarations<'_> {
     type Prelude = ();
     type QualifiedRule = ();
-    type Error = Unported;
+    type Error = ();
 }
 
 impl<'i> DeclarationParser<'i> for Declarations<'_> {
     type Declaration = ();
-    type Error = Unported;
+    type Error = ();
 
     fn parse_value(
         &mut self,
@@ -121,7 +122,7 @@ impl<'i> DeclarationParser<'i> for Declarations<'_> {
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Unported> for Declarations<'_> {
+impl<'i> RuleBodyItemParser<'i, (), ()> for Declarations<'_> {
     fn parse_qualified(&self) -> bool {
         false
     }
@@ -131,25 +132,26 @@ impl<'i> RuleBodyItemParser<'i, (), Unported> for Declarations<'_> {
 }
 
 /// The rule's body (Stylo `FontFeatureValuesRuleParser`).
-struct Blocks {
+struct Blocks<'a> {
+    cx: &'a dyn Context,
     rule: FontFeatureValues,
 }
 
-impl<'i> QualifiedRuleParser<'i> for Blocks {
+impl<'i> QualifiedRuleParser<'i> for Blocks<'_> {
     type Prelude = ();
     type QualifiedRule = ();
-    type Error = Unported;
+    type Error = ();
 }
 
-impl<'i> DeclarationParser<'i> for Blocks {
+impl<'i> DeclarationParser<'i> for Blocks<'_> {
     type Declaration = ();
-    type Error = Unported;
+    type Error = ();
 }
 
-impl<'i> AtRuleParser<'i> for Blocks {
+impl<'i> AtRuleParser<'i> for Blocks<'_> {
     type Prelude = usize;
     type AtRule = ();
-    type Error = Unported;
+    type Error = ();
 
     fn parse_prelude(&mut self, name: CowRcStr<'i>, _: &mut Parser<'i>) -> PResult<usize> {
         match BLOCKS
@@ -171,13 +173,13 @@ impl<'i> AtRuleParser<'i> for Blocks {
             kind: BLOCKS[index].1,
             declarations: &mut self.rule.blocks[index],
         };
-        let mut body = RuleBodyParser::new(input, &mut parser);
-        while body.next().is_some() {}
+        let body = RuleBodyParser::new(input, &mut parser);
+        crate::exhaust(body, DroppedKind::FontFeatureValues, self.cx);
         Ok(())
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Unported> for Blocks {
+impl<'i> RuleBodyItemParser<'i, (), ()> for Blocks<'_> {
     fn parse_qualified(&self) -> bool {
         true
     }
@@ -192,14 +194,19 @@ pub(crate) fn families(input: &mut Parser<'_>) -> PResult<String> {
 }
 
 /// The block of a `@font-feature-values` rule (Stylo `FontFeatureValuesRule::parse`).
-pub(crate) fn parse(families: String, input: &mut Parser<'_>) -> FontFeatureValues {
+pub(crate) fn parse(
+    families: String,
+    input: &mut Parser<'_>,
+    cx: &dyn Context,
+) -> FontFeatureValues {
     let mut parser = Blocks {
+        cx,
         rule: FontFeatureValues {
             families,
             ..FontFeatureValues::default()
         },
     };
-    let mut body = RuleBodyParser::new(input, &mut parser);
-    while body.next().is_some() {}
+    let body = RuleBodyParser::new(input, &mut parser);
+    crate::exhaust(body, DroppedKind::FontFeatureValues, cx);
     parser.rule
 }

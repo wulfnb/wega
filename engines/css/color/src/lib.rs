@@ -5,8 +5,7 @@
 //! (`parse_color_with`) (MPL-2.0). Color keywords keep their (lowercased) keyword; hex
 //! colors and color functions without an origin color are resolved at parse time and
 //! serialized as absolute colors; relative colors (`from <color>`), `color-mix()` and the
-//! other functions are kept as written. Math functions inside a color are
-//! [`Specified::Unported`].
+//! other functions are kept as written.
 #![forbid(unsafe_code)]
 use cssparser::{
     ParseError, Parser, Token,
@@ -22,7 +21,7 @@ mod function;
 mod mix;
 
 use absolute::AbsoluteColor;
-use component::{PResult, attempt, is_unported};
+use component::PResult;
 
 #[cfg(test)]
 #[path = "function_tests.rs"]
@@ -84,14 +83,12 @@ const SYSTEM_COLORS: &[&str] = &[
     "inactivecaptiontext",
 ];
 
-/// A `<color>`, serialized as Stylo serializes specified colors. A math function in it is
-/// [`Specified::Unported`]. The hashless hex quirk does not apply: values are parsed as in a
+/// A `<color>`, serialized as Stylo serializes specified colors. The hashless hex quirk does not apply: values are parsed as in a
 /// no-quirks document, as the Stylo fallback did.
 pub fn color(value: &str) -> Specified {
     let mut parser = Parser::new(value);
     match parser.parse_entirely(parse_color) {
         Ok(serialized) => Specified::Parsed(Some(serialized)),
-        Err(e) if is_unported(&e) => Specified::Unported,
         Err(_) => Specified::Parsed(None),
     }
 }
@@ -101,7 +98,6 @@ pub fn color(value: &str) -> Specified {
 fn parse_color(input: &mut Parser) -> PResult<String> {
     let error = match input.try_parse(parse_color_with) {
         Ok(serialized) => return Ok(serialized),
-        Err(e) if is_unported(&e) => return Err(e),
         Err(e) => e,
     };
     let system = input.try_parse(|i| -> PResult<String> {
@@ -115,10 +111,10 @@ fn parse_color(input: &mut Parser) -> PResult<String> {
     if let Ok(system) = system {
         return Ok(system);
     }
-    if let Some(mix) = attempt(input, mix::parse)? {
+    if let Ok(mix) = input.try_parse(mix::parse) {
         return Ok(mix);
     }
-    let light_dark = attempt(input, |i| {
+    let light_dark = input.try_parse(|i| -> PResult<String> {
         i.expect_function_matching("light-dark")?;
         i.parse_nested_block(|i| {
             let light = parse_color(i)?;
@@ -126,15 +122,15 @@ fn parse_color(input: &mut Parser) -> PResult<String> {
             let dark = parse_color(i)?;
             Ok(format!("light-dark({light}, {dark})"))
         })
-    })?;
-    if let Some(light_dark) = light_dark {
+    });
+    if let Ok(light_dark) = light_dark {
         return Ok(light_dark);
     }
-    let contrast = attempt(input, |i| {
+    let contrast = input.try_parse(|i| -> PResult<String> {
         i.expect_function_matching("contrast-color")?;
         i.parse_nested_block(|i| Ok(format!("contrast-color({})", parse_color(i)?)))
-    })?;
-    contrast.ok_or(error)
+    });
+    contrast.map_err(|_| error)
 }
 
 /// A hex color, a color keyword or a color function (Stylo `parse_color_with`).
@@ -220,7 +216,7 @@ pub fn scrollbar_color(value: &str) -> Specified {
         return Specified::Parsed(Some("auto".into()));
     }
     let Some(parts) = wega_css_syntax::components(value) else {
-        return Specified::Unported;
+        return Specified::Parsed(None);
     };
     let [thumb, track] = parts.as_slice() else {
         return Specified::Parsed(None);
@@ -229,7 +225,6 @@ pub fn scrollbar_color(value: &str) -> Specified {
         (Specified::Parsed(Some(a)), Specified::Parsed(Some(b))) => {
             Specified::Parsed(Some(format!("{a} {b}")))
         }
-        (Specified::Parsed(None), _) | (_, Specified::Parsed(None)) => Specified::Parsed(None),
-        _ => Specified::Unported,
+        _ => Specified::Parsed(None),
     }
 }

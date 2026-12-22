@@ -83,10 +83,11 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
         (_, "animation") => animation::animation(value),
         (_, "font") => font::font(value),
         (_, "font-variant") => font::font_variant(value),
-        (_, "-webkit-transform") => legacy("transform", value, |v| {
-            v.to_ascii_lowercase().contains("perspective")
-        }),
-        (_, "-webkit-perspective") => legacy("perspective", value, |v| v.parse::<f32>().is_ok()),
+        (_, "-webkit-transform") => single(wega_css_specified::legacy_transform(value)),
+        (_, "-webkit-perspective") => match wega_css_specified::legacy_perspective(value) {
+            Some(value) => Ok(vec![value]),
+            None => legacy("perspective", value),
+        },
         (_, "-webkit-line-clamp") => webkit_line_clamp(value),
         _ => return Shorthand::Unported,
     };
@@ -106,14 +107,15 @@ pub(crate) fn parse_shorthand(name: &str, value: &str) -> Shorthand {
     }
 }
 
-/// A legacy prefixed shorthand of one longhand: the longhand's value. A value the
-/// longhand rejects stays with the fallback when `legacy_only` says the prefixed form may
-/// take it (unitless perspective lengths, which Stylo's legacy parsers allow).
-fn legacy(longhand_name: &str, value: &str, legacy_only: fn(&str) -> bool) -> Out<Vec<String>> {
+/// A legacy prefixed shorthand of one longhand: the longhand's value.
+fn legacy(longhand_name: &str, value: &str) -> Out<Vec<String>> {
     let info = longhand(longhand_name).expect("a longhand");
-    match parse_longhand(info, value) {
+    single(parse_longhand(info, value))
+}
+
+fn single(value: Specified) -> Out<Vec<String>> {
+    match value {
         Specified::Parsed(Some(value)) => Ok(vec![value]),
-        Specified::Parsed(None) if legacy_only(value.trim()) => Err(Fail::Unported),
         Specified::Parsed(None) => Err(Fail::Invalid),
         Specified::Unported => Err(Fail::Unported),
     }
@@ -121,27 +123,21 @@ fn legacy(longhand_name: &str, value: &str, legacy_only: fn(&str) -> bool) -> Ou
 
 /// `-webkit-line-clamp` (Stylo `LineClamp::parse_legacy`): a positive integer or `none`.
 fn webkit_line_clamp(value: &str) -> Out<Vec<String>> {
-    let mut p = Parser::new(value);
-    let math = match p.next() {
-        Ok(Token::Ident(word)) if word.eq_ignore_ascii_case("none") => false,
-        Ok(Token::Number {
-            int_value: Some(n), ..
-        }) if *n >= 1 => false,
-        Ok(Token::Function(name))
-            if MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) =>
+    match wega_css_specified::components(value).as_deref() {
+        Some([part])
+            if !is_ident(part, "auto")
+                && !is_ident(part, "ellipsis")
+                && !is_ident(part, "no-ellipsis")
+                && !is_ident(part, "-webkit-legacy")
+                && !matches!(
+                    wega_css_specified::single_token(part),
+                    Some(Token::QuotedString(_))
+                ) =>
         {
-            true
+            legacy("line-clamp", part)
         }
-        _ => return Err(Fail::Invalid),
-    };
-    if !math && !p.is_exhausted() {
-        return Err(Fail::Invalid);
+        _ => Err(Fail::Invalid),
     }
-    if math {
-        // ponytail: a positive-integer math function is left to the fallback.
-        return Err(Fail::Unported);
-    }
-    legacy("line-clamp", value, |_| false)
 }
 
 /// Serialize the shorthand `name` from its longhands' serialized values (in the shorthand's
@@ -447,7 +443,7 @@ pub(super) fn split_commas(value: &str) -> Option<Vec<String>> {
         .parse_comma_separated(|p| {
             let start = p.position();
             while p.next().is_ok() {}
-            let item = p.slice_from(start).trim().to_owned();
+            let item = wega_css_specified::trim(p.slice_from(start)).to_owned();
             if item.is_empty() {
                 Err(p.new_error_for_next_token::<()>())
             } else {

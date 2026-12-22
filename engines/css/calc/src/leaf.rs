@@ -66,6 +66,7 @@ pub(crate) enum SortKey {
     Vmax,
     Vmin,
     Vw,
+    ColorComponent,
     Other,
 }
 
@@ -145,7 +146,7 @@ pub(crate) enum TreeCounting {
     SiblingIndex,
 }
 
-/// A leaf of a calculation tree (Stylo `Leaf`, without color components). Units are stored
+/// A leaf of a calculation tree (Stylo `Leaf`). Units are stored
 /// as their canonical lowercase names.
 #[derive(Clone, Debug)]
 pub(crate) enum Leaf {
@@ -172,6 +173,9 @@ pub(crate) enum Leaf {
     },
     Number(f32),
     TreeCounting(TreeCounting),
+    /// A channel keyword of a relative color (`r`, `alpha`, ...): a number known only once
+    /// the origin color is.
+    ColorComponent(&'static str),
 }
 
 impl Leaf {
@@ -246,7 +250,9 @@ impl Leaf {
                 Some(hint) => NumericType::percent().with_percent_hint(*hint),
                 None => NumericType::percent(),
             },
-            Leaf::Number(_) | Leaf::TreeCounting(_) => NumericType::number(),
+            Leaf::Number(_) | Leaf::TreeCounting(_) | Leaf::ColorComponent(_) => {
+                NumericType::number()
+            }
         }
     }
 
@@ -260,7 +266,7 @@ impl Leaf {
             Leaf::Resolution { unit, value } => Self::resolution_dppx(unit, value),
             Leaf::Angle { unit, value } => Self::angle_degrees(unit, value),
             Leaf::Time { unit, value } => Self::time_seconds(unit, value),
-            Leaf::TreeCounting(_) => return None,
+            Leaf::TreeCounting(_) | Leaf::ColorComponent(_) => return None,
         })
     }
 
@@ -281,7 +287,8 @@ impl Leaf {
             | (Leaf::Resolution { unit: a, .. }, Leaf::Resolution { unit: b, .. }) => a == b,
             (Leaf::Percentage { .. }, Leaf::Percentage { .. })
             | (Leaf::Number(_), Leaf::Number(_))
-            | (Leaf::TreeCounting(_), Leaf::TreeCounting(_)) => true,
+            | (Leaf::TreeCounting(_), Leaf::TreeCounting(_))
+            | (Leaf::ColorComponent(_), Leaf::ColorComponent(_)) => true,
             _ => false,
         }
     }
@@ -403,6 +410,7 @@ impl Leaf {
             Leaf::Angle { .. } => SortKey::Deg,
             Leaf::Length { unit, .. } => length_unit(unit).map_or(SortKey::Other, |u| u.1),
             Leaf::TreeCounting(_) => SortKey::Other,
+            Leaf::ColorComponent(_) => SortKey::ColorComponent,
         }
     }
 
@@ -416,7 +424,10 @@ impl Leaf {
             Leaf::Resolution { unit, value } => Self::dppx(Self::resolution_dppx(unit, value)),
             Leaf::Time { unit, value } => Self::seconds(Self::time_seconds(unit, value)),
             Leaf::Angle { unit, value } => Self::deg(Self::angle_degrees(unit, value)),
-            Leaf::Percentage { .. } | Leaf::Number(_) | Leaf::TreeCounting(_) => return,
+            Leaf::Percentage { .. }
+            | Leaf::Number(_)
+            | Leaf::TreeCounting(_)
+            | Leaf::ColorComponent(_) => return,
         };
     }
 
@@ -486,7 +497,7 @@ impl Leaf {
                 hint,
             },
             Leaf::Number(value) => Leaf::Number(op(value)),
-            Leaf::TreeCounting(_) => return Err(()),
+            Leaf::TreeCounting(_) | Leaf::ColorComponent(_) => return Err(()),
         };
         Ok(())
     }
@@ -513,6 +524,7 @@ impl Leaf {
             Leaf::Number(value) => dimension(value, ""),
             Leaf::TreeCounting(TreeCounting::SiblingCount) => "sibling-count()".to_owned(),
             Leaf::TreeCounting(TreeCounting::SiblingIndex) => "sibling-index()".to_owned(),
+            Leaf::ColorComponent(name) => name.to_owned(),
         }
     }
 }

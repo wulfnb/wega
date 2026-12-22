@@ -6,7 +6,6 @@ mod cssom;
 mod forms;
 mod inline;
 pub(crate) mod inspection;
-mod native_cssom;
 mod resources;
 mod selectors;
 pub use cssom::{CssRuleInfo, CssomError};
@@ -15,9 +14,6 @@ use resources::{Image, Message};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, mpsc},
-};
-use style::{
-    servo_arc::Arc as StyleArc, shared_lock::SharedRwLock, stylesheets::DocumentStyleSheet,
 };
 use url::Url;
 use wega_dom::input::{FocusState, HoverChange};
@@ -66,14 +62,9 @@ pub struct WegaDocument {
     controls: HashMap<NodeKey, TextInput>,
     checked: HashMap<NodeKey, bool>,
     files: HashMap<NodeKey, Vec<std::path::PathBuf>>,
-    guard: SharedRwLock,
-    nodes_to_stylesheet: std::collections::BTreeMap<NodeKey, DocumentStyleSheet>,
+    /// The document's author stylesheets by owner element.
+    sheets: std::collections::BTreeMap<NodeKey, cssom::Sheet>,
     inline_sources: HashMap<NodeKey, (String, u64)>,
-    /// Original stylesheet text and its Stylo serialization at load (see
-    /// `native_stylesheet_text`).
-    native_sources: HashMap<NodeKey, (String, String)>,
-    /// Native CSSOM rule trees of the sheets they fully support (`native_cssom`).
-    native_trees: HashMap<NodeKey, wega_css_cssom::StyleSheet>,
     stylesheet_requests: HashMap<NodeKey, String>,
     /// `@import`ed sheets by requested URL: `None` while fetching, then the final URL and
     /// text (`import_pieces`).
@@ -96,7 +87,6 @@ pub struct WegaDocument {
 }
 impl WegaDocument {
     pub fn empty(setup: DocumentSetup) -> Self {
-        initialize_style_parsing();
         let url = setup
             .base_url
             .as_deref()
@@ -116,11 +106,8 @@ impl WegaDocument {
             controls: HashMap::new(),
             checked: HashMap::new(),
             files: HashMap::new(),
-            guard: SharedRwLock::new(),
-            nodes_to_stylesheet: std::collections::BTreeMap::new(),
+            sheets: Default::default(),
             inline_sources: HashMap::new(),
-            native_sources: HashMap::new(),
-            native_trees: HashMap::new(),
             stylesheet_requests: HashMap::new(),
             imports: Default::default(),
             font_requests: Default::default(),
@@ -297,13 +284,8 @@ impl WegaDocument {
             .retain(|key, _| self.tree.node(*key).is_some());
         self.checked.retain(|key, _| self.tree.node(*key).is_some());
         self.files.retain(|key, _| self.tree.node(*key).is_some());
-        self.nodes_to_stylesheet
-            .retain(|key, _| self.tree.node(*key).is_some());
+        self.sheets.retain(|key, _| self.tree.node(*key).is_some());
         self.inline_sources
-            .retain(|key, _| self.tree.node(*key).is_some());
-        self.native_sources
-            .retain(|key, _| self.tree.node(*key).is_some());
-        self.native_trees
             .retain(|key, _| self.tree.node(*key).is_some());
         self.stylesheet_requests
             .retain(|key, _| self.tree.node(*key).is_some());
@@ -469,9 +451,6 @@ impl NativeResources for WegaDocument {
             let Some(name) = node.element_name() else {
                 continue;
             };
-            if self.stylesheet_disabled(key) {
-                continue;
-            }
             if name.local == "style" {
                 if !allow(
                     node.attr("nonce"),
@@ -493,30 +472,16 @@ impl NativeResources for WegaDocument {
             {
                 continue;
             }
-            let Some(url) = self.stylesheet_url(key) else {
+            let Some(own) = self.sheets.get(&key).filter(|s| !s.disabled) else {
                 continue;
             };
-            // The native rule tree gives the cascade its sheet without parsing it again;
-            // a sheet the tree does not port is parsed from its text.
             let mut pieces = Vec::new();
-            let own = match self.native_trees.get(&key) {
-                Some(tree) => {
-                    self.import_rule_pieces(&tree.rules, &url, 0, &[], &mut pieces);
-                    tree.cascade()
-                }
-                None => {
-                    let Some(css) = self.native_stylesheet_text(key) else {
-                        continue;
-                    };
-                    self.import_pieces(&css, &url, 0, &[], &mut pieces);
-                    wega_css_parser::StyleSheet::parse(&css)
-                }
-            };
+            self.import_pieces(&own.tree.rules, &own.url, 0, &[], &mut pieces);
             let mut pieces: Vec<_> = pieces
                 .into_iter()
                 .map(|(css, base, media)| (wega_css_parser::StyleSheet::parse(&css), base, media))
                 .collect();
-            pieces.push((own, url, Vec::new()));
+            pieces.push((own.tree.cascade(), own.url.clone(), Vec::new()));
             let owner_media = node.attr("media").filter(|m| !m.trim().is_empty());
             for (mut sheet, base, media) in pieces {
                 self.report_dropped_css(&sheet.unsupported);
@@ -695,7 +660,18 @@ impl Mutator for DocumentMutator<'_> {
     }
     fn append_text(&mut self, key: NodeKey, text: &str) -> Result<(), MutationError> {
         self.document.tree.mutate().append_text(key, text)?;
-        self.touched.insert(key);
+        // Only the HTML parser appends text, in pieces, and it refreshes a `<style>` element
+        // when it closes: parsing the sheet again for each piece would be quadratic.
+        let in_style = self
+            .document
+            .node(key)
+            .and_then(NodeView::parent)
+            .and_then(|parent| self.document.node(parent))
+            .and_then(NodeView::element_name)
+            .is_some_and(|name| name.local == "style");
+        if !in_style {
+            self.touched.insert(key);
+        }
         Ok(())
     }
     fn set_attribute(
@@ -730,22 +706,9 @@ impl Mutator for DocumentMutator<'_> {
     }
 }
 
-// Preserve the parser capabilities selected by the production constructor.
-// Native layout itself never enters the reference stylist or thread pool.
-fn initialize_style_parsing() {
-    static INITIALIZE: std::sync::Once = std::sync::Once::new();
-    INITIALIZE.call_once(|| {
-        style_config::set_pref!("layout.grid.enabled", true);
-        style_config::set_pref!("layout.flexbox.balance", true);
-        style_config::set_pref!("layout.unimplemented", true);
-        style_config::set_pref!("layout.columns.enabled", true);
-        style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
-        style_config::set_pref!("layout.css.tree-counting-functions.enabled", true);
-        style_config::set_pref!("layout.css.progress-function.enabled", true);
-        style_config::set_pref!("layout.variable_fonts.enabled", true);
-        style_config::set_pref!("layout.container-queries.enabled", true);
-    });
-}
+#[cfg(test)]
+#[path = "stylo_oracle.rs"]
+mod stylo_oracle;
 
 #[cfg(test)]
 #[path = "cssom_tree_tests.rs"]

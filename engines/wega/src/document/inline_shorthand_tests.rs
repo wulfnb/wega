@@ -1,23 +1,33 @@
 //! Native shorthands against Stylo: each value in a corpus must expand to the longhands
 //! Stylo expands it to, and serializing Stylo's longhands back must give Stylo's shorthand
-//! text, unless the native engine leaves the value to Stylo.
+//! text.
 use super::*;
+use crate::document::stylo_oracle::{StyloValues, initialize_style_parsing};
 use wega_css_parser::{ValueEngine, properties_table::SHORTHANDS};
-
-/// Marks values the native engine leaves to its fallback.
-struct Unported;
-const UNPORTED: &str = "\u{0}unported";
-impl ValueEngine for Unported {
-    fn parse(&self, _: &str, _: &str) -> Option<Vec<(String, String)>> {
-        Some(vec![(UNPORTED.into(), String::new())])
-    }
-    fn serialize_shorthand(&self, _: &str, _: &[&str]) -> Option<String> {
-        Some(UNPORTED.into())
-    }
-}
 
 const CORPUS: &[&str] = &[
     "",
+    "perspective(-1)",
+    "perspective(0)",
+    "perspective(1e39)",
+    "perspective(calc(500))",
+    "perspective(500 1)",
+    "scale(2) perspective(1.5)",
+    "0",
+    "1e39",
+    "1e39px",
+    "calc(500)",
+    "auto",
+    "no-ellipsis",
+    "-webkit-legacy",
+    "2 -webkit-legacy",
+    "1px solid ButtonFace",
+    "1px solid ActiveBorder",
+    "Window",
+    "Menu url(a)",
+    "ScrollBar",
+    "CanvasText 1px",
+    "1e39px solid red",
     "rotate(0)",
     "rotate(-1turn) scale(1.3,1.3)",
     "translate(-50%,-50%)",
@@ -185,42 +195,37 @@ const CORPUS: &[&str] = &[
 
 #[test]
 fn native_shorthands_match_stylo() {
-    crate::document::initialize_style_parsing();
+    initialize_style_parsing();
     let stylo = StyloValues {
         url: url::Url::parse("https://example.test/").unwrap().into(),
     };
-    let native = NativeFirst(Unported);
+    let native = Native;
     let mut mismatches = Vec::new();
     let mut compared = 0;
     for shorthand in SHORTHANDS {
         if stylo.property_id(shorthand.name).is_none() {
             continue;
         }
-        for value in CORPUS {
+        for value in CORPUS.iter().chain(super::tests::CORPUS) {
             // `block.rs` expands CSS-wide keywords before any value engine sees them.
             if ["initial", "inherit", "unset", "revert"].contains(value) {
                 continue;
             }
             let theirs = stylo.parse(shorthand.name, value);
             let ours = native.parse(shorthand.name, value);
-            let ported = !ours
-                .as_ref()
-                .is_some_and(|v| v.iter().any(|(n, _)| n == UNPORTED));
-            if ported {
-                compared += 1;
-                let sorted = |v: Option<Vec<(String, String)>>| {
-                    v.map(|mut v| {
-                        v.sort();
-                        v
-                    })
-                };
-                if sorted(ours.clone()) != sorted(theirs.clone()) {
-                    mismatches.push(format!(
-                        "parse {}: {value:?}: native {ours:?}, Stylo {theirs:?}",
-                        shorthand.name
-                    ));
-                    continue;
-                }
+            compared += 1;
+            let sorted = |v: Option<Vec<(String, String)>>| {
+                v.map(|mut v| {
+                    v.sort();
+                    v
+                })
+            };
+            if sorted(ours.clone()) != sorted(theirs.clone()) {
+                mismatches.push(format!(
+                    "parse {}: {value:?}: native {ours:?}, Stylo {theirs:?}",
+                    shorthand.name
+                ));
+                continue;
             }
             // Serialize Stylo's own longhands back into the shorthand.
             let Some(longhands) = theirs else { continue };
@@ -235,10 +240,15 @@ fn native_shorthands_match_stylo() {
                 })
                 .collect();
             let Some(values) = values else { continue };
-            let ours = native.serialize_shorthand(shorthand.name, &values);
-            if ours.as_deref() == Some(UNPORTED) {
+            // Stylo writes an infinite literal as `infinity * 1px` and a NaN never equals
+            // itself, so it cannot read those longhands back.
+            if values
+                .iter()
+                .any(|v| v.contains("infinity") || v.contains("NaN"))
+            {
                 continue;
             }
+            let ours = native.serialize_shorthand(shorthand.name, &values);
             compared += 1;
             let theirs = stylo.serialize_shorthand(shorthand.name, &values);
             if ours != theirs {

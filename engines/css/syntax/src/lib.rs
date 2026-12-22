@@ -57,6 +57,17 @@ pub fn single_token(value: &str) -> Option<cssparser::Token<'_>> {
     parser.is_exhausted().then_some(token)
 }
 
+/// `text` without surrounding whitespace, keeping a space that a trailing backslash escapes.
+pub fn trim(text: &str) -> &str {
+    let text = text.trim_start();
+    let end = text.trim_end();
+    let backslashes = end.len() - end.trim_end_matches('\\').len();
+    match text[end.len()..].chars().next() {
+        Some(c) if backslashes % 2 == 1 => &text[..end.len() + c.len_utf8()],
+        _ => end,
+    }
+}
+
 /// The top-level components of `value` (a function or block is one component), trimmed,
 /// or `None` on a tokenizer error.
 pub fn components(value: &str) -> Option<Vec<String>> {
@@ -80,7 +91,7 @@ pub fn components(value: &str) -> Option<Vec<String>> {
                 })
                 .ok()?;
         }
-        parts.push(parser.slice_from(start).trim().to_owned());
+        parts.push(trim(parser.slice_from(start)).to_owned());
     }
     Some(parts)
 }

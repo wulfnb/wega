@@ -2,19 +2,8 @@
 //! WPT (`css/cssom/shorthand-values.html`, `css/*/parsing/*-shorthand.html`,
 //! `css/css-backgrounds/parsing/*`) unless a comment says they follow Stylo instead.
 use super::*;
-use crate::NativeFirst;
-use wega_css_parser::{DeclarationBlock, ValueEngine};
-
-/// A fallback that marks every value it is asked to parse.
-struct Never;
-impl ValueEngine for Never {
-    fn parse(&self, property: &str, _: &str) -> Option<Vec<(String, String)>> {
-        Some(vec![(format!("fallback-{property}"), String::new())])
-    }
-    fn serialize_shorthand(&self, _: &str, _: &[&str]) -> Option<String> {
-        Some("FALLBACK".into())
-    }
-}
+use crate::Native;
+use wega_css_parser::DeclarationBlock;
 
 /// The longhand values `name: value` sets; panics if unported.
 fn values(name: &str, value: &str) -> Option<Vec<String>> {
@@ -22,10 +11,6 @@ fn values(name: &str, value: &str) -> Option<Vec<String>> {
         Shorthand::Parsed(parsed) => parsed.map(|v| v.into_iter().map(|(_, v)| v).collect()),
         Shorthand::Unported => panic!("{name}: {value} is unported"),
     }
-}
-
-fn unported(name: &str, value: &str) -> bool {
-    matches!(parse_shorthand(name, value), Shorthand::Unported)
 }
 
 /// `name: value` parsed natively and serialized back (`style.<name>`).
@@ -39,7 +24,7 @@ fn round_trip(name: &str, value: &str) -> String {
 
 /// `cssText` after parsing `css` with native values only.
 fn css_text(css: &str) -> String {
-    let engine = NativeFirst(Never);
+    let engine = Native;
     DeclarationBlock::parse(css, &engine).to_css(&engine)
 }
 
@@ -78,7 +63,10 @@ fn borders() {
     assert_eq!(values("border", "solid solid"), None);
     assert_eq!(values("border", "1px foo"), None);
     assert_eq!(border("1px solid rgb(1 2 3)")[2], "rgb(1, 2, 3)");
-    assert!(unported("border", "1px solid rgb(calc(1) 2 3)"));
+    assert_eq!(
+        round_trip("border", "1px solid rgb(calc(1) 2 3)"),
+        "1px solid rgb(1, 2, 3)"
+    );
     assert_eq!(round_trip("border", "red 1px"), "1px red");
     assert_eq!(round_trip("border", "none"), "medium");
     assert_eq!(round_trip("border-top", "dotted"), "dotted");

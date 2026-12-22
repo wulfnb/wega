@@ -3,10 +3,10 @@
 //! (`CssRule::parse`) (MPL-2.0): the `@import` / `@namespace` / `@layer` ordering states,
 //! nesting (declarations after a nested rule become nested declarations rules), which
 //! rules a style rule may contain, and `insertRule()`'s errors.
-use crate::font_face::{self, Outcome};
+use crate::font_face;
 use crate::{
-    Context, CssRule, CssomError, ImportLayer, Namespaces, font_feature_values, keyframes,
-    property_rule,
+    Context, CssRule, CssomError, DroppedKind, ImportLayer, Namespaces, font_feature_values,
+    keyframes, property_rule,
 };
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
@@ -65,13 +65,6 @@ pub(crate) fn declaration(input: &mut Parser<'_>) -> Result<(String, bool), Erro
         .is_ok();
     input.expect_exhausted()?;
     Ok((value, important))
-}
-
-/// A rule kept as written, with its CSSOM type.
-fn unported(rule_type: u16, start: &ParserState, input: &mut Parser<'_>) -> CssRule {
-    rest(input);
-    let text = format!("{}}}", input.slice_from(start.position()).trim_end());
-    CssRule::Unported { rule_type, text }
 }
 
 fn rest(input: &mut Parser<'_>) -> String {
@@ -218,8 +211,13 @@ impl<'a> RuleParser<'a> {
         let rules = std::mem::take(&mut self.rules);
         let first = std::mem::take(&mut self.first);
         self.wants_first = wants_first;
-        let mut body = RuleBodyParser::new(input, self);
-        while body.next().is_some() {}
+        let cx = self.cx;
+        let dropped = if self.in_style_rule() {
+            DroppedKind::Declaration
+        } else {
+            DroppedKind::Rule
+        };
+        crate::exhaust(RuleBodyParser::new(input, self), dropped, cx);
         self.flush_declarations();
         let nested = std::mem::replace(&mut self.rules, rules);
         let first = std::mem::replace(&mut self.first, first);
@@ -277,12 +275,7 @@ impl<'a> RuleParser<'a> {
         self.parse_nested(input, Kind::Group, false).1
     }
 
-    fn nested_block(
-        &mut self,
-        prelude: Prelude,
-        start: &ParserState,
-        input: &mut Parser<'_>,
-    ) -> Result<(), Error> {
+    fn nested_block(&mut self, prelude: Prelude, input: &mut Parser<'_>) -> Result<(), Error> {
         if !self.at_rule_allowed(&prelude) {
             return self.fail(CssomError::HierarchyRequest, input);
         }
@@ -306,22 +299,17 @@ impl<'a> RuleParser<'a> {
             },
             Prelude::Keyframes(name) => {
                 self.nesting.push(Kind::Keyframes);
-                let keyframes = keyframes::keyframes(input, self.cx.values());
+                let keyframes = keyframes::keyframes(input, self.cx);
                 self.nesting.pop();
                 CssRule::Keyframes { name, keyframes }
             }
-            Prelude::FontFace => match font_face::parse(input) {
-                Outcome::Rule(rule) => CssRule::FontFace(rule),
-                Outcome::Invalid => return Err(input.new_error_for_next_token()),
-                Outcome::Unported => unported(5, start, input),
-            },
+            Prelude::FontFace => CssRule::FontFace(font_face::parse(input, self.cx)),
             Prelude::FontFeatureValues(families) => {
-                CssRule::FontFeatureValues(font_feature_values::parse(families, input))
+                CssRule::FontFeatureValues(font_feature_values::parse(families, input, self.cx))
             }
-            Prelude::Property(name) => match property_rule::parse(name, input) {
-                Outcome::Rule(rule) => CssRule::Property(rule),
-                Outcome::Invalid => return Err(input.new_error_for_next_token()),
-                Outcome::Unported => unported(20, start, input),
+            Prelude::Property(name) => match property_rule::parse(name, input, self.cx) {
+                Some(rule) => CssRule::Property(rule),
+                None => return Err(input.new_error_for_next_token()),
             },
             Prelude::Layer(_) | Prelude::Import(..) | Prelude::Namespace(..) => {
                 return Err(input.new_error_for_next_token());
@@ -402,18 +390,18 @@ impl<'i> AtRuleParser<'i> for RuleParser<'_> {
     fn parse_block(
         &mut self,
         prelude: Prelude,
-        start: &ParserState,
+        _: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), Error> {
         if self.nesting.is_empty() {
             if let Err(e) = self.check_state(State::Body) {
                 return self.fail(e, input);
             }
-            self.nested_block(prelude, start, input)?;
+            self.nested_block(prelude, input)?;
             self.state = State::Body;
             return Ok(());
         }
-        self.nested_block(prelude, start, input)
+        self.nested_block(prelude, input)
     }
 
     fn rule_without_block(&mut self, prelude: Prelude, _: &ParserState) -> Result<(), ()> {
@@ -538,8 +526,11 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for RuleParser<'_> {
 pub(crate) fn parse_sheet(css: &str, cx: &dyn Context) -> crate::StyleSheet {
     let mut input = Parser::new(css);
     let mut parser = RuleParser::new(cx, State::Start, Namespaces::default());
-    let mut sheet = StyleSheetParser::new(&mut input, &mut parser);
-    while sheet.next().is_some() {}
+    crate::exhaust(
+        StyleSheetParser::new(&mut input, &mut parser),
+        DroppedKind::Rule,
+        cx,
+    );
     crate::StyleSheet {
         rules: parser.rules,
         namespaces: parser.namespaces,

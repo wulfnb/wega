@@ -142,8 +142,7 @@ impl Cascade {
                 CssRule::Namespace { .. }
                 | CssRule::NestedDeclarations(_)
                 | CssRule::FontFace(_)
-                | CssRule::Import { .. }
-                | CssRule::Unported { .. } => {}
+                | CssRule::Import { .. } => {}
             }
         }
         out

@@ -1,15 +1,8 @@
 //! Authorized resource requests and document-thread application. No local fetcher.
+use super::cssom::{NativeContext, Reporting, Sheet, report_dropped};
 use super::*;
-use ::selectors::context::QuirksMode;
-use style::{
-    media_queries::MediaList,
-    shared_lock::Locked,
-    stylesheets::{
-        AllowImportRules, ImportRule, Origin, Stylesheet, StylesheetLoader as Loader, UrlExtraData,
-        import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition},
-    },
-    values::{CssUrl, SourceLocation},
-};
+use wega_css_cssom::{CssRule, Dropped, DroppedKind, ImportLayer, StyleSheet};
+use wega_css_native_values::Native;
 use wega_image::{RasterImageData, SvgImageData};
 use wega_network::document::net::{Bytes, NetHandler, Request};
 
@@ -22,9 +15,7 @@ pub(super) enum Message {
     Sheet {
         key: NodeKey,
         requested: Url,
-        sheet: DocumentStyleSheet,
-        /// The fetched text, which the native style engine parses itself.
-        source: String,
+        sheet: Sheet,
     },
     /// An `@import`ed sheet's text, by its requested URL, with its final URL.
     Import {
@@ -50,70 +41,24 @@ fn request(url: Url, signal: Option<&AbortSignal>, destination: &'static str) ->
     request
 }
 #[derive(Clone)]
-pub(super) struct StylesheetLoader {
+pub(super) struct Loader {
     tx: mpsc::Sender<Message>,
     doc_id: usize,
     signal: Option<AbortSignal>,
 }
-/// Stylo's sheets keep `@import` rules for the CSSOM only: the document fetches imported
-/// sheets itself (`import_pieces`).
-impl Loader for StylesheetLoader {
-    fn request_stylesheet(
-        &self,
-        url: CssUrl,
-        location: SourceLocation,
-        lock: &SharedRwLock,
-        _: StyleArc<Locked<MediaList>>,
-        supports: Option<ImportSupportsCondition>,
-        layer: ImportLayer,
-    ) -> StyleArc<Locked<ImportRule>> {
-        StyleArc::new(lock.wrap(ImportRule {
-            url,
-            stylesheet: ImportSheet::new_pending(),
-            supports,
-            layer,
-            source_location: location,
-        }))
-    }
-}
-pub(super) struct CssReporter;
-impl style::error_reporting::ParseErrorReporter for CssReporter {
-    fn report_error(
-        &self,
-        url: &UrlExtraData,
-        location: cssparser::SourceLocation,
-        error: style::error_reporting::ContextualParseError,
-    ) {
-        let message = error.to_string();
-        let event = serde_json::json!({"category":"css","severity":"warning","message":message.chars().take(16384).collect::<String>(),"url":url.as_str().chars().take(8192).collect::<String>(),"line":location.line as u64+1,"column":location.column,"truncated":message.chars().count()>16384});
-        eprintln!("WEGA_DIAGNOSTIC\t{event}");
-    }
-}
 impl WegaDocument {
-    pub(super) fn loader(&self) -> StylesheetLoader {
-        StylesheetLoader {
+    pub(super) fn loader(&self) -> Loader {
+        Loader {
             tx: self.tx.clone(),
             doc_id: self.root().as_u64() as usize,
             signal: self.signal.clone(),
         }
     }
-    /// A stylesheet's pieces for the native cascade: each imported sheet it applies
-    /// (depth first, as `(text, base URL, media lists)`), requesting those not fetched yet.
+    /// The imported sheets the parsed `rules` apply, for the cascade (depth first, as
+    /// `(text, base URL, media lists)`), requesting those not fetched yet.
     pub(super) fn import_pieces(
         &self,
-        text: &str,
-        base: &Url,
-        depth: usize,
-        media: &[String],
-        out: &mut Vec<(String, Url, Vec<String>)>,
-    ) {
-        let imports = wega_css_cssom::StyleSheet::imports(text, &self.native_context());
-        self.import_rule_pieces(&imports, base, depth, media, out);
-    }
-    /// [`Self::import_pieces`] for a sheet's parsed rules (only its `@import` rules count).
-    pub(super) fn import_rule_pieces(
-        &self,
-        rules: &[wega_css_cssom::CssRule],
+        rules: &[CssRule],
         base: &Url,
         depth: usize,
         media: &[String],
@@ -123,7 +68,7 @@ impl WegaDocument {
             return;
         }
         for import in rules {
-            let wega_css_cssom::CssRule::Import {
+            let CssRule::Import {
                 url,
                 layer,
                 supports,
@@ -134,10 +79,10 @@ impl WegaDocument {
             };
             // ponytail: layered imports are skipped, as before; cascade layers for imported
             // sheets need the native cascade to take a layer per sheet.
-            if *layer != wega_css_cssom::ImportLayer::None
+            if *layer != ImportLayer::None
                 || supports
                     .as_ref()
-                    .is_some_and(|c| !c.eval(&super::inline::Supports(self)))
+                    .is_some_and(|c| !c.eval(&super::inline::Supports))
             {
                 continue;
             }
@@ -147,7 +92,8 @@ impl WegaDocument {
                 Some(Some((final_url, child))) => {
                     let mut media = media.to_vec();
                     media.extend((!import_media.is_empty()).then(|| import_media.clone()));
-                    self.import_pieces(&child, &final_url, depth + 1, &media, out);
+                    let rules = StyleSheet::imports(&child, &NativeContext);
+                    self.import_pieces(&rules, &final_url, depth + 1, &media, out);
                     out.push((child, final_url, media));
                 }
                 Some(None) => {}
@@ -170,20 +116,8 @@ impl WegaDocument {
                     return;
                 };
                 let final_url = Url::parse(&final_url).unwrap_or_else(|_| requested.clone());
-                // ponytail: Stylo parses the sheet only to report its CSS errors, as it does
-                // for every other sheet; native diagnostics replace this with Stylo.
-                let lock = SharedRwLock::new();
-                Stylesheet::from_str(
-                    &text,
-                    final_url.clone().into(),
-                    Origin::Author,
-                    StyleArc::new(lock.wrap(MediaList::empty())),
-                    lock,
-                    None,
-                    Some(&CssReporter),
-                    QuirksMode::NoQuirks,
-                    AllowImportRules::Yes,
-                );
+                // Only to report what the sheet's parsing drops.
+                StyleSheet::parse(&text, &Reporting(&final_url));
                 let _ = loader.tx.send(Message::Import {
                     requested,
                     final_url,
@@ -194,13 +128,8 @@ impl WegaDocument {
     }
     /// Request the imported sheets of every stylesheet that are not fetched yet.
     pub(super) fn request_imports(&self) {
-        for key in self.stylesheet_owner_nodes() {
-            let (Some(text), Some(url)) =
-                (self.native_stylesheet_text(key), self.stylesheet_url(key))
-            else {
-                continue;
-            };
-            self.import_pieces(&text, &url, 0, &[], &mut Vec::new());
+        for sheet in self.sheets.values() {
+            self.import_pieces(&sheet.tree.rules, &sheet.url, 0, &[], &mut Vec::new());
         }
     }
     pub(super) fn refresh_style(&mut self, key: NodeKey) {
@@ -221,21 +150,7 @@ impl WegaDocument {
         {
             return;
         }
-        let sheet = Stylesheet::from_str(
-            &source,
-            self.url().clone().into(),
-            Origin::Author,
-            StyleArc::new(self.guard.wrap(MediaList::empty())),
-            self.guard.clone(),
-            Some(&self.loader()),
-            Some(&CssReporter),
-            QuirksMode::NoQuirks,
-            AllowImportRules::Yes,
-        );
-        self.nodes_to_stylesheet
-            .insert(key, DocumentStyleSheet(StyleArc::new(sheet)));
-        self.stylesheet_generation = self.stylesheet_generation.wrapping_add(1);
-        self.record_native_source(key, source.clone());
+        self.set_sheet(key, Sheet::parse(&source, self.url().clone()));
         self.inline_sources
             .insert(key, (source, self.stylesheet_generation));
     }
@@ -261,12 +176,10 @@ impl WegaDocument {
             {
                 return;
             }
-            self.nodes_to_stylesheet.remove(&key);
-            self.native_trees.remove(&key);
+            self.sheets.remove(&key);
             self.stylesheet_requests.insert(key, requested.to_string());
             if let Some(net) = &self.net {
                 let loader = self.loader();
-                let lock = self.guard.clone();
                 let requested_copy = requested.clone();
                 net.fetch(
                     loader.doc_id,
@@ -280,22 +193,10 @@ impl WegaDocument {
                         };
                         let base =
                             Url::parse(&final_url).unwrap_or_else(|_| requested_copy.clone());
-                        let sheet = Stylesheet::from_str(
-                            css,
-                            base.into(),
-                            Origin::Author,
-                            StyleArc::new(lock.wrap(MediaList::empty())),
-                            lock.clone(),
-                            Some(&loader),
-                            Some(&CssReporter),
-                            QuirksMode::NoQuirks,
-                            AllowImportRules::Yes,
-                        );
                         let _ = loader.tx.send(Message::Sheet {
                             key,
                             requested: requested_copy,
-                            sheet: DocumentStyleSheet(StyleArc::new(sheet)),
-                            source: css.to_owned(),
+                            sheet: Sheet::parse(css, base),
                         });
                     })),
                 );
@@ -307,7 +208,22 @@ impl WegaDocument {
             }
         }
         if let Some(style) = style {
-            let _ = self.parse_style_attr_block(&style);
+            let url = self.url();
+            wega_css_parser::DeclarationBlock::report_dropped(
+                &style,
+                &Native,
+                &mut |css, location| {
+                    let kind = DroppedKind::Declaration;
+                    report_dropped(
+                        url,
+                        Dropped {
+                            kind,
+                            css,
+                            location,
+                        },
+                    );
+                },
+            );
         }
     }
     fn image(&mut self, url: Url) -> Option<Image> {
@@ -384,7 +300,6 @@ impl WegaDocument {
                     key,
                     requested,
                     sheet,
-                    source,
                 } => {
                     if self
                         .node(key)
@@ -395,9 +310,7 @@ impl WegaDocument {
                     {
                         continue;
                     }
-                    self.nodes_to_stylesheet.insert(key, sheet);
-                    self.stylesheet_generation = self.stylesheet_generation.wrapping_add(1);
-                    self.record_native_source(key, source);
+                    self.set_sheet(key, sheet);
                 }
                 Message::Import {
                     requested,

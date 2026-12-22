@@ -9,6 +9,7 @@ description = "The CSSOM rule tree: rules with cssText serialized as Stylo seria
 
 [dependencies]
 cssparser = "=0.38.0"
+wega-css-calc = { path = "../calc" }
 wega-css-parser = { path = "../parser" }
 wega-css-selectors = { path = "../selectors" }
 wega-css-specified = { path = "../specified" }

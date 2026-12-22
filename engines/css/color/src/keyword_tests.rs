@@ -17,10 +17,6 @@ fn invalid(input: &str) {
     assert_eq!(color(input), Specified::Parsed(None), "{input}");
 }
 
-fn unported(input: &str) {
-    assert_eq!(color(input), Specified::Unported, "{input}");
-}
-
 #[test]
 fn keywords_keep_their_lowercase_name() {
     ok("currentcolor", "currentcolor");
@@ -141,19 +137,49 @@ fn invalid_colors() {
 }
 
 #[test]
-fn quirky_values_are_invalid_and_math_falls_back() {
+fn quirky_values_are_invalid() {
     // No hashless hex quirk: values parse as in a no-quirks document.
     for quirky in ["ff0000", "123", "123abc", "abc", "1e3", "1234567", "12px34"] {
         invalid(quirky);
     }
-    // Math functions.
-    unported("rgb(calc(255) 0 0)");
-    unported("hsl(120 calc(50%) 50%)");
-    unported("color-mix(red calc(20%), blue)");
-    unported("rgb(from red calc(r / 2) g b)");
-    unported("light-dark(rgb(0 0 min(1, 2)), red)");
-    // Numbers that only `calc()` can serialize.
-    unported("rgb(1e39 0 0)");
+}
+
+#[test]
+fn math_in_colors() {
+    for (value, expected) in [
+        ("rgb(calc(255) 0 0)", "rgb(255, 0, 0)"),
+        ("hsl(120 calc(50%) 50%)", "rgb(64, 191, 64)"),
+        ("rgb(0 0 0 / calc(1 / 4))", "rgba(0, 0, 0, 0.25)"),
+        (
+            "color-mix(red calc(20%), blue)",
+            "color-mix(red calc(20%), blue)",
+        ),
+        (
+            "rgb(from red calc(r / 2) g b)",
+            "rgb(from red calc(0.5 * r) g b)",
+        ),
+        (
+            "light-dark(rgb(0 0 min(1, 2)), red)",
+            "light-dark(rgb(0, 0, 1), red)",
+        ),
+        ("rgb(1e39 0 0)", "rgb(255, 0, 0)"),
+        // Not known at parse time: kept as written.
+        ("rgb(sibling-index() 0 0)", "rgb(sibling-index() 0 0)"),
+    ] {
+        assert_eq!(
+            color(value),
+            Specified::Parsed(Some(expected.into())),
+            "{value}"
+        );
+    }
+    // Channel keywords need an origin color; a component is not a length.
+    for value in [
+        "rgb(calc(r) 0 0)",
+        "rgb(calc(1px) 0 0)",
+        "hsl(calc(10%) 0% 0%)",
+    ] {
+        invalid(value);
+    }
 }
 
 #[test]

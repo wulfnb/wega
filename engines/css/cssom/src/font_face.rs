@@ -12,55 +12,51 @@
 //! a valid repeated descriptor overrides the earlier one, and the rule serializes as
 //! `@font-face { name: value; ... }` in the descriptor table's order. `tech()` is behind
 //! `layout.css.font-tech.enabled`, which is off in the Servo build, so a source using it is
-//! dropped. A math function in a value is not ported: the rule is then
-//! [`crate::CssRule::Unported`].
+//! dropped. Math functions are parsed by `wega-css-calc` and kept unclamped, as in Stylo.
+use crate::{Context, DroppedKind};
 use cssparser::{
-    AtRuleParser, CowRcStr, DeclarationParser, ParseError, ParseErrorKind, Parser, ParserState,
+    AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, ToCss, Token, UnicodeRange,
 };
+use wega_css_calc::{CalcKind, math_function_without_element};
 use wega_css_specified::{MATH_FUNCTIONS, Specified};
 
-/// The custom parse error: valid syntax whose parsing is not ported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Unported;
-
-pub(crate) type PResult<T> = Result<T, ParseError<Unported>>;
-
-/// How parsing a rule ended.
-pub(crate) enum Outcome<T> {
-    Rule(T),
-    /// The rule is invalid and dropped.
-    Invalid,
-    Unported,
-}
-
-pub(crate) fn is_unported(error: &ParseError<Unported>) -> bool {
-    matches!(error.kind, ParseErrorKind::Custom(Unported))
-}
-
-pub(crate) fn unported<T>() -> PResult<T> {
-    Err(ParseError::custom(Unported))
-}
+pub(crate) type PResult<T> = Result<T, ParseError<()>>;
 
 pub(crate) fn invalid<T>() -> PResult<T> {
     Err(ParseError::unexpected_token())
 }
 
-/// A function that Stylo would parse as a math function: not ported here.
-pub(crate) fn is_math_function(name: &str) -> bool {
-    MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f))
+/// Consumes the block of the function or bracket whose opening token was just read.
+pub(crate) fn skip_block(input: &mut Parser<'_>) -> PResult<()> {
+    input.parse_nested_block(|p| {
+        while p.next().is_ok() {}
+        Ok(())
+    })
 }
 
-/// `try_parse`, but an [`Unported`] error is not a failure to try something else.
-pub(crate) fn optional<'i, T>(
-    input: &mut Parser<'i>,
-    parse: impl FnOnce(&mut Parser<'i>) -> PResult<T>,
-) -> PResult<Option<T>> {
-    match input.try_parse(parse) {
-        Ok(value) => Ok(Some(value)),
-        Err(e) if is_unported(&e) => Err(e),
-        Err(_) => Ok(None),
-    }
+/// A math function of a descriptor, serialized. There is no element, so tree-counting
+/// functions are invalid.
+fn math(input: &mut Parser<'_>, kind: CalcKind) -> PResult<String> {
+    math_with(input, |text| math_function_without_element(text, kind))
+}
+
+/// A math function that `parse` accepts, serialized; anything else is left unconsumed and
+/// invalid.
+pub(crate) fn math_with(
+    input: &mut Parser<'_>,
+    parse: impl FnOnce(&str) -> Specified,
+) -> PResult<String> {
+    input.try_parse(|p| {
+        p.skip_whitespace();
+        let start = p.position();
+        let name = p.expect_function()?.clone();
+        if !MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) {
+            return invalid();
+        }
+        skip_block(p)?;
+        specified(parse(p.slice_from(start)))
+    })
 }
 
 /// The rest of the input as written.
@@ -74,8 +70,7 @@ pub(crate) fn rest_text<'i>(input: &mut Parser<'i>) -> &'i str {
 fn specified(value: Specified) -> PResult<String> {
     match value {
         Specified::Parsed(Some(value)) => Ok(value),
-        Specified::Parsed(None) => invalid(),
-        Specified::Unported => unported(),
+        Specified::Parsed(None) | Specified::Unported => invalid(),
     }
 }
 
@@ -182,12 +177,14 @@ fn source_list(input: &mut Parser<'_>) -> PResult<String> {
     Ok(list.join(", "))
 }
 
-/// An angle for `font-style: oblique` (-90deg to 90deg), as `(value, unit)`.
-fn oblique_angle(input: &mut Parser<'_>) -> PResult<(f32, &'static str)> {
-    let (value, unit) = match input.next()?.clone() {
-        Token::Dimension { value, unit, .. } => (value, unit),
-        Token::Function(name) if is_math_function(&name) => return unported(),
-        _ => return invalid(),
+/// An angle for `font-style: oblique`, serialized: a literal from -90deg to 90deg, or a math
+/// function (which may exceed the range).
+fn oblique_angle(input: &mut Parser<'_>) -> PResult<String> {
+    if let Ok(css) = math(input, CalcKind::Angle) {
+        return Ok(css);
+    }
+    let Token::Dimension { value, unit, .. } = input.next()?.clone() else {
+        return invalid();
     };
     let (unit, degrees) = match unit.to_ascii_lowercase().as_str() {
         "deg" => ("deg", value),
@@ -199,11 +196,7 @@ fn oblique_angle(input: &mut Parser<'_>) -> PResult<(f32, &'static str)> {
     if !(-90.0..=90.0).contains(&degrees) {
         return invalid();
     }
-    if value == 0.0 && value.is_sign_negative() {
-        // Whether `-0deg` equals `0deg` depends on Stylo's packed representation.
-        return unported();
-    }
-    Ok((value, unit))
+    Ok(format!("{}{unit}", value.to_css_string()))
 }
 
 /// `font-style`: `normal`, `italic` or `oblique [<angle> <angle>?]?` (Stylo
@@ -222,41 +215,47 @@ fn style_range(input: &mut Parser<'_>) -> PResult<String> {
     if !ident.eq_ignore_ascii_case("oblique") {
         return invalid();
     }
-    let first = optional(input, oblique_angle)?.unwrap_or((14.0, "deg"));
-    let second = optional(input, oblique_angle)?.unwrap_or(first);
-    if first == (0.0, "deg") && first == second {
+    const DEFAULT: &str = "14deg";
+    let first = input
+        .try_parse(oblique_angle)
+        .unwrap_or_else(|_| DEFAULT.into());
+    let second = input
+        .try_parse(oblique_angle)
+        .unwrap_or_else(|_| first.clone());
+    if first == "0deg" && first == second {
         return Ok("normal".into());
     }
-    let css = |(value, unit): (f32, &str)| format!("{}{unit}", value.to_css_string());
     let mut out = String::from("oblique");
-    if first != (14.0, "deg") || first != second {
+    if first != DEFAULT || first != second {
         out.push(' ');
-        out.push_str(&css(first));
+        out.push_str(&first);
     }
     if first != second {
         out.push(' ');
-        out.push_str(&css(second));
+        out.push_str(&second);
     }
     Ok(out)
 }
 
 /// One or two components, the second written only when it differs (Stylo `impl_range!`).
-fn range<'i, 't>(
+fn range<'i>(
     input: &mut Parser<'i>,
     component: impl Fn(&mut Parser<'i>) -> PResult<String>,
 ) -> PResult<String> {
     let first = component(input)?;
-    match optional(input, &component)? {
-        Some(second) if second != first => Ok(format!("{first} {second}")),
+    match input.try_parse(&component) {
+        Ok(second) if second != first => Ok(format!("{first} {second}")),
         _ => Ok(first),
     }
 }
 
 /// `AbsoluteFontWeight`: a number from 1 to 1000, `normal` or `bold`.
 fn absolute_weight(input: &mut Parser<'_>) -> PResult<String> {
+    if let Ok(css) = math(input, CalcKind::Number) {
+        return Ok(css);
+    }
     match input.next()?.clone() {
         Token::Number { value, .. } if (1.0..=1000.0).contains(&value) => Ok(value.to_css_string()),
-        Token::Function(name) if is_math_function(&name) => unported(),
         Token::Ident(i) if i.eq_ignore_ascii_case("normal") => Ok("normal".into()),
         Token::Ident(i) if i.eq_ignore_ascii_case("bold") => Ok("bold".into()),
         _ => invalid(),
@@ -265,20 +264,25 @@ fn absolute_weight(input: &mut Parser<'_>) -> PResult<String> {
 
 /// A `<percentage>` that is not negative (Stylo `NonNegativePercentage`).
 fn non_negative_percentage(input: &mut Parser<'_>) -> PResult<String> {
+    if let Ok(css) = math(input, CalcKind::Percentage) {
+        return Ok(css);
+    }
     match input.next()?.clone() {
         Token::Percentage { unit_value, .. } if unit_value >= 0.0 => {
             Ok(format!("{}%", (unit_value * 100.0).to_css_string()))
         }
-        Token::Function(name) if is_math_function(&name) => unported(),
         _ => invalid(),
     }
 }
 
 /// `FontWidth` without system fonts: a non-negative percentage or a keyword.
 fn width(input: &mut Parser<'_>) -> PResult<String> {
+    if let Ok(css) = math(input, CalcKind::Percentage) {
+        return Ok(css);
+    }
+    input.skip_whitespace();
     let start = input.position();
     match input.next()?.clone() {
-        Token::Function(name) if is_math_function(&name) => unported(),
         Token::Ident(_) | Token::Percentage { .. } => {
             let text = input.slice_from(start);
             specified(wega_css_specified::font_width(text))
@@ -390,24 +394,23 @@ impl FontFace {
 
 struct FaceParser {
     face: FontFace,
-    unported: bool,
 }
 
 impl<'i> AtRuleParser<'i> for FaceParser {
     type Prelude = ();
     type AtRule = ();
-    type Error = Unported;
+    type Error = ();
 }
 
 impl<'i> QualifiedRuleParser<'i> for FaceParser {
     type Prelude = ();
     type QualifiedRule = ();
-    type Error = Unported;
+    type Error = ();
 }
 
 impl<'i> DeclarationParser<'i> for FaceParser {
     type Declaration = ();
-    type Error = Unported;
+    type Error = ();
 
     fn parse_value(
         &mut self,
@@ -418,20 +421,13 @@ impl<'i> DeclarationParser<'i> for FaceParser {
         let Some(index) = descriptor(&name) else {
             return invalid();
         };
-        match input.parse_entirely(|p| value(index, p)) {
-            Ok(value) => {
-                self.face.values[index] = Some(value);
-                Ok(())
-            }
-            Err(e) => {
-                self.unported |= is_unported(&e);
-                Err(e)
-            }
-        }
+        let value = input.parse_entirely(|p| value(index, p))?;
+        self.face.values[index] = Some(value);
+        Ok(())
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Unported> for FaceParser {
+impl<'i> RuleBodyItemParser<'i, (), ()> for FaceParser {
     fn parse_qualified(&self) -> bool {
         false
     }
@@ -441,16 +437,11 @@ impl<'i> RuleBodyItemParser<'i, (), Unported> for FaceParser {
 }
 
 /// The block of a `@font-face` rule (Stylo `parse_font_face_block`).
-pub(crate) fn parse(input: &mut Parser<'_>) -> Outcome<FontFace> {
+pub(crate) fn parse(input: &mut Parser<'_>, cx: &dyn Context) -> FontFace {
     let mut parser = FaceParser {
         face: FontFace::default(),
-        unported: false,
     };
-    let mut body = RuleBodyParser::new(input, &mut parser);
-    while body.next().is_some() {}
-    if parser.unported {
-        Outcome::Unported
-    } else {
-        Outcome::Rule(parser.face)
-    }
+    let body = RuleBodyParser::new(input, &mut parser);
+    crate::exhaust(body, DroppedKind::FontFaceDescriptor, cx);
+    parser.face
 }

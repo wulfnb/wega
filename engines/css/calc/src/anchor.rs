@@ -192,6 +192,7 @@ fn calc_fallback(
         });
     }
     let cx = Context {
+        channels: &[],
         percentage: Some(Some(BaseType::Length)),
         element: cx.element,
         anchors,
@@ -210,6 +211,7 @@ fn calc_fallback(
 /// `anchor()` inside a math function (Stylo `GenericAnchorFunction::parse_in_calc`).
 pub(crate) fn parse_in_calc(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
     let side_cx = Context {
+        channels: &[],
         percentage: Some(Some(BaseType::Percent)),
         element: cx.element,
         anchors: Anchors::default(),

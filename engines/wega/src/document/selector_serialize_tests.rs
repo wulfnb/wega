@@ -229,7 +229,7 @@ const NESTED_EXTENSIONS: &[(&str, &str)] = &[
 ];
 
 fn compare(corpus: &[&str], prelude: &str, prefixes: &[(Option<&str>, &str)], nested: bool) {
-    crate::document::initialize_style_parsing();
+    crate::document::stylo_oracle::initialize_style_parsing();
     let mut mismatches = Vec::new();
     for selector in corpus {
         let css = if nested {
@@ -254,7 +254,7 @@ fn compare(corpus: &[&str], prelude: &str, prefixes: &[(Option<&str>, &str)], ne
 }
 
 fn check_extensions(corpus: &[(&str, &str)], nested: bool) {
-    crate::document::initialize_style_parsing();
+    crate::document::stylo_oracle::initialize_style_parsing();
     for (selector, serialized) in corpus {
         let css = if nested {
             format!("a {{ {selector} {{}} }}")

@@ -191,6 +191,20 @@ fn non_negative_length(p: &mut Parser<'_>) -> R<String> {
     Ok(css)
 }
 
+/// A non-negative number as a length in pixels (Stylo `AllowQuirks::Always`).
+fn unitless_length(p: &mut Parser<'_>) -> Result<String, ParseError<()>> {
+    match p.next()? {
+        Token::Number { value, .. } if *value >= 0.0 => Ok(wega_css_calc::dimension(*value, "px")),
+        _ => Err(ParseError::unexpected_token()),
+    }
+}
+
+/// `-webkit-perspective`: a number is a length in pixels; anything else is a value of
+/// `perspective` (Stylo `Perspective::parse_legacy`).
+pub fn legacy_perspective(value: &str) -> Option<String> {
+    Parser::new(value).parse_entirely(unitless_length).ok()
+}
+
 /// Whether a serialized length-percentage is zero and not a percentage.
 fn zero_no_percent(css: &str) -> bool {
     !css.ends_with('%')
@@ -329,6 +343,16 @@ fn entirely(value: &str, f: impl FnOnce(&mut Parser<'_>) -> R<String>) -> Specif
 
 /// `transform`: `none` or a space-separated list of transform functions.
 pub fn transform(value: &str) -> Specified {
+    transform_list(value, false)
+}
+
+/// `-webkit-transform`: [`transform`] where `perspective()` also takes a number, in pixels
+/// (Stylo `Transform::parse_legacy`).
+pub fn legacy_transform(value: &str) -> Specified {
+    transform_list(value, true)
+}
+
+fn transform_list(value: &str, unitless_perspective: bool) -> Specified {
     entirely(value, |p| {
         if p.try_parse(|p| p.expect_ident_matching("none")).is_ok() {
             return Ok("none".into());
@@ -341,7 +365,14 @@ pub fn transform(value: &str) -> Specified {
             };
             let mut inner = Err(Fail::Invalid);
             p.parse_nested_block(|p| {
-                inner = function(&name, p).and_then(|css| {
+                let pixels = (unitless_perspective && name == "perspective")
+                    .then(|| p.try_parse(unitless_length).ok())
+                    .flatten();
+                let css = match pixels {
+                    Some(pixels) => Ok(format!("perspective({pixels})")),
+                    None => function(&name, p),
+                };
+                inner = css.and_then(|css| {
                     if p.is_exhausted() {
                         Ok(css)
                     } else {

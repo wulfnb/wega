@@ -4,6 +4,7 @@
 //! `KeyframePercentage`, `parse_keyframe_list`) and `values/mod.rs` (`KeyframesName`)
 //! (MPL-2.0). Timeline range names in keyframe selectors are behind a preference that is off.
 use crate::parser::declaration;
+use crate::{Context, DroppedKind};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, ToCss, Token,
@@ -61,7 +62,7 @@ fn selectors(input: &mut Parser<'_>) -> Result<String, ParseError<()>> {
 }
 
 struct KeyframeList<'e> {
-    engine: &'e dyn ValueEngine,
+    cx: &'e dyn Context,
 }
 
 impl<'i> AtRuleParser<'i> for KeyframeList<'_> {
@@ -91,11 +92,11 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeList<'_> {
         input: &mut Parser<'i>,
     ) -> Result<Keyframe, ParseError<()>> {
         let mut parser = KeyframeBlock {
-            engine: self.engine,
+            engine: self.cx.values(),
             block: DeclarationBlock::default(),
         };
-        let mut body = RuleBodyParser::new(input, &mut parser);
-        while body.next().is_some() {}
+        let body = RuleBodyParser::new(input, &mut parser);
+        crate::exhaust(body, DroppedKind::Declaration, self.cx);
         Ok(Keyframe {
             selector,
             block: parser.block,
@@ -163,9 +164,11 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for KeyframeBlock<'_> {
 }
 
 /// The keyframes of an `@keyframes` block (invalid ones are dropped).
-pub(crate) fn keyframes(input: &mut Parser<'_>, engine: &dyn ValueEngine) -> Vec<Keyframe> {
-    let mut parser = KeyframeList { engine };
-    RuleBodyParser::new(input, &mut parser)
-        .filter_map(Result::ok)
-        .collect()
+pub(crate) fn keyframes(input: &mut Parser<'_>, cx: &dyn Context) -> Vec<Keyframe> {
+    let mut keyframes = Vec::new();
+    let mut parser = KeyframeList { cx };
+    let body = RuleBodyParser::new(input, &mut parser)
+        .map(|item| item.map(|keyframe| keyframes.push(keyframe)));
+    crate::exhaust(body, DroppedKind::KeyframeRule, cx);
+    keyframes
 }

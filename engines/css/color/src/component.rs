@@ -2,71 +2,11 @@
 //! a relative color (`r`, `h`, `alpha`, ...).
 //!
 //! Ported from Stylo `color/component.rs` and the component parsers of `color/parsing.rs`
-//! (MPL-2.0). Math functions (`calc()` and the rest) are not ported: they make the whole
-//! value [`Unported`].
-use cssparser::{ParseError, ParseErrorKind, Parser, ToCss, Token};
+//! (MPL-2.0). Math functions are parsed by `wega-css-calc`.
+use cssparser::{ParseError, Parser, ToCss, Token};
+use wega_css_calc::{ColorMath, ColorMathType};
 
-/// The custom parse error: valid syntax that is not ported yet (a math function).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Unported;
-
-pub(super) type PResult<T> = Result<T, ParseError<Unported>>;
-
-/// An [`Unported`] error.
-pub(super) fn unported<T>() -> PResult<T> {
-    Err(ParseError::custom(Unported))
-}
-
-/// Whether `error` is an [`Unported`] error.
-pub(super) fn is_unported(error: &ParseError<Unported>) -> bool {
-    matches!(error.kind, ParseErrorKind::Custom(Unported))
-}
-
-/// `input.try_parse(f)`, with a plain error as `None` (the input rewound) and an
-/// [`Unported`] error passed up.
-pub(super) fn attempt<'i, T>(
-    input: &mut Parser<'i>,
-    f: impl FnOnce(&mut Parser<'i>) -> PResult<T>,
-) -> PResult<Option<T>> {
-    match input.try_parse(f) {
-        Ok(value) => Ok(Some(value)),
-        Err(e) if is_unported(&e) => Err(e),
-        Err(_) => Ok(None),
-    }
-}
-
-/// The math functions of Stylo's `MathFunction` (`values/specified/calc.rs`).
-const MATH_FUNCTIONS: &[&str] = &[
-    "calc",
-    "min",
-    "max",
-    "clamp",
-    "round",
-    "mod",
-    "rem",
-    "sin",
-    "cos",
-    "tan",
-    "asin",
-    "acos",
-    "atan",
-    "atan2",
-    "pow",
-    "sqrt",
-    "hypot",
-    "log",
-    "exp",
-    "abs",
-    "sign",
-    "progress",
-    "sibling-count",
-    "sibling-index",
-];
-
-/// Whether `name` is a math function (not ported: see [`Unported`]).
-pub(super) fn is_math_function(name: &str) -> bool {
-    MATH_FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f))
-}
+pub(super) type PResult<T> = Result<T, ParseError<()>>;
 
 /// The channel keywords a component may hold (Stylo `ChannelKeyword`).
 pub(super) type Channels = &'static [&'static str];
@@ -108,20 +48,25 @@ impl Value {
     }
 
     fn write(self, out: &mut String) {
-        let _ = match self {
-            Value::Number(v) => v.to_css(out),
-            Value::Percentage(v) => (v * 100.).to_css(out).map(|()| out.push('%')),
-            Value::Angle(v) => v.to_css(out).map(|()| out.push_str("deg")),
+        let (value, unit) = match self {
+            Value::Number(v) => (v, ""),
+            Value::Percentage(v) => (v * 100., "%"),
+            Value::Angle(v) => (v, "deg"),
         };
+        // An out-of-range literal is infinite: Stylo writes the nearest finite number here,
+        // not a `calc()` keyword.
+        out.push_str(&value.to_css_string());
+        out.push_str(unit);
     }
 }
 
-/// One component of a color function (Stylo `ColorComponent`, without `calc()`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One component of a color function (Stylo `ColorComponent`).
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Component {
     None,
     Value(Value),
     Channel(&'static str),
+    Calc(ColorMath),
     /// An alpha that was not written.
     AlphaOmitted,
 }
@@ -131,14 +76,23 @@ impl Component {
         matches!(self, Component::None)
     }
 
-    /// The value, with an omitted alpha as 1 and `none` as `None` (Stylo `resolve`, for a
-    /// color without an origin, so without channel keywords).
-    pub(super) fn resolve(&self) -> Option<Value> {
-        match *self {
-            Component::Value(v) => Some(v),
+    /// The value, with an omitted alpha as 1 and `none` as `Ok(None)`; `Err` when it is not
+    /// known at parse time (Stylo `resolve`).
+    pub(super) fn resolve(&self) -> Result<Option<Value>, ()> {
+        Ok(match self {
+            Component::Value(v) => Some(*v),
             Component::AlphaOmitted => Some(Value::Number(1.0)),
-            Component::None | Component::Channel(_) => None,
-        }
+            Component::None => None,
+            Component::Channel(_) => return Err(()),
+            Component::Calc(math) => {
+                let value = math.value.ok_or(())?;
+                Some(match math.ty {
+                    ColorMathType::Number => Value::Number(value),
+                    ColorMathType::Percentage => Value::Percentage(value),
+                    ColorMathType::Angle => Value::Angle(value),
+                })
+            }
+        })
     }
 
     /// Whether this is (or resolves to) a number.
@@ -146,6 +100,7 @@ impl Component {
         match self {
             Component::None | Component::AlphaOmitted | Component::Channel(_) => true,
             Component::Value(v) => matches!(v, Value::Number(_)),
+            Component::Calc(math) => math.ty == ColorMathType::Number,
         }
     }
 
@@ -155,13 +110,15 @@ impl Component {
             Component::None | Component::AlphaOmitted => true,
             Component::Channel(_) => false,
             Component::Value(v) => matches!(v, Value::Percentage(_)),
+            Component::Calc(math) => math.ty == ColorMathType::Percentage,
         }
     }
 
     pub(super) fn write(&self, out: &mut String) {
-        match *self {
+        match self {
             Component::None => out.push_str("none"),
             Component::Value(v) => v.write(out),
+            Component::Calc(math) => out.push_str(&math.css),
             Component::Channel(name) => out.push_str(name),
             Component::AlphaOmitted => debug_assert!(false, "an omitted alpha is not written"),
         }
@@ -171,6 +128,9 @@ impl Component {
 /// What a component accepts besides `none` and channel keywords.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    /// A number: a percentage token parses (its type is checked after), but a math function
+    /// may not hold percentages.
+    Number,
     NumberOrPercentage,
     NumberOrAngle,
 }
@@ -189,15 +149,6 @@ fn angle_degrees(value: f32, unit: &str) -> Option<f32> {
     })
 }
 
-/// A finite number, or [`Unported`] (infinite tokens serialize through `calc()` in Stylo).
-fn finite(value: f32) -> PResult<f32> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        unported()
-    }
-}
-
 /// Parse one component (Stylo `ColorComponent::parse`).
 pub(super) fn parse(
     input: &mut Parser,
@@ -214,14 +165,22 @@ pub(super) fn parse(
             .find(|c| ident.eq_ignore_ascii_case(c))
             .map(|c| Component::Channel(c))
             .ok_or_else(ParseError::unexpected_token),
-        Token::Function(name) if is_math_function(&name) => unported(),
-        Token::Number { value, .. } => Ok(Component::Value(Value::Number(finite(value)?))),
-        Token::Percentage { unit_value, .. } if kind == Kind::NumberOrPercentage => {
-            Ok(Component::Value(Value::Percentage(finite(unit_value)?)))
+        Token::Function(name) => wega_css_calc::color_component(
+            input,
+            &name,
+            kind == Kind::NumberOrPercentage,
+            kind == Kind::NumberOrAngle,
+            channels,
+        )
+        .map(Component::Calc)
+        .ok_or_else(ParseError::unexpected_token),
+        Token::Number { value, .. } => Ok(Component::Value(Value::Number(value))),
+        Token::Percentage { unit_value, .. } if kind != Kind::NumberOrAngle => {
+            Ok(Component::Value(Value::Percentage(unit_value)))
         }
         Token::Dimension { value, unit, .. } if kind == Kind::NumberOrAngle => {
-            match angle_degrees(finite(value)?, &unit) {
-                Some(degrees) => Ok(Component::Value(Value::Angle(finite(degrees)?))),
+            match angle_degrees(value, &unit) {
+                Some(degrees) => Ok(Component::Value(Value::Angle(degrees))),
                 None => Err(ParseError::unexpected_token()),
             }
         }
@@ -267,7 +226,7 @@ pub(super) fn number(
     allow_none: bool,
     channels: Channels,
 ) -> PResult<Component> {
-    let value = parse(input, allow_none, channels, Kind::NumberOrPercentage)?;
+    let value = parse(input, allow_none, channels, Kind::Number)?;
     if value.could_be_number() {
         Ok(value)
     } else {

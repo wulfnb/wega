@@ -102,6 +102,8 @@ pub(crate) struct Context {
     pub(crate) element: bool,
     /// The anchor functions allowed (Stylo `additional_functions`).
     pub(crate) anchors: Anchors,
+    /// The channel keywords allowed as numbers (Stylo `color_components`).
+    pub(crate) channels: &'static [&'static str],
 }
 
 impl Context {
@@ -110,6 +112,7 @@ impl Context {
             percentage,
             element,
             anchors: Anchors::default(),
+            channels: &[],
         }
     }
 }
@@ -404,6 +407,11 @@ fn parse_one(cx: &Context, input: &mut Parser<'_>) -> Result<Node, Error> {
         Token::Function(name) => {
             let function = Function::from_name(&name)?;
             return parse(cx, input, function);
+        }
+        Token::Ident(ident)
+            if let Some(channel) = cx.channels.iter().find(|c| ident.eq_ignore_ascii_case(c)) =>
+        {
+            Leaf::ColorComponent(channel)
         }
         Token::Ident(ident) => Leaf::Number(match ident.to_ascii_lowercase().as_str() {
             "e" => std::f32::consts::E,
