@@ -112,7 +112,14 @@ fn broker_imports_resolve_relative_to_redirect_and_obey_media_and_depth() {
     assert_eq!(server.requests("/css/nested.css").len(), 1);
     assert!(server.requests("/css/loop.css").len() <= 7);
     assert!(server.requests("/nested.css").is_empty());
-    // A font in an imported sheet resolves against that sheet's URL.
+    // A font in an imported sheet resolves against that sheet's URL. The first paint starts
+    // the download on a network thread, so wait for the request to reach the server.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while server.requests("/css/f.ttf").is_empty() && std::time::Instant::now() < deadline {
+        view.poll();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    paint(&mut view, 400, 300, false);
     assert_eq!(server.requests("/css/f.ttf").len(), 1);
 }
 

@@ -50,3 +50,12 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^engines/wega/tests/fixtures/real_world/github\.html$''']
 regexes = ['''"auth_hydro_click_hmac":"[0-9a-f]{64}"''']
+
+# deno_crypto's "Invalid key length: ChaCha20-Poly1305 ..." error names an algorithm
+# after the word "key", which matches the generic credential rule.
+[[rules.allowlists]]
+description = "Vendored deno_crypto ChaCha20-Poly1305 key length error message"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^engines/vendor/deno/deno_crypto/subtle_import_key\.rs$''']
+regexes = ['''"Invalid key length: ChaCha20-Poly1305 requires 256-bit key"''']
