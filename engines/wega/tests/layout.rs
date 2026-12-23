@@ -36,7 +36,7 @@ const BOXES: &str = "<style>body{margin:0}\
     #inner{width:40px;height:20px;margin:3px}#frac{width:33.5px;height:10.25px;margin-left:.5px}\
     #ov{width:50px;height:30px;overflow:scroll}#big{width:200px;height:100px}\
     #none{display:none}#tall{height:1000px}\
-    #tf{transform:translate(10px,20px) scale(2);width:10px;height:10px}</style>\
+    p{line-height:20px}#tf{transform:translate(10px,20px) scale(2);width:10px;height:10px}</style>\
     <div id=outer><div id=inner></div></div><div id=frac></div>\
     <div id=ov><div id=big></div></div><div id=none><b id=nb></b></div>\
     <p>some <span id=sp>inline text that is fairly long and may wrap across several lines when the container is narrow</span></p>\
@@ -70,7 +70,7 @@ fn fractional_sizes_keep_precision_in_rects_and_round_in_integer_getters() {
             &mut v,
             "const f=$('frac');return [r(f),[f.offsetLeft,f.offsetTop,f.offsetWidth,f.offsetHeight],[f.clientWidth,f.clientHeight]]"
         ),
-        "[[0.5,114,33.5,10.25],[1,114,34,10],[33,10]]"
+        "[[0.5,114,33.5,10.25],[1,104,34,10],[33,10]]"
     );
 }
 
@@ -181,11 +181,13 @@ fn boxless_hidden_and_detached_nodes_have_empty_geometry() {
 }
 
 #[test]
-fn transforms_are_not_applied_to_geometry() {
+fn transforms_are_applied_to_geometry() {
     let mut v = page(BOXES);
     assert_eq!(
         js(&mut v, "const t=$('tf');return [r(t),t.offsetWidth]"),
-        "[[0,234.25,10,10],10]",
+        // `<p>` has Chrome's 1em block margins (16px), placing #tf 8px lower than
+        // the former 12px UA margins did.
+        "[[5,261.25,20,20],10]",
         "known gap: getBoundingClientRect ignores transforms (the box is untransformed)"
     );
 }

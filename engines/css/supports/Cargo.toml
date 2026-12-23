@@ -1,0 +1,11 @@
+[package]
+name = "wega-css-supports"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MPL-2.0"
+publish = false
+description = "Supports conditions (CSS.supports(), @supports) evaluated as Stylo evaluates them"
+
+[dependencies]
+cssparser = "=0.38.0"

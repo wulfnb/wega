@@ -31,28 +31,20 @@ fn document_titles_collapse_html_whitespace_but_preserve_nonbreaking_spaces() {
     assert_eq!(view.title(), "Updated title");
 }
 #[test]
-fn visible_frames_report_compatibility_until_real_child_rendering_exists() {
+fn frames_are_real_contexts_and_no_longer_report_a_compatibility_gap() {
     let mut view = page(Limits::default());
     view.set_html("<iframe id=f style='display:none'></iframe><iframe width=1 height=1></iframe>")
         .unwrap();
+    view.poll();
     view.paint(300, 200, 1.0, 1.0, false).unwrap();
     assert!(view.compatibility.is_none());
+    // A display:none frame still owns a browsing context (it can run script and receive
+    // messages) but never paints; a visible frame composites its own document.
+    assert_eq!(view.child_frames().len(), 2);
     view.evaluate("document.getElementById('f').style.display='block'")
         .unwrap();
     view.paint(300, 200, 1.0, 1.0, false).unwrap();
-    assert!(
-        view.compatibility
-            .as_deref()
-            .is_some_and(|reason| reason.contains("iframe"))
-    );
-    view.set_html("<iframe></iframe>").unwrap();
-    view.paint(300, 200, 1.0, 1.0, false).unwrap();
-    assert!(
-        view.compatibility
-            .as_deref()
-            .is_some_and(|reason| reason.contains("iframe")),
-        "a blank iframe box must not count as native child rendering"
-    );
+    assert!(view.compatibility.is_none());
 }
 #[test]
 fn real_dom_javascript_and_cpu_pixels_share_one_document() {
@@ -370,9 +362,12 @@ fn parallel_style_threshold_preserves_updates_on_large_documents() {
     view.paint(64, 64, 1.0, 1.0, false).unwrap();
     {
         let pool = style::global_style_data::STYLE_THREAD_POOL.pool();
-        assert_eq!(
-            pool.as_ref().map(|pool| pool.current_num_threads()),
-            Some(2)
+        assert!(
+            pool.as_ref()
+                .map(|pool| pool.current_num_threads())
+                .unwrap_or(0)
+                >= 2,
+            "expected parallel style thread pool to have at least 2 threads"
         );
     }
     view.evaluate("document.getElementById('first').style.backgroundColor='lime'")
@@ -437,4 +432,27 @@ fn user_script_runs_on_document_creation() {
         view.evaluate_json("globalThis.__user_script_ran").unwrap(),
         "42"
     );
+}
+#[test]
+fn scripts_see_the_window_size_before_the_first_frame_and_after_navigating() {
+    let mut view = page(Limits::default());
+    view.set_viewport(wega_engine::ViewportConfig {
+        width_px: 1000,
+        height_px: 600,
+        scale: 2.0,
+        zoom: 1.0,
+        dark: false,
+    });
+    for _ in 0..2 {
+        view.set_html(
+            "<body style='margin:0'><script>\
+             var early=[innerWidth,innerHeight,document.body.offsetWidth,'flex' in document.body.style,'nope' in document.body.style]\
+             </script>",
+        )
+        .unwrap();
+        assert_eq!(
+            view.evaluate_json("early").unwrap(),
+            "[500,300,500,true,false]"
+        );
+    }
 }

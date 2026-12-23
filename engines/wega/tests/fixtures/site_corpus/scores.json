@@ -1,0 +1,28 @@
+{
+  "example": {
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.976
+  },
+  "google": {
+    "geometry": 0.955,
+    "sizes": 0.962,
+    "pixels": 0.966
+  },
+  "hackernews": {
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.961
+  },
+  "wikipedia": {
+    "geometry": 0.897,
+    "sizes": 0.981,
+    "pixels": 0.916
+  },
+  "edudia": {
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.994
+  },
+  "environment": "linux-245-abe3f4b2af30bfff"
+}

@@ -53,7 +53,10 @@
       "blitz/patches/content-image-budgets.patch",
       "blitz/patches/document-id-scope.patch",
       "blitz/patches/detached-style-elements.patch",
-      "blitz/patches/own-scroll-bounding-rect.patch"
+      "blitz/patches/own-scroll-bounding-rect.patch",
+      "blitz/patches/cssom-inspection-generation.patch",
+      "blitz/patches/native-owner-baseline.patch",
+      "blitz/patches/wega-owned-images.patch"
     ]
   },
   "blitz-paint": {
@@ -69,7 +72,8 @@
     "directory": "blitz/stylo",
     "sha256": "7a255e46af2478628c48daab3774090caabd7812b1dd3ca98801c2b9c53491ed",
     "patches": [
-      "blitz/patches/stylo.patch"
+      "blitz/patches/stylo.patch",
+      "blitz/patches/bounded-declaration-writer.patch"
     ]
   },
   "anyrender_skia": {
@@ -128,6 +132,25 @@
     "sha256": "752387783c99f75ea6962bb88af3735baba9f4a9e66716eacd39586db0e28d99",
     "patches": [
       "deno/patches/deno_fetch-hickory-upgrade.patch"
+    ],
+    "extra_licenses": [
+      "LICENSE.md"
+    ]
+  },
+  "webdriver": {
+    "version": "0.54.0",
+    "directory": "webdriver/webdriver",
+    "sha256": "799eea1e97dc3b3505b178be76e301138ced2af3b62490d8d932ace71168a948",
+    "patches": [
+      "webdriver/patches/drop-unused-cookie.patch"
+    ]
+  },
+  "deno_crypto": {
+    "version": "0.274.0",
+    "directory": "deno/deno_crypto",
+    "sha256": "ef31d2df277d7632c37a87bab384330a8395b8bb988666ff3719c9cf41729640",
+    "patches": [
+      "deno/patches/deno_crypto-curve25519-dalek-5.patch"
     ],
     "extra_licenses": [
       "LICENSE.md"

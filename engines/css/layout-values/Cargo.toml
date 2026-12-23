@@ -1,0 +1,13 @@
+[package]
+name = "wega-css-layout-values"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MPL-2.0"
+publish = false
+description = "CSS layout values (display, alignment, grid, positions, transforms) as the CSSOM serializes them, ported from Stylo"
+
+[dependencies]
+cssparser = "=0.38.0"
+wega-css-syntax = { path = "../syntax" }
+wega-css-calc = { path = "../calc" }
