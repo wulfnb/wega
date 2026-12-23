@@ -28,35 +28,37 @@ required-features = ["webidl-tools"]
 [dependencies]
 # Selecting ANGLE does not build its DLLs; the builtin feature supplies them on Windows.
 surfman = { version = "=0.14.0", features = ["sm-angle-default", "sm-angle-builtin", "sm-x11"], optional = true }
+# Follows egui_glow, which passes its own context type.
 glow = { version = "=0.17.0", optional = true }
 ed25519-dalek = "=3.0.0"
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 wega-protocol = { path = "engines/protocol" }
+# 0.13 replaces the bundled certificate authorities with those of the system.
 reqwest = {version="0.12",default-features=false,features=["blocking","rustls-tls"],optional=true}
 log = {version="0.4",optional=true}
 wega-platform = {path="engines/platform",optional=true}
 wega-network = {path="engines/network",optional=true}
-rfd = { version = "=0.17.2", optional = true }
+rfd = { version = "=0.18.0", optional = true }
 accesskit = { version = "=0.25.2", features = ["serde"], optional = true }
-egui-winit = { version = "=0.37.0", features = ["accesskit"], optional = true }
-egui = { optional = true, version = "=0.37.0", features = ["default_fonts"] }
-egui_glow = { optional = true, version = "=0.37.0", features = ["winit"] }
+egui-winit = { version = "=0.38.1", features = ["accesskit"], optional = true }
+egui = { optional = true, version = "=0.38.1", features = ["default_fonts"] }
+egui_glow = { optional = true, version = "=0.38.1", features = ["winit"] }
 winit = { version = "0.30.13", optional = true }
 euclid = { version = "0.22", optional = true }
 dpi = { version = "0.1", optional = true }
 url = "2.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-getrandom = "0.3"
+getrandom = "0.4"
 directories = "6"
 rustls = { optional = true, version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 arboard = { version = "3", optional = true }
 crossbeam-channel = { version = "0.5", optional = true }
 webdriver = { version = "=0.54.0", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 image = { optional = true,version="0.25",default-features=false,features=["png"]}
 http = { version = "1", optional = true }
-chrono = "0.4.45"
+chrono = "0.4.46"
 libc = { version = "0.2", optional = true }
 
 [profile.dev]
