@@ -2,7 +2,17 @@
 //!
 //! Ported from Stylo `values/specified/{font,text}.rs` (MPL-2.0).
 use super::{Specified, length_percentage, single_token};
-use cssparser::{ToCss, Token};
+use cssparser::{ParseError, Parser, ToCss, Token};
+use wega_css_calc::{ColorMathType, color_component};
+
+/// The math function `name` (just consumed) of type `ty`, serialized. Ranges are not
+/// checked: Stylo clamps math functions only once computed.
+fn math(p: &mut Parser<'_>, name: &str, ty: ColorMathType) -> Result<String, ParseError<()>> {
+    color_component(p, name, false, true, &[])
+        .filter(|math| math.ty == ty)
+        .map(|math| math.css)
+        .ok_or_else(ParseError::unexpected_token)
+}
 
 /// `line-height`: `normal`, a non-negative number (kept unitless, so `0` stays `0`), or a
 /// non-negative length-percentage.
@@ -77,7 +87,15 @@ pub fn font_style(value: &str) -> Specified {
     }
     let (value, unit) = match parser.next().cloned() {
         Ok(Token::Dimension { value, unit, .. }) => (value, unit.to_ascii_lowercase()),
-        Ok(Token::Function(_)) => return Specified::Unported,
+        // A math function may exceed the range and never serializes as a keyword.
+        Ok(Token::Function(name)) => {
+            let css = math(&mut parser, &name, ColorMathType::Angle);
+            return Specified::Parsed(
+                css.ok()
+                    .filter(|_| parser.is_exhausted())
+                    .map(|css| format!("oblique {css}")),
+            );
+        }
         _ => return Specified::Parsed(None),
     };
     let degrees = match unit.as_str() {
@@ -202,7 +220,6 @@ pub fn font_settings(value: &str, integers: bool) -> Specified {
     {
         return Specified::Parsed(parser.is_exhausted().then(|| "normal".into()));
     }
-    let mut unported = false;
     let items = parser.parse_comma_separated(|p| {
         let tag = p.expect_string()?.to_string();
         if tag.len() != 4 || tag.bytes().any(|c| !(b' '..=b'~').contains(&c)) {
@@ -220,10 +237,10 @@ pub fn font_settings(value: &str, integers: bool) -> Specified {
             Ok(Token::Ident(word)) if integers && word.eq_ignore_ascii_case("off") => {
                 Some("0".into())
             }
-            Ok(Token::Function(_)) => {
-                unported = true;
-                return Err(p.new_error_for_next_token::<()>());
-            }
+            Ok(Token::Function(name)) => match math(p, &name, ColorMathType::Number) {
+                Ok(css) => Some(css),
+                Err(e) => return Err(e),
+            },
             Err(_) if integers => None,
             _ => return Err(p.new_error_for_next_token::<()>()),
         };
@@ -234,7 +251,6 @@ pub fn font_settings(value: &str, integers: bool) -> Specified {
         Ok(out)
     });
     match items {
-        _ if unported => Specified::Unported,
         Ok(items) => Specified::Parsed(Some(items.join(", "))),
         Err(_) => Specified::Parsed(None),
     }
@@ -268,17 +284,17 @@ pub fn math_depth(value: &str) -> Specified {
         }) => Some(n.to_string()),
         Ok(Token::Function(name)) if name.eq_ignore_ascii_case("add") => {
             let inner = parser.parse_nested_block(|p| {
-                let token = p.next()?.clone();
+                let depth = match p.next()?.clone() {
+                    Token::Number {
+                        int_value: Some(n), ..
+                    } => n.to_string(),
+                    Token::Function(name) => math(p, &name, ColorMathType::Number)?,
+                    _ => return Err(cssparser::ParseError::unexpected_token()),
+                };
                 p.expect_exhausted()?;
-                Ok::<_, cssparser::ParseError<()>>(token)
+                Ok::<_, cssparser::ParseError<()>>(depth)
             });
-            match inner {
-                Ok(Token::Number {
-                    int_value: Some(n), ..
-                }) => Some(format!("add({n})")),
-                Ok(Token::Function(_)) => return Specified::Unported,
-                _ => None,
-            }
+            inner.ok().map(|depth| format!("add({depth})"))
         }
         Ok(Token::Function(_)) => return Specified::Unported,
         _ => None,
@@ -289,14 +305,6 @@ pub fn math_depth(value: &str) -> Specified {
 /// `font-size-adjust`: `none`, or an optional basis keyword (`ex-height` omitted when
 /// serialized) and a non-negative number or `from-font` (Stylo `FontSizeAdjust`).
 pub fn font_size_adjust(value: &str) -> Specified {
-    let factor = |token: Token<'_>| match token {
-        Token::Number { value, .. } if value >= 0.0 => {
-            Ok(Some(wega_css_calc::dimension(value, "")))
-        }
-        Token::Ident(i) if i.eq_ignore_ascii_case("from-font") => Ok(Some("from-font".into())),
-        Token::Function(_) => Err(()),
-        _ => Ok(None),
-    };
     let mut parser = cssparser::Parser::new(value);
     let Ok(first) = parser.next().cloned() else {
         return Specified::Parsed(None);
@@ -332,10 +340,17 @@ pub fn font_size_adjust(value: &str) -> Specified {
         }
         _ => (String::new(), first.clone()),
     };
-    match factor(token) {
-        Err(()) => Specified::Unported,
-        Ok(f) => Specified::Parsed(f.filter(|_| parser.is_exhausted()).map(|f| prefix + &f)),
-    }
+    let factor = match token {
+        Token::Number { value, .. } if value >= 0.0 => Some(wega_css_calc::dimension(value, "")),
+        Token::Ident(i) if i.eq_ignore_ascii_case("from-font") => Some("from-font".into()),
+        Token::Function(name) => math(&mut parser, &name, ColorMathType::Number).ok(),
+        _ => None,
+    };
+    Specified::Parsed(
+        factor
+            .filter(|_| parser.is_exhausted())
+            .map(|f| prefix + &f),
+    )
 }
 
 /// `font-variant-alternates`: `normal`, or at most one each of `historical-forms` and the

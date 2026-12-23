@@ -226,7 +226,10 @@ fn numbers(p: &mut Parser<'_>, count: usize) -> R<Vec<String>> {
         if i > 0 {
             comma(p)?;
         }
-        out.push(n(number(p)?));
+        out.push(match math(p, CalcKind::Number) {
+            Some(css) => css?,
+            None => n(number(p)?),
+        });
     }
     Ok(out)
 }

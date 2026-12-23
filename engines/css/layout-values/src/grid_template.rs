@@ -168,7 +168,11 @@ fn repeat(args: &[String]) -> R<(String, Repeat)> {
         {
             word.to_ascii_lowercase()
         }
-        Some(Token::Function(_)) => return Err(Fail::Unported),
+        // The range of a math function is not checked at parse time.
+        Some(Token::Function(_)) => match math_function(count, CalcKind::Integer) {
+            Specified::Parsed(Some(css)) => css,
+            _ => return Err(Fail::Invalid),
+        },
         _ => return Err(Fail::Invalid),
     };
     let auto = count.starts_with("auto");

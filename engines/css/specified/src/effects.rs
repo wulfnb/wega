@@ -2,8 +2,16 @@
 //!
 //! Ported from Stylo `values/{specified,generics}/effects.rs` (MPL-2.0), Servo build (no
 //! `url()` filters).
-use super::{Specified, color, components, length_percentage, single_token};
-use cssparser::{Parser, ToCss, Token};
+use super::{CalcKind, Specified, color, components, length_percentage, single_token};
+use cssparser::{ParseError, Parser, ToCss, Token};
+
+/// `value` as a math function of type `kind`.
+fn math(value: &str, kind: CalcKind) -> Option<String> {
+    match super::math_function(value.trim(), kind) {
+        Specified::Parsed(css) => css,
+        Specified::Unported => None,
+    }
+}
 
 /// A component that is a length (`Ok(Some)`), not one (`Ok(None)`), or unported (`Err`).
 fn length(part: &str) -> Result<Option<String>, ()> {
@@ -133,7 +141,8 @@ fn factor(args: &str, clamp: bool) -> Result<Option<String>, ()> {
             };
             Ok(Some(format!("{}%", (v * 100.0).to_css_string())))
         }
-        Some(Token::Function(_)) => Err(()),
+        // A math function is clamped only once computed.
+        Some(Token::Function(_)) => Ok(math(args, CalcKind::NumberPercentage)),
         _ => Ok(None),
     }
 }
@@ -169,7 +178,7 @@ fn filter_function(name: &str, args: &str) -> Result<Option<String>, ()> {
                         ))
                     }
                     Some(Token::Number { value: 0.0, .. }) => Some("0deg".into()),
-                    Some(Token::Function(_)) => return Err(()),
+                    Some(Token::Function(_)) => math(args, CalcKind::Angle),
                     _ => None,
                 }
             }
@@ -215,6 +224,25 @@ pub fn filters(value: &str) -> Specified {
     Specified::Parsed(Some(out.join(" ")))
 }
 
+/// One side of `rect()`: a length or `auto`.
+fn rect_side(p: &mut Parser<'_>) -> Result<String, ParseError<()>> {
+    p.skip_whitespace();
+    let start = p.position();
+    let side = if let Token::Function(_) = p.next()? {
+        p.parse_nested_block(|p| {
+            while p.next().is_ok() {}
+            Ok::<_, ParseError<()>>(())
+        })?;
+        math(p.slice_from(start), CalcKind::Length)
+    } else {
+        match length_percentage(p.slice_from(start), &["auto"], true, false) {
+            Specified::Parsed(side) => side,
+            Specified::Unported => None,
+        }
+    };
+    side.ok_or_else(ParseError::unexpected_token)
+}
+
 /// `clip`: `auto` or `rect()` with four lengths or `auto`, separated by commas or by
 /// spaces, serialized with commas (Stylo `ClipRectOrAuto`, from `values/specified/mod.rs`
 /// and `values/generics/mod.rs`).
@@ -223,36 +251,23 @@ pub fn clip(value: &str) -> Specified {
     let parsed = match parser.next().cloned() {
         Ok(Token::Ident(i)) if i.eq_ignore_ascii_case("auto") => Some("auto".to_owned()),
         Ok(Token::Function(f)) if f.eq_ignore_ascii_case("rect") => {
-            let inner = parser.parse_nested_block(|p| {
-                let start = p.position();
-                while p.next().is_ok() {}
-                Ok::<_, cssparser::ParseError<()>>(p.slice_from(start).to_owned())
-            });
-            let Ok(inner) = inner else {
-                return Specified::Parsed(None);
-            };
-            let commas = inner.contains(',');
-            let args: Vec<String> = if commas {
-                inner.split(',').map(|a| a.trim().to_owned()).collect()
-            } else {
-                components(&inner).unwrap_or_default()
-            };
-            if args.len() != 4
-                || args
-                    .iter()
-                    .any(|a| a.is_empty() || (commas && a.contains(' ')))
-            {
-                return Specified::Parsed(None);
-            }
-            let mut sides = Vec::new();
-            for arg in &args {
-                match length_percentage(arg, &["auto"], true, false) {
-                    Specified::Parsed(Some(v)) => sides.push(v),
-                    Specified::Unported if arg.contains('(') => return Specified::Unported,
-                    _ => return Specified::Parsed(None),
+            let sides = parser.parse_nested_block(|p| {
+                let mut sides = Vec::with_capacity(4);
+                let mut commas = false;
+                for i in 0..4 {
+                    if i == 1 {
+                        commas = p.try_parse(|p| p.expect_comma()).is_ok();
+                    } else if commas && i > 1 {
+                        p.expect_comma()?;
+                    }
+                    sides.push(rect_side(p)?);
                 }
-            }
-            Some(format!("rect({})", sides.join(", ")))
+                p.expect_exhausted()?;
+                Ok::<_, ParseError<()>>(sides)
+            });
+            sides
+                .ok()
+                .map(|sides| format!("rect({})", sides.join(", ")))
         }
         _ => None,
     };
