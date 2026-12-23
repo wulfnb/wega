@@ -75,6 +75,35 @@ impl NodeKey {
     pub const fn as_u64(self) -> u64 {
         self.0
     }
+
+    const BEFORE: u64 = 1 << 62;
+    const AFTER: u64 = 1 << 63;
+
+    /// The key layout gives this element's `::before` box. It names no DOM node: document
+    /// lookups find nothing for it. Documents never allocate keys with the top two bits set.
+    pub const fn before(self) -> Self {
+        Self(self.0 | Self::BEFORE)
+    }
+    /// The key of this element's `::after` box (see [`NodeKey::before`]).
+    pub const fn after(self) -> Self {
+        Self(self.0 | Self::AFTER)
+    }
+    /// `"before"` or `"after"` for the key of a generated box.
+    pub const fn pseudo_element(self) -> Option<&'static str> {
+        match self.0 & (Self::BEFORE | Self::AFTER) {
+            Self::BEFORE => Some("before"),
+            Self::AFTER => Some("after"),
+            _ => None,
+        }
+    }
+    /// The element a generated box belongs to, or the key itself for a DOM node.
+    pub const fn originating(self) -> Self {
+        if self.pseudo_element().is_some() {
+            Self(self.0 & !(Self::BEFORE | Self::AFTER))
+        } else {
+            self
+        }
+    }
 }
 impl std::fmt::Display for NodeKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

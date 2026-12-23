@@ -549,8 +549,19 @@ Progress (2026-11-22):
 - **Done in Phase 3 (2026-11-26):** multi-line `align-content`, `flex-wrap: balance`,
   `wrap-reverse`, and writing-mode-aware flex axes. Block and inline layout still ignore
   vertical writing modes.
+- **Done: `::before` and `::after` (2026-12-23).**
+  - `css/values/content.rs` parses `content` and `quotes`; `style-engine/pseudo.rs` runs the
+    cascade for a pseudo-element; `layout/core/generated.rs` builds its box.
+  - Supported: strings, `attr()`, `var()`, quotes with nesting (also the default marks of `q`),
+    every `display` type, floats and positioning, `getComputedStyle(element, "::before")`.
+  - A generated box has a key derived from its element (`NodeKey::before`/`after`). Hit testing
+    answers with the element; the element's own rectangles do not include the box.
+  - Absolutely positioned children no longer turn an inline parent into a block or split its
+    line, and are now laid out inside inline boxes, against the inline box if it is positioned.
+  - Not yet: `counter()`/`counters()`, images in `content` (both reported as invalid values),
+    `::marker`, and quote marks by language.
 - **Open, from the list above:** tables, grid, float line shortening, inset shadows,
-  `::before`/`::after` content, `filter: blur()`, gradient text, SVG child rects, the
+  `filter: blur()`, gradient text, SVG child rects, the
   Google card width, Verdana fallback width and viewport `overflow:hidden`.
 
 ### Phase 5: Performance

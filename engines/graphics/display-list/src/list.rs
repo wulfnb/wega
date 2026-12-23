@@ -420,7 +420,8 @@ impl DisplayList {
                     }) && kurbo::RoundedRect::from_rect(kr(*rect), *border_radius)
                         .contains(current.inverse() * point)
                     {
-                        hit = Some(*node);
+                        // A generated box is hit as its element.
+                        hit = Some(node.originating());
                     }
                 }
                 _ => {}

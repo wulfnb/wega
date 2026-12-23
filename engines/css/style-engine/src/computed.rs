@@ -1,5 +1,6 @@
 //! Serialization of actual native computed scalars, shared by runtime and cached reads.
 use crate::*;
+use wega_css_parser::css_string;
 use wega_css_values::*;
 pub fn color(value: Color) -> String {
     if value.a == 255 {
@@ -36,6 +37,30 @@ pub fn length(value: Length) -> String {
 }
 pub fn scalar(style: &ComputedStyle, property: &str) -> Option<String> {
     Some(match property {
+        "content" => match &style.content {
+            Content::Normal => "normal".into(),
+            Content::None => "none".into(),
+            Content::Items(items) => items
+                .iter()
+                .map(|item| match item {
+                    ContentItem::Text(text) => css_string(text),
+                    ContentItem::OpenQuote => "open-quote".into(),
+                    ContentItem::CloseQuote => "close-quote".into(),
+                    ContentItem::NoOpenQuote => "no-open-quote".into(),
+                    ContentItem::NoCloseQuote => "no-close-quote".into(),
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        },
+        "quotes" => match &style.quotes {
+            Quotes::Auto => "auto".into(),
+            Quotes::None => "none".into(),
+            Quotes::Pairs(pairs) => pairs
+                .iter()
+                .map(|(open, close)| format!("{} {}", css_string(open), css_string(close)))
+                .collect::<Vec<_>>()
+                .join(" "),
+        },
         "display" => match style.display {
             Display::InlineBlock => "inline-block".into(),
             Display::TableRow => "table-row".into(),

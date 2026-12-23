@@ -1167,9 +1167,10 @@
       .replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())
       .replace(/^css-float$/, "float");
   class CSSStyleDeclaration {
-    constructor(element, computed = false) {
+    constructor(element, computed = false, pseudo = "") {
       this._element = element;
       this._computed = computed;
+      this._pseudo = pseudo;
       return new Proxy(this, {
         get(target, key, receiver) {
           if (key in target || typeof key !== "string")
@@ -1207,6 +1208,7 @@
         this._computed ? "computed" : "inlineProperty",
         this._element._id,
         String(name),
+        this._pseudo,
       );
     }
     setProperty(name, value, priority = "") {
@@ -5284,7 +5286,12 @@ return {
       window.__wegaBrowserFind = { query, index, total: matches.length };
       return true;
     },
-    getComputedStyle: (element) => new CSSStyleDeclaration(element, true),
+    getComputedStyle: (element, pseudo) =>
+      new CSSStyleDeclaration(
+        element,
+        true,
+        /^::?(before|after)$/i.exec(String(pseudo ?? ""))?.[1].toLowerCase() ?? "",
+      ),
     CSS: {
       escape: cssEscape,
       supports: (...args) => {

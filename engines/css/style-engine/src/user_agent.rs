@@ -57,6 +57,8 @@ small { font-size: 0.83em; }
 big { font-size: 1.17em; }
 sub { vertical-align: sub; font-size: 0.83em; }
 sup { vertical-align: super; font-size: 0.83em; }
+q::before { content: open-quote; }
+q::after { content: close-quote; }
 mark { background-color: yellow; color: black; }
 pre, xmp, listing, plaintext { white-space: pre; font-family: monospace; margin: 13px 0; }
 code, kbd, samp, tt { font-family: monospace; }

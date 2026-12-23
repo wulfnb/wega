@@ -28,7 +28,7 @@ fn to_box_set(b: BoxModel) -> BoxSet {
 }
 
 /// Native Engine Backend: Backend selector, NativeDocument, and Wega DOM integration.
-use super::css::{MediaContext, StyleSheet, resolve_computed_style};
+use super::css::{Content, MediaContext, StyleSheet, resolve_computed_style, resolve_pseudo_style};
 use super::display_list::DisplayList;
 use super::layout::{LayoutBox, LayoutContext, build_box_tree, perform_layout};
 use crate::document::WegaDocument;
@@ -599,7 +599,8 @@ impl<D: NativeResources> NativeDocument<D> {
         out: &mut String,
     ) -> Result<(), StyleError> {
         let d = self.doc.borrow();
-        if d.node(key).is_none() {
+        let element = key.originating();
+        if d.node(element).is_none() {
             return Err(StyleError::Stale(key));
         }
         let sheets_ref: Vec<&StyleSheet> = self.author_sheets.iter().collect();
@@ -607,7 +608,7 @@ impl<D: NativeResources> NativeDocument<D> {
             b.style.clone()
         } else {
             let mut ancestors = Vec::new();
-            let mut at = Some(key);
+            let mut at = Some(element);
             while let Some(k) = at {
                 ancestors.push(k);
                 at = d.node(k).and_then(NodeView::parent);
@@ -622,7 +623,25 @@ impl<D: NativeResources> NativeDocument<D> {
                     Some(&self.media_context()),
                 ));
             }
-            parent.unwrap_or_default()
+            let style = parent.unwrap_or_default();
+            match key.pseudo_element() {
+                Some(pseudo) => {
+                    let mut style = resolve_pseudo_style(
+                        &*d,
+                        element,
+                        pseudo,
+                        &style,
+                        &sheets_ref,
+                        Some(&self.media_context()),
+                    );
+                    // `normal` computes to `none` on `::before` and `::after`.
+                    if style.content == Content::Normal {
+                        style.content = Content::None;
+                    }
+                    style
+                }
+                None => style,
+            }
         };
         let used = self.find_box(key);
         let value = match (property, used) {

@@ -30,6 +30,7 @@ pub fn build_box_tree<D: DocumentView>(
     use std::rc::Rc;
     let mut work = vec![(node_key, parent_style.cloned().map(Rc::new), false)];
     let mut built = std::collections::HashMap::new();
+    let mut generated = GeneratedContent::new(doc, author_sheets, media_ctx);
     while let Some((key, parent, exit)) = work.pop() {
         let Some(node) = doc.node(key) else {
             continue;
@@ -53,6 +54,11 @@ pub fn build_box_tree<D: DocumentView>(
             if style.display == Display::None {
                 continue;
             }
+            // Boxes are styled in document order: `::before` on entry, `::after` on exit.
+            let before = generated.boxes(key.before(), &style);
+            if !before.is_empty() {
+                built.insert(key.before(), before);
+            }
             work.push((key, Some(style.clone()), true));
             if !node.element_name().is_some_and(|n| n.local == "svg") {
                 work.extend(
@@ -62,12 +68,14 @@ pub fn build_box_tree<D: DocumentView>(
                 );
             }
         } else {
-            let children: Vec<LayoutBox> = node
-                .children()
+            let style = parent.unwrap();
+            let after = generated.boxes(key.after(), &style);
+            let children: Vec<LayoutBox> = std::iter::once(key.before())
+                .chain(node.children())
                 .filter_map(|child| built.remove(&child))
                 .flatten()
+                .chain(after)
                 .collect();
-            let style = parent.unwrap();
             let style = Rc::try_unwrap(style).unwrap_or_else(|s| (*s).clone());
             if style.display == Display::Contents
                 && node.kind() == NodeKind::Element
@@ -85,6 +93,28 @@ pub fn build_box_tree<D: DocumentView>(
         .and_then(|mut b| (b.len() == 1).then(|| b.remove(0)))
 }
 
+/// The box an element with this `display` generates, if any.
+pub(crate) fn display_box_type(display: Display) -> Option<BoxType> {
+    Some(match display {
+        Display::Block
+        | Display::ListItem
+        | Display::FlowRoot
+        | Display::Contents
+        | Display::TableCaption
+        | Display::TableRowGroup
+        | Display::TableHeaderGroup
+        | Display::TableFooterGroup => BoxType::Block,
+        Display::Inline => BoxType::Inline,
+        Display::InlineBlock => BoxType::InlineBlock,
+        Display::Flex | Display::InlineFlex => BoxType::Flex,
+        Display::Grid | Display::InlineGrid => BoxType::Grid,
+        Display::Table | Display::InlineTable => BoxType::Table,
+        Display::TableRow => BoxType::TableRow,
+        Display::TableCell => BoxType::TableCell,
+        Display::None | Display::TableColumn | Display::TableColumnGroup => return None,
+    })
+}
+
 pub fn build_box_node<D: DocumentView>(
     doc: &D,
     node_key: NodeKey,
@@ -98,24 +128,7 @@ pub fn build_box_node<D: DocumentView>(
                 return None;
             }
 
-            let mut box_type = match style.display {
-                Display::Block
-                | Display::ListItem
-                | Display::FlowRoot
-                | Display::Contents
-                | Display::TableCaption
-                | Display::TableRowGroup
-                | Display::TableHeaderGroup
-                | Display::TableFooterGroup => BoxType::Block,
-                Display::Inline => BoxType::Inline,
-                Display::InlineBlock => BoxType::InlineBlock,
-                Display::Flex | Display::InlineFlex => BoxType::Flex,
-                Display::Grid | Display::InlineGrid => BoxType::Grid,
-                Display::Table | Display::InlineTable => BoxType::Table,
-                Display::TableRow => BoxType::TableRow,
-                Display::TableCell => BoxType::TableCell,
-                Display::None | Display::TableColumn | Display::TableColumnGroup => return None,
-            };
+            let mut box_type = display_box_type(style.display)?;
             // Block-in-inline: an inline that contains block-level boxes is
             // split around them in CSS 2.1 §9.2.1.1. Approximate the split by
             // making the inline itself block-level, so its block children

@@ -279,7 +279,7 @@ fn one_attr(args: &str, attribute: &dyn Fn(&str) -> Option<String>) -> Option<St
 }
 
 /// A CSS string token for `value`.
-fn css_string(value: &str) -> String {
+pub fn css_string(value: &str) -> String {
     let mut s = String::from("\"");
     for c in value.chars() {
         match c {

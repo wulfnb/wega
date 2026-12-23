@@ -2410,6 +2410,11 @@ impl Dom {
             match command {
                 "computed" => {
                     let mut css = String::new();
+                    let key = match text(3) {
+                        "before" => key.before(),
+                        "after" => key.after(),
+                        _ => key,
+                    };
                     native
                         .resolved_value(key, text(2), &mut css)
                         .map_err(|e| format!("{e:?}"))?;

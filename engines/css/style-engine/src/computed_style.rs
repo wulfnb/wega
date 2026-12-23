@@ -27,6 +27,9 @@ pub struct ComputedStyle {
     pub visible: bool,
     pub pointer_events: bool,
     pub cursor: String,
+    pub content: Content,
+    /// Inherited.
+    pub quotes: Quotes,
     pub color: Color,
     pub background_color: Color,
     /// The declared `background-color` when it depends on `currentcolor` (such as
@@ -137,6 +140,8 @@ impl Default for ComputedStyle {
             visible: true,
             pointer_events: true,
             cursor: "auto".into(),
+            content: Content::Normal,
+            quotes: Quotes::Auto,
             color: Color::BLACK,
             background_color: Color::TRANSPARENT,
             background_color_current: None,

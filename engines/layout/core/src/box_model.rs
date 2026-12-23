@@ -167,8 +167,15 @@ impl LayoutBox {
     pub fn is_atomic_inline(&self) -> bool {
         self.box_type == BoxType::InlineBlock || self.inline_level
     }
+    /// Absolutely positioned and fixed boxes take no part in their siblings' flow.
+    pub fn is_out_of_flow(&self) -> bool {
+        self.box_type != BoxType::Text
+            && matches!(self.style.position, Position::Absolute | Position::Fixed)
+    }
+    /// An in-flow (or floating) block-level box.
     pub fn is_block_level(&self) -> bool {
         !self.inline_level
+            && !self.is_out_of_flow()
             && matches!(
                 self.box_type,
                 BoxType::Block

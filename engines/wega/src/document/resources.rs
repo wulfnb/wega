@@ -280,7 +280,7 @@ impl WegaDocument {
                 == Some(url)
         });
         self.background_users
-            .retain(|key, _| self.tree.node(*key).is_some());
+            .retain(|key, _| self.tree.node(key.originating()).is_some());
         let used: HashSet<_> = self
             .image_users
             .values()

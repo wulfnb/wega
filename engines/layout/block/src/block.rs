@@ -244,7 +244,9 @@ pub fn layout_block_or_flow(
     let is_inline_level = |c: &LayoutBox| {
         c.box_type == BoxType::Inline || c.box_type == BoxType::Text || c.is_atomic_inline()
     };
-    let is_ifc = !box_node.children.is_empty() && box_node.children.iter().all(is_inline_level);
+    // Out-of-flow children do not decide the kind of formatting context.
+    let mut in_flow = box_node.children.iter().filter(|c| !c.is_out_of_flow());
+    let is_ifc = in_flow.clone().next().is_some() && in_flow.all(is_inline_level);
 
     let mut content_h = if let Some((iw, ih)) = box_node.replaced_size() {
         if box_node.style.height != Length::Auto {
@@ -266,6 +268,9 @@ pub fn layout_block_or_flow(
             height: 0.0,
         };
         fn prepare_inline(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutContext) {
+            if b.is_out_of_flow() {
+                return;
+            }
             if b.is_atomic_inline() || b.form_state.is_some() || b.replaced_size().is_some() {
                 layout_box(b, cb, positioned, ctx);
             } else {
@@ -423,8 +428,7 @@ pub fn layout_block_or_flow(
             }
         }
         // Blocks grow to contain their floats. Strictly only formatting-context
-        // roots do; this also stands in for clearfix pseudo-elements, which
-        // are not generated yet.
+        // roots do.
         let float_bottom = floats
             .iter()
             .map(|(f, _)| f.bottom())
@@ -583,16 +587,6 @@ pub fn layout_block_or_flow(
             translate_tree(child, dx, dy);
         }
     }
-    let positioned = if this_is_pos {
-        box_node.padding_box()
-    } else {
-        positioned_cb
-    };
-    let content = box_node.content_box();
-    for child in &mut box_node.children {
-        if matches!(child.style.position, Position::Absolute | Position::Fixed) {
-            layout_box(child, content, positioned, ctx);
-        }
-    }
+    layout_positioned_children(box_node, positioned_cb, ctx);
     update_overflow(box_node);
 }

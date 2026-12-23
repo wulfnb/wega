@@ -81,6 +81,8 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::TextAlign(v) => style.text_align = v,
         P::VerticalAlign(v) => style.vertical_align = v,
         P::Cursor(v) => style.cursor = v,
+        P::Content(v) => style.content = v,
+        P::Quotes(v) => style.quotes = v,
         P::FlexDirection(v) => style.flex_direction = v,
         P::JustifyContent(v) => style.justify_content = v,
         P::AlignItems(v) => style.align_items = v,

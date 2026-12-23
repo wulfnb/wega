@@ -1,6 +1,7 @@
 //! Cascade: matching, origin and specificity order, inheritance and `var()` resolution.
 use crate::*;
 use wega_css_parser::*;
+use wega_css_selectors::ComplexSelector;
 use wega_css_values::*;
 use wega_dom::{DocumentView, NodeKey, NodeKind, NodeView};
 
@@ -26,6 +27,38 @@ pub fn resolve_computed_style<D: DocumentView>(
     author_sheets: &[&StyleSheet],
     media_ctx: Option<&MediaContext>,
 ) -> ComputedStyle {
+    cascade(doc, node_key, parent_style, author_sheets, media_ctx, None)
+}
+
+/// Rules of `sheet` that may match an element, from its selector map, in source order.
+pub(crate) fn candidate_rules<'a, 'n>(
+    node: &impl NodeView<'n>,
+    sheet: &'a StyleSheet,
+) -> Vec<&'a Rule> {
+    if !sheet.index.covers(sheet.rules.len()) {
+        return sheet.rules.iter().collect();
+    }
+    let element = node.element_name().map(|n| n.local).unwrap_or_default();
+    let class = node.attr("class").unwrap_or_default();
+    sheet
+        .index
+        .candidates(node.attr("id"), class.split_whitespace(), element)
+        .into_iter()
+        .map(|i| &sheet.rules[i])
+        .collect()
+}
+
+/// The cascade for an element, or for its `pseudo` element with the element's own style as
+/// `parent_style`. Presentational hints, the `style` attribute and size attributes apply
+/// to elements only.
+pub(crate) fn cascade<D: DocumentView>(
+    doc: &D,
+    node_key: NodeKey,
+    parent_style: Option<&ComputedStyle>,
+    author_sheets: &[&StyleSheet],
+    media_ctx: Option<&MediaContext>,
+    pseudo: Option<&str>,
+) -> ComputedStyle {
     let default_ctx = MediaContext::default();
     let m_ctx = media_ctx.unwrap_or(&default_ctx);
     set_viewport(m_ctx.viewport_width, m_ctx.viewport_height);
@@ -37,6 +70,7 @@ pub fn resolve_computed_style<D: DocumentView>(
         visible: p.visible,
         pointer_events: p.pointer_events,
         cursor: p.cursor.clone(),
+        quotes: p.quotes.clone(),
         font_size: p.font_size,
         root_font_size: p.root_font_size,
         line_height: p.line_height,
@@ -57,10 +91,11 @@ pub fn resolve_computed_style<D: DocumentView>(
         return style;
     };
 
-    let is_document_element = node
-        .parent()
-        .and_then(|p| doc.node(p))
-        .is_some_and(|n| n.kind() == NodeKind::Document);
+    let is_document_element = pseudo.is_none()
+        && node
+            .parent()
+            .and_then(|p| doc.node(p))
+            .is_some_and(|n| n.kind() == NodeKind::Document);
     // Registered custom properties (`@property`) start at their initial value:
     // on every element when they do not inherit, otherwise from the root.
     for sheet in author_sheets {
@@ -76,26 +111,18 @@ pub fn resolve_computed_style<D: DocumentView>(
 
     // 1. UA Stylesheet
     let mut order = 0;
-    // Candidate rules for this element from each sheet's selector map, in source order.
-    let element = node.element_name().map(|n| n.local).unwrap_or_default();
-    let (id, class) = (node.attr("id"), node.attr("class").unwrap_or_default());
-    let candidates = |sheet: &StyleSheet| -> Vec<usize> {
-        if sheet.index.covers(sheet.rules.len()) {
-            sheet
-                .index
-                .candidates(id, class.split_whitespace(), element)
-        } else {
-            (0..sheet.rules.len()).collect()
-        }
+    let matches = |selector: &ComplexSelector| match pseudo {
+        Some(name) => selector.matches_pseudo_element(doc, node_key, name),
+        None => selector.matches(doc, node_key),
     };
     let mut rule_id = 0;
     USER_AGENT.with(|ua| {
-        for rule in candidates(ua).into_iter().map(|i| &ua.rules[i]) {
+        for rule in candidate_rules(&node, ua) {
             if !rule.media.iter().all(|group| matches_media(group, m_ctx)) {
                 continue;
             }
             for sel in &rule.selectors {
-                if sel.matches(doc, node_key) {
+                if matches(sel) {
                     let spec = sel.specificity();
                     rule_id += 1;
                     for d in &rule.declarations {
@@ -119,7 +146,12 @@ pub fn resolve_computed_style<D: DocumentView>(
 
     // HTML presentational attributes map to author-level hints with zero
     // specificity that precede every authored rule (HTML §15 Rendering).
-    for (property, value) in presentational_hints(doc, node_key) {
+    let hints = if pseudo.is_none() {
+        presentational_hints(doc, node_key)
+    } else {
+        Vec::new()
+    };
+    for (property, value) in hints {
         rule_id += 1;
         matched.push(MatchedDecl {
             rule: rule_id,
@@ -135,7 +167,7 @@ pub fn resolve_computed_style<D: DocumentView>(
     }
     // 2. Author Stylesheets
     for (sheet_index, sheet) in author_sheets.iter().enumerate() {
-        for rule in candidates(sheet).into_iter().map(|i| &sheet.rules[i]) {
+        for rule in candidate_rules(&node, sheet) {
             let layer = rule.layer.map_or(u32::MAX, |l| {
                 (sheet_index as u32)
                     .saturating_mul(4096)
@@ -145,7 +177,7 @@ pub fn resolve_computed_style<D: DocumentView>(
                 continue;
             }
             for sel in &rule.selectors {
-                if sel.matches(doc, node_key) {
+                if matches(sel) {
                     let spec = sel.specificity();
                     rule_id += 1;
                     for d in &rule.declarations {
@@ -168,7 +200,7 @@ pub fn resolve_computed_style<D: DocumentView>(
     }
 
     // 3. Inline style attribute
-    if let Some(inline_css) = node.attr("style") {
+    if let Some(inline_css) = node.attr("style").filter(|_| pseudo.is_none()) {
         rule_id += 1;
         for d in parse_declarations(inline_css) {
             matched.push(MatchedDecl {
@@ -314,6 +346,7 @@ pub fn resolve_computed_style<D: DocumentView>(
                 | "visibility"
                 | "pointer-events"
                 | "cursor"
+                | "quotes"
                 | "font-size"
                 | "font-family"
                 | "font-weight"
@@ -359,7 +392,12 @@ pub fn resolve_computed_style<D: DocumentView>(
         } else if decl.property == "color" && value.eq_ignore_ascii_case("currentcolor") {
             style.color = parent_style.map(|p| p.color).unwrap_or(Color::BLACK);
         } else {
-            let resolved = resolve_current_color(value, style.color);
+            // Strings may contain the word `currentcolor`.
+            let resolved = if matches!(decl.property.as_str(), "content" | "quotes") {
+                value.to_owned()
+            } else {
+                resolve_current_color(value, style.color)
+            };
             apply_declaration(&mut style, &decl.property, &resolved);
             if matches!(decl.property.as_str(), "background-color" | "background") {
                 style.background_color_current = (resolved != value).then(|| value.to_owned());
@@ -402,6 +440,9 @@ pub fn resolve_computed_style<D: DocumentView>(
             .mask_position
             .unwrap_or((Length::Percent(0.0), Length::Percent(0.0)));
         style.background_repeat = style.mask_repeat.unwrap_or((true, true));
+    }
+    if pseudo.is_some() {
+        return style;
     }
     if let Some(el_name) = node.element_name() {
         let tag = el_name.local;
@@ -456,7 +497,7 @@ pub(crate) fn copy_property(target: &mut ComputedStyle, source: &ComputedStyle, 
     "width"=>width,"height"=>height,"min-width"=>min_width,"max-width"=>max_width,"min-height"=>min_height,"max-height"=>max_height,
     "margin"=>margin,"padding"=>padding,"border"=>borders,"font-size"=>font_size,"font-family"=>font_family,
     "font-weight"=>font_weight,"font-style"=>font_italic,"white-space"=>white_space,"text-align"=>text_align,
-    "opacity"=>opacity,"visibility"=>visible,"pointer-events"=>pointer_events,"cursor"=>cursor,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
+    "opacity"=>opacity,"visibility"=>visible,"pointer-events"=>pointer_events,"cursor"=>cursor,"content"=>content,"quotes"=>quotes,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
     "transform"=>transform,"box-shadow"=>box_shadow,"border-radius"=>border_radii,
     "overflow-x"=>overflow_x,"overflow-y"=>overflow_y,"flex-direction"=>flex_direction,
     "flex-grow"=>flex_grow,"flex-shrink"=>flex_shrink,"flex-basis"=>flex_basis,"align-items"=>align_items,"justify-content"=>justify_content,"align-content"=>align_content,"writing-mode"=>writing_mode,"direction"=>direction_rtl,"object-fit"=>object_fit,"object-position"=>object_position,"vertical-align"=>vertical_align }

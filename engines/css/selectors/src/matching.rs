@@ -407,6 +407,31 @@ pub(crate) fn has_relative<D: DocumentView>(
 }
 
 impl ComplexSelector {
+    /// The pseudo-element this selector's subject is, when it ends in one.
+    pub fn pseudo_element(&self) -> Option<&str> {
+        match self.items.last()?.0.components.last()? {
+            SimpleSelector::PseudoElement(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether this selects the pseudo-element `name` (lowercase) of the element `node_key`.
+    pub fn matches_pseudo_element<D: DocumentView>(
+        &self,
+        doc: &D,
+        node_key: NodeKey,
+        name: &str,
+    ) -> bool {
+        if self.pseudo_element() != Some(name) {
+            return false;
+        }
+        let mut originating = self.clone();
+        if let Some((subject, _)) = originating.items.last_mut() {
+            subject.components.pop();
+        }
+        originating.matches(doc, node_key)
+    }
+
     pub fn specificity(&self) -> (usize, usize, usize) {
         let mut total = (0, 0, 0);
         for (compound, _) in &self.items {

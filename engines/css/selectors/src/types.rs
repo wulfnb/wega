@@ -45,7 +45,8 @@ pub enum SimpleSelector {
     PlaceholderShown,
     /// A pseudo-class that is valid but never matches here (`:visited`).
     Never,
-    /// A pseudo-element (`::before`); never matches the originating element.
+    /// A pseudo-element (`::before`); never matches the originating element
+    /// (see `ComplexSelector::matches_pseudo_element`).
     PseudoElement(String),
 }
 

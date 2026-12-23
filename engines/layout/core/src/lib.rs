@@ -15,10 +15,12 @@ mod box_model;
 mod box_tree;
 mod context;
 pub mod controls;
+mod generated;
 mod geometry;
 pub mod resources;
 
 pub use box_model::*;
 pub use box_tree::*;
 pub use context::*;
+use generated::*;
 pub use geometry::*;

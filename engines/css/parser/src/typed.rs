@@ -79,6 +79,9 @@ pub enum PropertyDeclaration {
     TextAlign(TextAlign),
     VerticalAlign(VerticalAlign),
     Cursor(String),
+    // Generated content.
+    Content(Content),
+    Quotes(Quotes),
     // Flex and grid.
     FlexDirection(FlexDirection),
     JustifyContent(JustifyContent),
@@ -487,6 +490,8 @@ impl PropertyDeclaration {
             "transform-origin" => origin(value).map(P::TransformOrigin),
             "object-fit" => ObjectFit::parse(value).map(P::ObjectFit),
             "object-position" => origin(value).map(P::ObjectPosition),
+            "content" => Content::parse(value).map(P::Content),
+            "quotes" => Quotes::parse(value).map(P::Quotes),
             // Inset-only shadows parse to `None` (not painted yet) and still override.
             "box-shadow" => Some(P::BoxShadow(BoxShadow::parse(value).map(Box::new))),
             "background-image" if !valid_background_image(value) => return Parsed::Invalid,
