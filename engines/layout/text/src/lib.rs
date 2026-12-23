@@ -2,6 +2,8 @@
 //! line breaking; neither Blitz styles nor Blitz layout are consulted here.
 #![forbid(unsafe_code)]
 mod floats;
+mod fonts;
+pub use fonts::{font_context, font_scale, normal_line_height};
 
 pub use floats::*;
 use parley::{FontContext, LayoutContext, PositionedLayoutItem, TextStyle};
@@ -79,7 +81,7 @@ pub(crate) fn text_style(
     style: &ComputedStyle,
     node: Option<NodeKey>,
     alpha: f32,
-) -> TextStyle<'_, '_, TextBrush> {
+) -> TextStyle<'static, 'static, TextBrush> {
     let (collapse, wrap) = match style.white_space {
         WhiteSpace::Normal => (
             parley::WhiteSpaceCollapse::Collapse,
@@ -113,14 +115,16 @@ pub(crate) fn text_style(
         0
     };
     TextStyle {
-        font_family: parley::FontFamily::from(style.font_family.as_str()),
-        font_size: style.font_size as f32,
+        font_family: fonts::family_list(&style.font_family),
+        font_size: (style.font_size * style.font_scale) as f32,
         font_weight: parley::FontWeight::new(style.font_weight),
         font_style: if style.font_italic {
             parley::FontStyle::Italic
         } else {
             parley::FontStyle::Normal
         },
+        letter_spacing: style.letter_spacing as f32,
+        word_spacing: style.word_spacing as f32,
         line_height: parley::LineHeight::Absolute(style.line_height as f32),
         white_space_collapse: collapse,
         text_wrap_mode: wrap,
@@ -175,42 +179,17 @@ pub(crate) fn append_inline(
     if b.box_type != BoxType::Text
         && matches!(b.style.position, Position::Absolute | Position::Fixed)
     {
+        // It takes up no space, but its static position is here.
+        push_marker(builder, b, parley::InlineBoxKind::OutOfFlow);
         return;
     }
     if b.is_floating() {
-        push_marker(builder, b);
+        push_marker(builder, b, parley::InlineBoxKind::CustomOutOfFlow);
         return;
     }
     if b.is_atomic_inline() || b.form_state.is_some() || b.image.is_some() || b.svg.is_some() {
         let id = b.inline_id();
-        let vertical_align = match b.style.vertical_align {
-            crate::VerticalAlign::Baseline => parley::VerticalAlign::default(),
-            crate::VerticalAlign::Middle => parley::VerticalAlign::MIDDLE,
-            crate::VerticalAlign::Top => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::Baseline,
-                parley::BaselineShift::Top,
-            ),
-            crate::VerticalAlign::Bottom => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::Baseline,
-                parley::BaselineShift::Bottom,
-            ),
-            crate::VerticalAlign::TextTop => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::TextTop,
-                parley::BaselineShift::Length(0.0),
-            ),
-            crate::VerticalAlign::TextBottom => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::TextBottom,
-                parley::BaselineShift::Length(0.0),
-            ),
-            crate::VerticalAlign::Sub => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::Baseline,
-                parley::BaselineShift::Sub,
-            ),
-            crate::VerticalAlign::Super => parley::VerticalAlign::new(
-                parley::AlignmentBaseline::Baseline,
-                parley::BaselineShift::Super,
-            ),
-        };
+        let vertical_align = vertical_align(&b.style);
         builder.push_inline_box(parley::InlineBox {
             id,
             index: 0,
@@ -244,6 +223,9 @@ pub(crate) fn append_inline(
     // A <br> is a forced break even under normal whitespace collapsing.
     if b.text_content.as_deref() == Some("\n") && b.box_type != BoxType::Text {
         style.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+    }
+    if b.box_type == BoxType::Inline {
+        style.vertical_align = vertical_align(&b.style);
     }
     builder.push_style_span(style);
     // Horizontal margin, border and padding of an inline element occupy line
@@ -287,7 +269,7 @@ pub(crate) fn append_inline(
     }
     if b.box_type == BoxType::Inline && b.text_content.is_some() && b.style.clear != (false, false)
     {
-        push_marker(builder, b);
+        push_marker(builder, b, parley::InlineBoxKind::CustomOutOfFlow);
     }
     for child in &b.children {
         append_inline(builder, child, owner, alpha);
@@ -295,14 +277,37 @@ pub(crate) fn append_inline(
     spacer(builder, edges.1);
     builder.pop_style_span();
 }
-/// Mark the place of a float, or of a `<br>` with `clear`, without taking up space.
-fn push_marker(builder: &mut parley::TreeBuilder<'_, TextBrush>, b: &LayoutBox) {
+fn vertical_align(style: &ComputedStyle) -> parley::VerticalAlign {
+    use crate::VerticalAlign as V;
+    match style.vertical_align {
+        V::Baseline => parley::VerticalAlign::BASELINE,
+        V::Middle => parley::VerticalAlign::MIDDLE,
+        V::Top => parley::VerticalAlign::TOP,
+        V::Bottom => parley::VerticalAlign::BOTTOM,
+        V::TextTop => parley::VerticalAlign::TEXT_TOP,
+        V::TextBottom => parley::VerticalAlign::TEXT_BOTTOM,
+        V::Sub => parley::VerticalAlign::SUB,
+        V::Super => parley::VerticalAlign::SUPER,
+        V::Length(l) => {
+            let raised = l.resolve(style.line_height, style.font_size, style.root_font_size);
+            parley::VerticalAlign::length(raised as f32)
+        }
+    }
+}
+
+/// Mark the place of a float, an out-of-flow box, or a `<br>` with `clear`, without taking up
+/// space.
+fn push_marker(
+    builder: &mut parley::TreeBuilder<'_, TextBrush>,
+    b: &LayoutBox,
+    kind: parley::InlineBoxKind,
+) {
     builder.push_inline_box(parley::InlineBox {
         id: b.node.map(|k| k.as_u64()).unwrap_or(0),
         index: 0,
         width: 0.0,
         height: 0.0,
-        kind: parley::InlineBoxKind::CustomOutOfFlow,
+        kind,
         baseline: None,
         vertical_align: parley::VerticalAlign::default(),
     });
@@ -334,6 +339,55 @@ pub fn shape_inline_with_style(
 ) -> Vec<LineBox> {
     shape_inline_beside_floats(children, width, align, style, None).lines
 }
+/// Longer paragraphs are not balanced: the effect is lost and the search costs time.
+const MAX_BALANCED_LINES: usize = 10;
+
+/// Break all lines at `width` or, balanced, at the least width that needs no more lines.
+fn break_lines(
+    shaped: &mut parley::Layout<TextBrush>,
+    width: f32,
+    align: TextAlign,
+    balance: bool,
+) {
+    shaped.break_all_lines(Some(width));
+    let count = shaped.len();
+    if !balance || !(2..=MAX_BALANCED_LINES).contains(&count) {
+        return;
+    }
+    let (mut low, mut high) = (0.0, width);
+    while high - low > 1.0 {
+        let middle = (low + high) / 2.0;
+        shaped.break_all_lines(Some(middle));
+        // A word wider than the line overflows it without adding a line.
+        if shaped.len() > count || shaped.width() > middle {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let inset = match align {
+        TextAlign::Left | TextAlign::Justify => 0.0,
+        TextAlign::Center => (width - high) / 2.0,
+        TextAlign::Right => width - high,
+    };
+    let mut lines = shaped.break_lines();
+    lines.state_mut().set_layout_max_advance(width);
+    loop {
+        lines.state_mut().set_line_x(inset);
+        lines.state_mut().set_line_max_advance(high);
+        match lines.break_next() {
+            Some(parley::YieldData::InlineBoxBreak(at)) => {
+                // A float that was placed elsewhere.
+                let state = lines.state_mut();
+                state.append_inline_box_to_line(at.advance, 0.0, 0.0);
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    lines.finish();
+}
+
 /// Shape and break `children` into lines, beside the floats of `area`.
 pub fn shape_inline_beside_floats(
     children: &[LayoutBox],
@@ -353,9 +407,8 @@ pub fn shape_inline_beside_floats(
         // image-only lines. A library default gives different descent metrics.
         let mut root = TextStyle::<TextBrush>::default();
         if let Some(s) = style {
-            root.font_family =
-                parley::FontFamily::Source(std::borrow::Cow::Owned(s.font_family.clone()));
-            root.font_size = s.font_size as f32;
+            root.font_family = fonts::family_list(&s.font_family);
+            root.font_size = (s.font_size * s.font_scale) as f32;
             root.font_weight = parley::FontWeight::new(s.font_weight);
             root.font_style = if s.font_italic {
                 parley::FontStyle::Italic
@@ -372,6 +425,7 @@ pub fn shape_inline_beside_floats(
         let (mut shaped, text) = builder.build();
         fn has_atomic(b: &LayoutBox) -> bool {
             !b.is_floating()
+                && !b.is_out_of_flow()
                 && (b.is_atomic_inline()
                     || b.form_state.is_some()
                     || b.image.is_some()
@@ -398,7 +452,12 @@ pub fn shape_inline_beside_floats(
                 let strut = f64::from(root_line_height);
                 height = break_beside_floats(shaped.break_lines(), area, strut, &mut placed);
             }
-            None => shaped.break_all_lines(Some((width.max(0.0) + 0.5) as f32)),
+            None => break_lines(
+                &mut shaped,
+                (width.max(0.0) + 0.5) as f32,
+                align,
+                style.is_some_and(|s| s.text_balance),
+            ),
         }
         shaped.align(
             match align {
@@ -409,6 +468,7 @@ pub fn shape_inline_beside_floats(
             },
             parley::AlignmentOptions::default(),
         );
+        let mut static_points = std::collections::HashMap::new();
         let mut lines: Vec<LineBox> = shaped
             .lines()
             .map(|line| {
@@ -421,6 +481,11 @@ pub fn shape_inline_beside_floats(
                             let run = glyph_run.run();
                             let brush = &glyph_run.style().brush;
                             let synthesis = run.synthesis();
+                            let metrics = run.font_metrics();
+                            // Rounded as in Chrome.
+                            let ascent = metrics.ascent.round();
+                            let top = glyph_run.baseline() - ascent - m.block_min_coord;
+                            let content_height = ascent + metrics.descent.round();
                             runs.push(GlyphRun {
                                 node: brush.node,
                                 rect: Rect {
@@ -429,6 +494,7 @@ pub fn shape_inline_beside_floats(
                                     width: glyph_run.advance() as f64,
                                     height: m.line_height as f64,
                                 },
+                                content_area: (top as f64, content_height as f64),
                                 font: run.font().clone(),
                                 font_size: run.font_size(),
                                 coords: run
@@ -458,6 +524,19 @@ pub fn shape_inline_beside_floats(
                         }
                         PositionedLayoutItem::InlineBox(ibox)
                             if ibox.kind == parley::InlineBoxKind::CustomOutOfFlow => {}
+                        PositionedLayoutItem::InlineBox(ibox)
+                            if ibox.kind == parley::InlineBoxKind::OutOfFlow =>
+                        {
+                            static_points.insert(
+                                ibox.id,
+                                StaticPoint {
+                                    x: ibox.x as f64,
+                                    line_start: (m.inline_min_coord + m.offset) as f64,
+                                    top: m.block_min_coord as f64,
+                                    bottom: (m.block_min_coord + m.line_height) as f64,
+                                },
+                            );
+                        }
                         PositionedLayoutItem::InlineBox(ibox) => {
                             inline_boxes.push(PositionedInlineBox {
                                 id: ibox.id,
@@ -503,45 +582,9 @@ pub fn shape_inline_beside_floats(
             lines,
             height,
             placed,
+            static_points,
         }
     });
     SHAPING_NANOS.with(|n| n.set(n.get() + start.elapsed().as_nanos()));
     result
-}
-
-/// Construct only the supplied broker fonts; system discovery is used solely
-/// when the embedding browser explicitly supplies no broker font source.
-pub fn font_context(source: Option<&[Vec<u8>]>) -> FontContext {
-    if let Some(bytes) = source {
-        use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
-        let mut fonts = FontContext {
-            collection: Collection::new(CollectionOptions {
-                shared: false,
-                system_fonts: false,
-            }),
-            source_cache: SourceCache::new_shared(),
-        };
-        for (index, font) in bytes.iter().enumerate() {
-            let registered = fonts
-                .collection
-                .register_fonts(Blob::new(std::sync::Arc::new(font.clone()) as _), None);
-            let ids: Vec<_> = registered.iter().map(|(id, _)| *id).collect();
-            let generic = match index {
-                0 => GenericFamily::SansSerif,
-                1 => GenericFamily::Serif,
-                _ => GenericFamily::Monospace,
-            };
-            fonts
-                .collection
-                .append_generic_families(generic, ids.iter().copied());
-            if index == 0 {
-                fonts
-                    .collection
-                    .append_generic_families(GenericFamily::SystemUi, ids.iter().copied());
-            }
-        }
-        fonts
-    } else {
-        FontContext::new()
-    }
 }

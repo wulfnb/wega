@@ -40,18 +40,18 @@ input[type="hidden" i] { display: none; }
 textarea { white-space: pre-wrap; width: 180px; height: 32px; }
 iframe { border: 2px inset #767676; width: 300px; height: 150px; }
 dialog[open] { position: absolute; left: 0; right: 0; margin: auto; border: 1.5px solid black; padding: 1em; background-color: white; color: black; width: fit-content; }
-hr { margin: 8px 0; border: 1px inset #9a9a9a; height: 0; }
-fieldset { margin: 0 2px; padding: 6px 12px 10px; border: 2px groove #c0c0c0; }
-h1 { margin: 21.44px 0; font-size: 32px; font-weight: bold; }
-h2 { margin: 19.92px 0; font-size: 24px; font-weight: bold; }
-h3 { margin: 18.72px 0; font-size: 18.72px; font-weight: bold; }
-h4 { margin: 21.28px 0; font-weight: bold; }
-h5 { margin: 22.18px 0; font-size: 13.28px; font-weight: bold; }
-h6 { margin: 24.97px 0; font-size: 10.72px; font-weight: bold; }
-p, blockquote, figure, dl { margin: 16px 0; }
+hr { margin: 0.5em 0; border: 1px inset #9a9a9a; height: 0; }
+fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0c0c0; }
+h1 { margin: 0.67em 0; font-size: 2em; font-weight: bold; }
+h2 { margin: 0.83em 0; font-size: 1.5em; font-weight: bold; }
+h3 { margin: 1em 0; font-size: 1.17em; font-weight: bold; }
+h4 { margin: 1.33em 0; font-weight: bold; }
+h5 { margin: 1.67em 0; font-size: 0.83em; font-weight: bold; }
+h6 { margin: 2.33em 0; font-size: 0.67em; font-weight: bold; }
+p, blockquote, figure, dl { margin: 1em 0; }
 blockquote, figure { margin-left: 40px; margin-right: 40px; }
 dd { margin-left: 40px; }
-ul, ol, menu, dir { margin: 16px 0; padding-left: 40px; }
+ul, ol, menu, dir { margin: 1em 0; padding-left: 40px; }
 ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0; }
 b, strong, dt { font-weight: bold; }
 i, em, cite, var, dfn, address { font-style: italic; }

@@ -8,6 +8,7 @@ publish = false
 description = "CSS cascade, user-agent sheet, presentational hints and computed styles"
 
 [dependencies]
+kurbo = "=0.13.1"
 wega-css-values = { path = "../../css/values" }
 wega-css-selectors = { path = "../../css/selectors" }
 wega-css-parser = { path = "../../css/parser" }

@@ -7,5 +7,7 @@ use wega_layout_core::*;
 use wega_layout_inline::*;
 
 mod flex;
+mod lines;
 
 pub use flex::*;
+use lines::*;

@@ -5,13 +5,66 @@ use crate::*;
 struct FlexLine {
     items: Vec<usize>,
     available: f64,
-    occupied: f64,
     /// Main-axis offset of the first item and the extra space between items
     /// (`justify-content`).
     offset: f64,
     extra: f64,
     /// The line's cross size, after `align-content: stretch`.
     cross: f64,
+    /// The size of each `auto` margin along the main axis.
+    auto_margin: f64,
+    /// The shared baseline of its baseline-aligned items, from the cross-start edge.
+    ascent: f64,
+}
+
+/// How many margins of an item along one axis are `auto`.
+fn auto_margins(c: &LayoutBox, horizontal: bool) -> usize {
+    let m = &c.style.margin;
+    let sides = if horizontal {
+        [m.left, m.right]
+    } else {
+        [m.top, m.bottom]
+    };
+    sides.iter().filter(|l| **l == Length::Auto).count()
+}
+
+/// The border box width of an item of automatic width in a row, as wide as its contents.
+fn max_content_width(c: &LayoutBox, available: f64, ctx: &LayoutContext) -> Option<f64> {
+    if c.style.width != Length::Auto || c.replaced_size().is_some() {
+        return None;
+    }
+    let content = width_of_content(c, available).unwrap_or_else(|| intrinsic_width(c, false));
+    Some(content + horizontal_frame(c, available, ctx))
+}
+
+fn horizontal_frame(c: &LayoutBox, available: f64, ctx: &LayoutContext) -> f64 {
+    let s = &c.style;
+    let padding = resolve_insets(&s.padding, available, s.font_size, ctx.font_size_root);
+    padding.left + padding.right + s.borders.left.width + s.borders.right.width
+}
+
+/// The border box width of an item in a column that does not stretch: it fits the contents
+/// (CSS Flexbox 1 §9.4). `None` leaves it to the block layout of the item.
+fn column_item_width(
+    c: &LayoutBox,
+    align_items: AlignItems,
+    available: f64,
+    ctx: &LayoutContext,
+) -> Option<f64> {
+    let s = &c.style;
+    let align = s.align_self.unwrap_or(align_items);
+    let stretches = align == AlignItems::Stretch && auto_margins(c, true) == 0;
+    if s.width != Length::Auto || c.replaced_size().is_some() || stretches {
+        return None;
+    }
+    let margin = resolve_insets(&s.margin, available, s.font_size, ctx.font_size_root);
+    let frame = horizontal_frame(c, available, ctx);
+    let room = (available - margin.left - margin.right - frame).max(0.0);
+    let content = width_of_content(c, room).unwrap_or_else(|| {
+        let fit = intrinsic_width(c, false).min(room);
+        fit.max(intrinsic_width(c, true))
+    });
+    Some(content + frame)
 }
 
 pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutContext) {
@@ -42,13 +95,19 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     } else {
         block_reversed
     };
+    let direction_reversed = matches!(
+        b.style.flex_direction,
+        FlexDirection::RowReverse | FlexDirection::ColumnReverse
+    );
+    let justify = b.style.justify_content;
+    let justify = justify.along(row_like, direction_reversed, rtl);
     // Cross-start is at the physical right or bottom; `wrap-reverse` swaps the cross edges.
     let cross_reversed = if row_like {
         block_reversed
     } else {
         inline_reversed
     } != b.style.flex_wrap_reverse;
-    let definite_height = b.style.height != Length::Auto;
+    let definite_height = has_definite_height(b);
     // In a vertical writing mode the width is the block size: when it is `auto` it fits the
     // content, so the cross size of a vertical main axis is not known until lines are laid
     // out (CSS Writing Modes 4 §7.3).
@@ -70,7 +129,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     } else {
         (row_gap, column_gap)
     };
-    let positioned = if b.style.position != Position::Static {
+    let positioned = if b.style.contains_positioned() {
         b.padding_box()
     } else {
         positioned
@@ -79,27 +138,14 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     let mut outers: Vec<(usize, f64)> = Vec::new();
     for (i, c) in b.children.iter_mut().enumerate() {
         if matches!(c.style.position, Position::Absolute | Position::Fixed) {
-            layout_box(c, inner, positioned, ctx);
             continue;
         }
-        let natural = if is_row && c.style.width == Length::Auto {
-            let padding = resolve_insets(
-                &c.style.padding,
-                inner.width,
-                c.style.font_size,
-                ctx.font_size_root,
-            );
-            Some(
-                intrinsic_width(c, false)
-                    + padding.left
-                    + padding.right
-                    + c.style.borders.left.width
-                    + c.style.borders.right.width,
-            )
+        let natural = if is_row {
+            max_content_width(c, inner.width, ctx)
         } else {
-            None
+            column_item_width(c, b.style.align_items, inner.width, ctx)
         };
-        forced_size(c, inner, positioned, ctx, natural, None);
+        with_indefinite_contents(c, |c| forced_size(c, inner, positioned, ctx, natural, None));
         // Percentage bases resolve to content when the container main size
         // is indefinite (including 0% from flex:1). Resolving against zero
         // collapses nested auto-height columns and overlaps following content.
@@ -176,9 +222,16 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         let available = if main_available.is_finite() {
             main_available
         } else {
-            line.iter().map(|i| bases[*i]).sum::<f64>()
+            // The content height within `min-height` and `max-height`.
+            let hypothetical = |i: &usize| {
+                let c = &b.children[*i];
+                let limit = |min| border_main_limit(c, 0.0, is_row, min, ctx);
+                bases[*i].min(limit(false)).max(limit(true))
+            };
+            let content = line.iter().map(hypothetical).sum::<f64>()
                 + margin_sum
-                + main_gap * (line.len() - 1) as f64
+                + main_gap * (line.len() - 1) as f64;
+            constrained_height(b, content, cb, ctx)
         };
         let target_space = (available - margin_sum - main_gap * (line.len() - 1) as f64).max(0.0);
         let growing = target_space > line.iter().map(|i| bases[*i]).sum::<f64>();
@@ -238,14 +291,26 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         let occupied = line.iter().map(|i| sizes[*i]).sum::<f64>()
             + margin_sum
             + main_gap * (line.len() - 1) as f64;
-        let free = (available - occupied).max(0.0);
+        // Auto margins take the free space before `justify-content` does (§8.1).
+        let free = available - occupied;
+        let autos: usize = line
+            .iter()
+            .map(|i| auto_margins(&b.children[*i], is_row))
+            .sum();
+        let auto_margin = if autos > 0 {
+            free.max(0.0) / autos as f64
+        } else {
+            0.0
+        };
         let n = line.len() as f64;
-        let (offset, extra) = match b.style.justify_content {
+        let free = if autos > 0 { free.min(0.0) } else { free };
+        let room = free.max(0.0);
+        let (offset, extra) = match justify {
             JustifyContent::FlexEnd => (free, 0.0),
             JustifyContent::Center => (free / 2.0, 0.0),
-            JustifyContent::SpaceBetween if n > 1.0 => (0.0, free / (n - 1.0)),
-            JustifyContent::SpaceAround => (free / (2.0 * n), free / n),
-            JustifyContent::SpaceEvenly => (free / (n + 1.0), free / (n + 1.0)),
+            JustifyContent::SpaceBetween if n > 1.0 => (0.0, room / (n - 1.0)),
+            JustifyContent::SpaceAround => (room / (2.0 * n), room / n),
+            JustifyContent::SpaceEvenly => (room / (n + 1.0), room / (n + 1.0)),
             _ => (0.0, 0.0),
         };
         // A single-line container's line is as large as the container's cross size.
@@ -260,29 +325,43 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         } else {
             0.0
         };
+        // Baseline-aligned items share a baseline, which can make the line taller (§9.4).
+        let (mut ascent, mut descent) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         for i in &line {
             let c = &mut b.children[*i];
-            forced_size(
-                c,
-                inner,
-                positioned,
-                ctx,
-                if is_row { Some(sizes[*i]) } else { None },
-                if is_row { None } else { Some(sizes[*i]) },
-            );
+            if is_row {
+                let width = Some(sizes[*i]);
+                with_indefinite_contents(c, |c| {
+                    forced_size(c, inner, positioned, ctx, width, None)
+                });
+            } else {
+                let width = column_item_width(c, b.style.align_items, inner.width, ctx);
+                forced_size(c, inner, positioned, ctx, width, Some(sizes[*i]));
+            }
             cross = cross.max(if is_row {
                 c.border_box.height + c.margin.top + c.margin.bottom
             } else {
                 c.border_box.width + c.margin.left + c.margin.right
             });
+            let align = c.style.align_self.unwrap_or(b.style.align_items);
+            if is_row && align == AlignItems::Baseline {
+                let above = baseline_offset(c);
+                ascent = ascent.max(above);
+                descent = descent.max(c.border_box.height + c.margin.top + c.margin.bottom - above);
+            }
+        }
+        cross = cross.max(ascent + descent);
+        if is_row && !definite_height && !b.style.flex_wrap {
+            cross = constrained_height(b, cross, cb, ctx);
         }
         lines.push(FlexLine {
             items: line,
             available,
-            occupied,
             offset,
             extra,
             cross,
+            auto_margin,
+            ascent,
         });
     }
 
@@ -292,7 +371,13 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     let lines_cross: f64 =
         lines.iter().map(|l| l.cross).sum::<f64>() + cross_gap * (n - 1.0).max(0.0);
     let definite_cross = if is_row {
-        definite_height.then_some(inner.height)
+        // A `min-height` or `max-height` can leave free space, too.
+        let height = if definite_height {
+            inner.height
+        } else {
+            constrained_height(b, lines_cross, cb, ctx)
+        };
+        Some(height)
     } else {
         (!content_width).then_some(inner.width)
     };
@@ -342,12 +427,14 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         };
         for i in line.items {
             let c = &mut b.children[i];
+            let align = c.style.align_self.unwrap_or(b.style.align_items);
+            let cross_autos = auto_margins(c, !is_row);
             let auto_cross = if is_row {
                 c.style.height == Length::Auto
             } else {
-                c.style.width == Length::Auto
+                c.style.width == Length::Auto && c.style.width_of_content.is_none()
             };
-            if b.style.align_items == AlignItems::Stretch && auto_cross {
+            if align == AlignItems::Stretch && auto_cross && cross_autos == 0 {
                 let size = if is_row {
                     (cross - c.margin.top - c.margin.bottom).max(0.0)
                 } else {
@@ -362,11 +449,27 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
                     if is_row { Some(size) } else { Some(sizes[i]) },
                 );
             }
-            let (before, after) = if is_row {
-                (c.margin.left, c.margin.right)
-            } else {
-                (c.margin.top, c.margin.bottom)
+            let given = |l: Length| {
+                if l == Length::Auto {
+                    line.auto_margin
+                } else {
+                    0.0
+                }
             };
+            let margin = &c.style.margin;
+            let (before, after) = if is_row {
+                (
+                    c.margin.left + given(margin.left),
+                    c.margin.right + given(margin.right),
+                )
+            } else {
+                (
+                    c.margin.top + given(margin.top),
+                    c.margin.bottom + given(margin.bottom),
+                )
+            };
+            // Whether the margin at the physical left or top across the line is `auto`.
+            let cross_first = if is_row { margin.top } else { margin.left } == Length::Auto;
             // Margins on the cross-start and cross-end sides.
             let (mut cross_before, mut cross_after) = if is_row {
                 (c.margin.top, c.margin.bottom)
@@ -381,13 +484,25 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             } else {
                 c.border_box.width
             };
-            let extra_cross = (cross - cross_size - cross_before - cross_after).max(0.0);
+            let extra_cross = cross - cross_size - cross_before - cross_after;
+            let auto_before = if cross_reversed {
+                cross_autos == 2 || !cross_first
+            } else {
+                cross_first
+            };
             // Distance from the container's cross-start edge to the item's cross-start edge.
             let logical = cross_cursor
                 + cross_before
-                + match b.style.align_items {
+                + match align {
+                    _ if cross_autos > 0 && auto_before => {
+                        extra_cross.max(0.0) / cross_autos as f64
+                    }
+                    _ if cross_autos > 0 => 0.0,
                     AlignItems::Center => extra_cross / 2.0,
                     AlignItems::FlexEnd => extra_cross,
+                    AlignItems::Baseline if is_row && !cross_reversed => {
+                        line.ascent - baseline_offset(c)
+                    }
                     _ => 0.0,
                 };
             let cross_pos = if cross_reversed {
@@ -406,7 +521,9 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             } else {
                 (cross_pos, main)
             };
-            translate_tree(c, x - c.border_box.x, y - c.border_box.y);
+            // A relatively positioned item keeps its offset from there.
+            let (from_x, from_y) = (inner.x + c.margin.left, inner.y + c.margin.top);
+            translate_tree(c, x - from_x, y - from_y);
             if reverse {
                 cursor -= before + main_gap + line.extra;
             } else {
@@ -414,10 +531,11 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             }
         }
         cross_cursor += cross + cross_gap + between;
-        total_main = total_main.max(line.occupied);
+        total_main = total_main.max(line.available);
     }
     if !definite_height {
         let height = if is_row { total_cross } else { total_main };
+        let height = constrained_height(b, height, cb, ctx);
         b.border_box.height =
             height + b.border.top + b.border.bottom + b.padding.top + b.padding.bottom;
     }
@@ -425,109 +543,35 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         b.border_box.width =
             total_cross + b.border.left + b.border.right + b.padding.left + b.padding.right;
     }
-    update_overflow(b);
-}
-
-/// Greedy line breaking: each line takes items until the next one no longer fits; an item
-/// that does not fit on its own takes a line by itself.
-fn greedy_line_counts(sizes: &[f64], limit: f64, gap: f64) -> Vec<usize> {
-    let mut counts = Vec::new();
-    let (mut count, mut used) = (0usize, 0.0);
-    for size in sizes {
-        if count > 0 && used + gap + size > limit {
-            counts.push(count);
-            (count, used) = (0, 0.0);
-        }
-        if count > 0 {
-            used += gap;
-        }
-        used += size;
-        count += 1;
-    }
-    if count > 0 || counts.is_empty() {
-        counts.push(count);
-    }
-    counts
-}
-
-/// Balanced line breaking for `flex-wrap: balance` (CSS Flexbox 2 §9.4.1), after Taffy's
-/// implementation: keep the greedy line count, but choose the division into that many
-/// contiguous lines that minimizes the sum of squared line sizes. No line may exceed `limit`
-/// unless it holds a single item. Ties give the most items to the first line, then the
-/// second, and so on. (Taffy's zero-sized-item rule is not applied.)
-fn balanced_line_counts(sizes: &[f64], limit: f64, gap: f64) -> Vec<usize> {
-    let greedy = greedy_line_counts(sizes, limit, gap);
-    let (n, lines) = (sizes.len(), greedy.len());
-    // The dynamic program is O(lines * n²); very long lines keep the greedy division.
-    if lines <= 1 || lines == n || n > 2048 {
-        return greedy;
-    }
-    let mut prefix = vec![0.0; n + 1];
-    for (i, size) in sizes.iter().enumerate() {
-        prefix[i + 1] = prefix[i] + size.max(0.0);
-    }
-    let line_cost = |start: usize, end: usize| {
-        let size = prefix[end + 1] - prefix[start] + gap * (end - start) as f64;
-        if end > start && size > limit {
-            f64::INFINITY
-        } else {
-            size * size
-        }
+    // An out-of-flow child is placed as if it were the only item (CSS Flexbox 1 §4.1).
+    let content = b.content_box();
+    let main_end = match justify {
+        JustifyContent::FlexEnd => 1.0,
+        JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 0.5,
+        _ => 0.0,
     };
-    // best[k][start]: the least cost of dividing items `start..` into `k + 1` lines, with the
-    // chosen end of the first of those lines.
-    let mut best = vec![vec![(f64::INFINITY, 0usize); n]; lines];
-    for (start, entry) in best[0].iter_mut().enumerate() {
-        *entry = (line_cost(start, n - 1), n - 1);
+    let main_end = if reverse { 1.0 - main_end } else { main_end };
+    for c in b.children.iter_mut().filter(|c| c.is_out_of_flow()) {
+        let cross_end = match c.style.align_self.unwrap_or(b.style.align_items) {
+            AlignItems::Center => 0.5,
+            AlignItems::FlexEnd => 1.0,
+            _ => 0.0,
+        };
+        let cross_end = if cross_reversed {
+            1.0 - cross_end
+        } else {
+            cross_end
+        };
+        let end = if is_row {
+            (main_end, cross_end)
+        } else {
+            (cross_end, main_end)
+        };
+        c.static_position = StaticPosition {
+            x: content.width * end.0,
+            y: content.height * end.1,
+            end,
+        };
     }
-    for k in 1..lines {
-        for start in 0..n {
-            // Leave at least one item for each of the remaining `k` lines; scanning ends
-            // from the largest keeps the largest first line on ties.
-            let Some(max_end) = (n - 1).checked_sub(k) else {
-                continue;
-            };
-            for end in (start..=max_end).rev() {
-                let cost = line_cost(start, end) + best[k - 1][end + 1].0;
-                if cost < best[k][start].0 {
-                    best[k][start] = (cost, end);
-                }
-            }
-        }
-    }
-    if !best[lines - 1][0].0.is_finite() {
-        return greedy;
-    }
-    let mut counts = Vec::with_capacity(lines);
-    let mut start = 0;
-    for k in (0..lines).rev() {
-        let end = best[k][start].1;
-        counts.push(end - start + 1);
-        start = end + 1;
-    }
-    counts
+    finish_box(b, ctx);
 }
-
-#[cfg(test)]
-mod line_tests {
-    use super::*;
-
-    #[test]
-    fn balanced_lines_keep_the_greedy_count_and_even_out_sizes() {
-        // Four 25px items, 10px gaps, 100px column: greedy 3 + 1, balanced 2 + 2.
-        assert_eq!(greedy_line_counts(&[25.0; 4], 100.0, 10.0), [3, 1]);
-        assert_eq!(balanced_line_counts(&[25.0; 4], 100.0, 10.0), [2, 2]);
-        // Ties put the most items in the first line.
-        assert_eq!(balanced_line_counts(&[10.0; 5], 30.0, 0.0), [3, 2]);
-        // An item wider than the line stays alone.
-        assert_eq!(
-            greedy_line_counts(&[50.0, 200.0, 50.0], 100.0, 0.0),
-            [1, 1, 1]
-        );
-        assert_eq!(balanced_line_counts(&[], 100.0, 0.0), [0]);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// GRID & TABLE LAYOUT BASICS
-// ---------------------------------------------------------------------------

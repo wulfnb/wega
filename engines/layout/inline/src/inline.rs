@@ -1,7 +1,7 @@
 //! Inline formatting context.
 use crate::*;
 use wega_dom::NodeKey;
-pub use wega_layout_text::{FloatArea, InlineFloat, InlineLayout};
+pub use wega_layout_text::{FloatArea, InlineFloat, InlineLayout, StaticPoint, normal_line_height};
 
 pub fn layout_inline_formatting_context(
     children: &mut [LayoutBox],
@@ -40,7 +40,8 @@ fn line_fragment(
     Some(Rect {
         x: left,
         width: right - left,
-        ..vertical.rect
+        y: vertical.rect.y + vertical.content_area.0,
+        height: vertical.content_area.1,
     })
 }
 

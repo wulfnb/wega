@@ -64,7 +64,9 @@ fn ua_line_height_is_normal_and_units_parse() {
         "<body><h1 id=h>Title</h1><p id=p style='font-size:12pt;width:min(50%, 100px)'>x</p></body>",
     );
     // `line-height: normal` scales with the heading's font, not a fixed 20px.
-    assert_eq!(style(&d, "h").line_height, 40.0);
+    // The exact height depends on the installed fonts (37px in Chrome with Liberation Serif).
+    let height = rect(&d, "h").height;
+    assert!((34.0..=46.0).contains(&height), "{height}");
     assert_eq!(style(&d, "p").font_size, 16.0);
     assert_eq!(rect(&d, "p").width, 100.0);
 }

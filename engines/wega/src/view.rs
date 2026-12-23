@@ -2444,12 +2444,7 @@ impl View {
             return;
         }
         if let Some(native) = &self.native_document {
-            let mut native = native.borrow_mut();
-            let p = native.scroll;
-            native.scroll_viewport_to(Point {
-                x: p.x + x,
-                y: p.y + y,
-            });
+            native.borrow_mut().scroll_viewport_by(x, y);
             self.frame.invalidate();
         }
     }

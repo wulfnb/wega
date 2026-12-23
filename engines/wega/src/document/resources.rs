@@ -382,14 +382,16 @@ impl WegaDocument {
                 .and_then(NodeView::element_name)
                 .is_some_and(|n| n.local == "svg")
             {
-                b.svg = wega_image::svg_source(self, key).and_then(|s| {
-                    wega_image::decode_svg_with_options(
+                b.svg = wega_image::svg_source(self, key).and_then(|(s, elements)| {
+                    let mut svg = wega_image::decode_svg_with_options(
                         s.as_bytes(),
                         &usvg::Options {
                             fontdb: self.svg_fonts.clone(),
                             ..Default::default()
                         },
-                    )
+                    )?;
+                    svg.locate(&elements);
+                    Some(svg)
                 });
             }
             if let Some(url) = self

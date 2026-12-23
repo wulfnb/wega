@@ -95,6 +95,12 @@ fn flex_items(style: &ComputedStyle, children: Vec<LayoutBox>) -> Vec<LayoutBox>
         items.push(child);
     }
     flush_block(&mut run, &mut items, style);
+    // Layout and painting both follow the order-modified order (CSS Flexbox 1 §5.4). Out-of-flow
+    // children are not items.
+    items.sort_by_key(|item| {
+        let is_item = item.node.is_some() && !item.is_out_of_flow();
+        if is_item { item.style.order } else { 0 }
+    });
     items
 }
 

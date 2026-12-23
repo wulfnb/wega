@@ -1,4 +1,4 @@
-//! Box edges, borders, transforms and shadows.
+//! Box edges, borders and shadows.
 use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,7 +22,7 @@ impl Default for RectLengths {
 
 impl RectLengths {
     pub fn parse_quad(s: &str) -> Self {
-        let parts: Vec<&str> = s.split_whitespace().collect();
+        let parts: Vec<&str> = components(s);
         match parts.len() {
             1 => {
                 let v = Length::parse(parts[0]).unwrap_or_default();
@@ -114,97 +114,6 @@ impl BorderStyle {
 pub struct BorderSide {
     pub width: f64,
     pub color: Color,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Transform {
-    pub matrix: [f64; 6],
-}
-
-impl Transform {
-    pub fn identity() -> Self {
-        Self {
-            matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        }
-    }
-
-    pub fn to_kurbo(&self) -> kurbo::Affine {
-        kurbo::Affine::new(self.matrix)
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        let mut rest = s.trim();
-        let mut matrix = kurbo::Affine::IDENTITY;
-        let mut count = 0;
-        while !rest.is_empty() {
-            count += 1;
-            if count > 32 {
-                return None;
-            }
-            let open = rest.find('(')?;
-            let close = rest.find(')')?;
-            let name = rest[..open].trim();
-            let args = rest[open + 1..close].replace(',', " ");
-            let values: Vec<_> = args.split_whitespace().collect();
-            let number = |i: usize| values.get(i)?.parse::<f64>().ok().filter(|v| v.is_finite());
-            let length = |i: usize| {
-                let v = *values.get(i)?;
-                v.strip_suffix("px")
-                    .unwrap_or(v)
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-            };
-            let angle = |i: usize| {
-                let v = *values.get(i)?;
-                if let Some(v) = v.strip_suffix("deg") {
-                    v.parse::<f64>().ok().map(f64::to_radians)
-                } else if let Some(v) = v.strip_suffix("rad") {
-                    v.parse::<f64>().ok()
-                } else if let Some(v) = v.strip_suffix("turn") {
-                    v.parse::<f64>().ok().map(|v| v * std::f64::consts::TAU)
-                } else if v == "0" {
-                    Some(0.0)
-                } else {
-                    None
-                }
-            };
-            let transform = match (name, values.len()) {
-                ("matrix", 6) => kurbo::Affine::new([
-                    number(0)?,
-                    number(1)?,
-                    number(2)?,
-                    number(3)?,
-                    number(4)?,
-                    number(5)?,
-                ]),
-                ("translate", 1 | 2) => kurbo::Affine::translate((
-                    length(0)?,
-                    if values.len() == 2 { length(1)? } else { 0.0 },
-                )),
-                ("translateX", 1) => kurbo::Affine::translate((length(0)?, 0.0)),
-                ("translateY", 1) => kurbo::Affine::translate((0.0, length(0)?)),
-                ("scale", 1 | 2) => kurbo::Affine::scale_non_uniform(
-                    number(0)?,
-                    if values.len() == 2 {
-                        number(1)?
-                    } else {
-                        number(0)?
-                    },
-                ),
-                ("scaleX", 1) => kurbo::Affine::scale_non_uniform(number(0)?, 1.0),
-                ("scaleY", 1) => kurbo::Affine::scale_non_uniform(1.0, number(0)?),
-                ("rotate", 1) => kurbo::Affine::rotate(angle(0)?),
-                ("skewX", 1) => kurbo::Affine::new([1.0, 0.0, angle(0)?.tan(), 1.0, 0.0, 0.0]),
-                ("skewY", 1) => kurbo::Affine::new([1.0, angle(0)?.tan(), 0.0, 1.0, 0.0, 0.0]),
-                _ => return None,
-            };
-            matrix *= transform;
-            rest = rest[close + 1..].trim();
-        }
-        let matrix = matrix.as_coeffs();
-        (count > 0 && matrix.iter().all(|v| v.is_finite())).then_some(Self { matrix })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

@@ -66,6 +66,11 @@ pub(crate) fn cascade<D: DocumentView>(
         // Inherited properties:
         custom_properties: p.custom_properties.clone(),
         line_height_factor: p.line_height_factor,
+        letter_spacing: p.letter_spacing,
+        font_size_adjust: p.font_size_adjust.clone(),
+        text_balance: p.text_balance,
+        word_spacing: p.word_spacing,
+        line_height_normal: p.line_height_normal,
         color: p.color,
         text_fill_color: p.text_fill_color,
         border_spacing: p.border_spacing,
@@ -325,7 +330,7 @@ pub(crate) fn cascade<D: DocumentView>(
     matched.sort_by_key(|d| match d.property.as_str() {
         "writing-mode" | "direction" => 0,
         "font-size" => 0,
-        "color" => 1,
+        "color" | "line-height" => 1,
         _ => 2,
     });
     // `border-width` starts as `medium` and `border-color` as the element's own color; the
@@ -338,7 +343,7 @@ pub(crate) fn cascade<D: DocumentView>(
         if !borders_ready
             && !matches!(
                 decl.property.as_str(),
-                "writing-mode" | "direction" | "font-size" | "color"
+                "writing-mode" | "direction" | "font-size" | "color" | "line-height"
             )
         {
             borders_ready = true;
@@ -367,6 +372,12 @@ pub(crate) fn cascade<D: DocumentView>(
         let attribute = |name: &str| node.attr(name).map(str::to_owned);
         let value = substitute_attr(&decl.value, &attribute)
             .and_then(|value| substitute(&value, &style.custom_properties));
+        // `lh` in `line-height` itself refers to the parent, whose value is still in place.
+        let line_height = style
+            .line_height_factor
+            .filter(|_| decl.property != "line-height")
+            .map_or(style.line_height, |factor| factor * style.font_size);
+        let value = value.map(|v| resolve_line_height_units(&v, line_height).unwrap_or(v));
         let inherited = matches!(
             decl.property.as_str(),
             "color"
@@ -384,6 +395,12 @@ pub(crate) fn cascade<D: DocumentView>(
                 | "font-weight"
                 | "font-style"
                 | "line-height"
+                | "letter-spacing"
+                | "font-size-adjust"
+                | "text-wrap"
+                | "text-wrap-mode"
+                | "text-wrap-style"
+                | "word-spacing"
                 | "text-align"
                 | "white-space"
                 | "writing-mode"
@@ -452,6 +469,14 @@ pub(crate) fn cascade<D: DocumentView>(
     if let Some(factor) = style.line_height_factor {
         style.line_height = style.font_size * factor;
     }
+    if style.font_size_adjust == Some(FontSizeAdjust::FromOwnFont) {
+        let font = (
+            style.font_family.clone(),
+            style.font_weight,
+            style.font_italic,
+        );
+        style.font_size_adjust = Some(FontSizeAdjust::FromFont(font.into()));
+    }
     if let Some(mask) = style.mask_image.clone() {
         style.background_image = Some(mask);
         style.background_color = Color::TRANSPARENT;
@@ -492,51 +517,6 @@ pub(crate) fn cascade<D: DocumentView>(
         }
     }
     style
-}
-
-pub(crate) fn copy_property(target: &mut ComputedStyle, source: &ComputedStyle, prop: &str) {
-    if prop == "flex-wrap" {
-        target.flex_wrap = source.flex_wrap;
-        target.flex_wrap_reverse = source.flex_wrap_reverse;
-        target.flex_balance = source.flex_balance;
-        return;
-    }
-    if matches!(prop, "background-color" | "background") {
-        target.background_color_current = source.background_color_current.clone();
-        // A currentcolor-relative value resolves against the inheriting element's color.
-        if let Some(declared) = &source.background_color_current
-            && let Some(color) = Color::parse(&resolve_current_color(declared, target.color))
-        {
-            target.background_color = color;
-            return;
-        }
-    }
-    macro_rules! copy { ($($name:literal => $field:ident),* $(,)?) => { match prop { $( $name => target.$field=source.$field.clone(), )* _=>{} } }; }
-    copy! { "display"=>display,"position"=>position,"box-sizing"=>box_sizing,
-    "color"=>color,"background-color"=>background_color,"background"=>background_color,
-    "width"=>width,"height"=>height,"min-width"=>min_width,"max-width"=>max_width,"min-height"=>min_height,"max-height"=>max_height,
-    "margin"=>margin,"padding"=>padding,"border"=>borders,"font-size"=>font_size,"font-family"=>font_family,
-    "font-weight"=>font_weight,"font-style"=>font_italic,"white-space"=>white_space,"text-align"=>text_align,
-    "opacity"=>opacity,"visibility"=>visible,"border-collapse"=>border_collapse,"border-spacing"=>border_spacing,"caption-side"=>caption_bottom,"empty-cells"=>empty_cells_hide,"table-layout"=>table_fixed,"pointer-events"=>pointer_events,"cursor"=>cursor,"content"=>content,"quotes"=>quotes,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
-    "transform"=>transform,"box-shadow"=>box_shadow,"filter"=>filter,"background-clip"=>background_clip_text,
-    "-webkit-text-fill-color"=>text_fill_color,"border-radius"=>border_radii,
-    "overflow-x"=>overflow_x,"overflow-y"=>overflow_y,"flex-direction"=>flex_direction,
-    "flex-grow"=>flex_grow,"flex-shrink"=>flex_shrink,"flex-basis"=>flex_basis,"align-items"=>align_items,"justify-content"=>justify_content,"align-content"=>align_content,"writing-mode"=>writing_mode,"direction"=>direction_rtl,"object-fit"=>object_fit,"object-position"=>object_position,"vertical-align"=>vertical_align }
-    if prop == "line-height" {
-        target.line_height = source.line_height;
-        target.line_height_factor = source.line_height_factor;
-    }
-    if let Some(i) = [
-        "border-top-left-radius",
-        "border-top-right-radius",
-        "border-bottom-right-radius",
-        "border-bottom-left-radius",
-    ]
-    .iter()
-    .position(|p| *p == prop)
-    {
-        target.border_radii[i] = source.border_radii[i];
-    }
 }
 
 /// Resolve `revert`, `revert-layer` and `revert-rule` (CSS Cascade 5 §7.3–7.4).

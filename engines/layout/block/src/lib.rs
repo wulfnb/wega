@@ -15,4 +15,4 @@ pub use block::*;
 pub use container::*;
 use control_text::*;
 use floats::*;
-use positioned::*;
+pub use positioned::*;

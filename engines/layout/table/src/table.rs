@@ -44,7 +44,17 @@ pub fn layout_table(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutC
         inner = init_container(b, cb, positioned, ctx);
         (b.style.width, b.style.max_width, b.style.box_sizing) = style;
     }
-    let positioned = if b.style.position == Position::Static {
+    let widths = columns.distribute(inner.width);
+    let hidden: Vec<bool> = columns.columns.iter().map(|c| c.hidden).collect();
+    let spacing = b.style.border_spacing;
+    // Collapsed columns take their width and spacing out of the table (CSS Tables 3 §3.10).
+    let shown = widths.iter().zip(&hidden).filter(|(_, hidden)| !**hidden);
+    let shown: f64 = shown.map(|(width, _)| width + spacing.0).sum();
+    if hidden.contains(&true) && shown + spacing.0 < inner.width {
+        b.border_box.width -= inner.width - shown - spacing.0;
+        inner.width = shown + spacing.0;
+    }
+    let positioned = if !b.style.contains_positioned() {
         positioned
     } else {
         b.padding_box()
@@ -52,9 +62,6 @@ pub fn layout_table(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutC
     let outer = b.border_box;
     let above = captions(b, false, outer.y, outer, positioned, ctx);
     inner.y += above;
-    let widths = columns.distribute(inner.width);
-    let hidden: Vec<bool> = columns.columns.iter().map(|c| c.hidden).collect();
-    let spacing = b.style.border_spacing;
     let columns = column_tracks(&widths, &hidden, inner, spacing.0, b.style.direction_rtl);
     let rows = Rows::measure(b, &grid, &columns, inner, positioned, ctx);
     let heights = rows.grown(b, &grid, inner.height - spacing.1);
@@ -89,7 +96,7 @@ pub fn layout_table(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutC
         b.table.get_or_insert_default().grid = Some(grid_box);
     }
     place_borders(b, &grid, &tracks);
-    update_overflow(b);
+    finish_box(b, ctx);
 }
 
 /// Lay out the captions on one side from `y` on; returns their height with margins.
@@ -334,7 +341,7 @@ fn place_cells(
         let positioned = [Some(row), section]
             .into_iter()
             .flatten()
-            .find(|p| p.style.position != Position::Static)
+            .find(|p| p.style.contains_positioned())
             .map_or(positioned, |p| p.border_box);
         let collapsed = row.style.visibility_collapse || rect.width == 0.0 && at.columns == 1;
         let cell = grid.cell_mut(b, at);
@@ -373,7 +380,15 @@ fn move_content(cell: &mut LayoutBox, dy: f64) {
     if dy == 0.0 {
         return;
     }
-    for child in cell.children.iter_mut().filter(|c| !c.is_out_of_flow()) {
+    let contained = cell.style.contains_positioned();
+    for child in &mut cell.children {
+        let is_static = child.style.top == Length::Auto && child.style.bottom == Length::Auto;
+        if child.is_out_of_flow() {
+            child.static_position.y += dy;
+            if !(contained && is_static) {
+                continue;
+            }
+        }
         translate_tree(child, 0.0, dy);
     }
     for line in &mut cell.lines {

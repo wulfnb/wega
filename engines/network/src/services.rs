@@ -399,12 +399,13 @@ impl Broker {
                 // Resolve through available platform fallbacks in the host; never
                 // reopen font discovery in the contained renderer.
                 let fallback: &[fontdb::Family<'_>] = match generic.as_str() {
+                    // The defaults of Chrome or their metric equivalents come first.
                     "serif" => &[
+                        fontdb::Family::Name("Times New Roman"),
+                        fontdb::Family::Name("Liberation Serif"),
                         family,
                         fontdb::Family::Name("Noto Serif"),
-                        fontdb::Family::Name("Liberation Serif"),
                         fontdb::Family::Name("DejaVu Serif"),
-                        fontdb::Family::Name("Times New Roman"),
                     ],
                     "monospace" => &[
                         family,
@@ -414,11 +415,11 @@ impl Broker {
                         fontdb::Family::Name("Courier New"),
                     ],
                     _ => &[
+                        fontdb::Family::Name("Arial"),
+                        fontdb::Family::Name("Liberation Sans"),
                         family,
                         fontdb::Family::Name("Noto Sans"),
-                        fontdb::Family::Name("Liberation Sans"),
                         fontdb::Family::Name("DejaVu Sans"),
-                        fontdb::Family::Name("Arial"),
                     ],
                 };
                 let id = db

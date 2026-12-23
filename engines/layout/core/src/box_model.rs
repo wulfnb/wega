@@ -65,10 +65,18 @@ pub struct LayoutBox {
     pub svg: Option<SvgGraphic>,
     pub background_image: Option<peniko::ImageData>,
     pub background_svg: Option<SvgGraphic>,
+    /// On the document box: the `overflow` of the viewport.
+    pub viewport_overflow: (Overflow, Overflow),
     pub is_root: bool,
     /// The `body` element child of the root element (overflow propagation).
     pub is_body: bool,
     pub flow_margin_top: f64,
+    /// The bottom margin in normal flow, collapsed with those of its last children.
+    pub flow_margin_bottom: f64,
+    /// An empty block, whose top and bottom margins collapse with each other.
+    pub collapses_through: bool,
+    /// Of an out-of-flow box: where normal flow would have put it.
+    pub static_position: StaticPosition,
     pub table_col_span: usize,
     pub table_row_span: usize,
     pub scroll_offset: Point,
@@ -80,6 +88,16 @@ pub struct LayoutBox {
     pub inline_level: bool,
     /// What a table, row, row group or column paints besides its own box.
     pub table: Option<Box<TableBox>>,
+}
+
+/// A static position (CSS Positioned Layout 3 §4.1): the point `(x, y)`, measured from the
+/// parent's content box, that the start (0), center (0.5) or end (1) of the margin box is at
+/// on each axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StaticPosition {
+    pub x: f64,
+    pub y: f64,
+    pub end: (f64, f64),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -125,9 +143,13 @@ impl LayoutBox {
             svg: None,
             background_image: None,
             background_svg: None,
+            viewport_overflow: Default::default(),
             is_root: false,
             is_body: false,
             flow_margin_top: 0.0,
+            flow_margin_bottom: 0.0,
+            collapses_through: false,
+            static_position: StaticPosition::default(),
             table_col_span: 1,
             table_row_span: 1,
             table: None,
@@ -306,7 +328,10 @@ pub const MAX_NATIVE_LAYOUT_DEPTH: usize = 128;
 #[derive(Clone, Debug)]
 pub struct GlyphRun {
     pub node: Option<NodeKey>,
+    /// As high as the line.
     pub rect: Rect,
+    /// The top below that of `rect`, and the height, of the text's own font (its content area).
+    pub content_area: (f64, f64),
     pub font: parley::FontData,
     pub font_size: f32,
     pub coords: Vec<i16>,

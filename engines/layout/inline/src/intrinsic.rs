@@ -23,6 +23,17 @@ pub fn shaped_width(children: &[LayoutBox], min: bool, owner: &ComputedStyle) ->
     .fold(0.0, f64::max)
 }
 
+/// The content width of a box with `width: min-content` and the like, or `None` for others.
+pub fn width_of_content(b: &LayoutBox, available: f64) -> Option<f64> {
+    Some(match b.style.width_of_content? {
+        ContentSize::Min => intrinsic_width(b, true),
+        ContentSize::Max => intrinsic_width(b, false),
+        ContentSize::Fit => intrinsic_width(b, false)
+            .min(available)
+            .max(intrinsic_width(b, true)),
+    })
+}
+
 pub fn definite(length: Length, b: &LayoutBox) -> Option<f64> {
     match length {
         Length::Auto | Length::Percent(_) => None,
@@ -95,23 +106,16 @@ pub fn intrinsic_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
             sizes.into_iter().sum::<f64>() + gaps
         };
     }
-    if b.box_type == BoxType::Grid && b.style.grid_template_columns.len() > 1 {
-        let columns = b.style.grid_template_columns.len();
-        let sizes: Vec<f64> = in_flow().map(|c| outer_intrinsic(c, min, depth)).collect();
-        let gaps = b.style.column_gap * (columns.min(sizes.len()).saturating_sub(1)) as f64;
-        return sizes
-            .chunks(columns)
-            .map(|row| row.iter().sum::<f64>())
-            .fold(0.0, f64::max)
-            + gaps;
+    if b.box_type == BoxType::Grid {
+        return grid_intrinsic(b, min, depth);
     }
     let inline_level = |c: &LayoutBox| {
         matches!(c.box_type, BoxType::Inline | BoxType::Text) || c.is_atomic_inline()
     };
-    let flow = !matches!(b.box_type, BoxType::Flex | BoxType::Grid);
+    let flow = !matches!(b.box_type, BoxType::Flex);
     if flow && in_flow().all(|c| c.is_floating() || inline_level(c)) {
         let content = if has_atomic_inline(&b.children) {
-            inline_pieces(&b.children, min, depth)
+            inline_pieces(b, min, depth)
         } else {
             shaped_width(&b.children, min, &b.style)
         };
@@ -159,45 +163,31 @@ fn float_widths(children: &[LayoutBox], min: bool, depth: usize, out: &mut Vec<f
     }
 }
 
-/// Inline content containing atomic boxes: text runs are shaped on their own
-/// and atoms contribute their outer sizes. Max-content sums the pieces on one
-/// line; min-content is the widest unbreakable piece.
-pub fn inline_pieces(children: &[LayoutBox], min: bool, depth: usize) -> f64 {
-    let mut total = 0.0;
-    let mut widest: f64 = 0.0;
-    for c in children {
-        if c.is_out_of_flow() || c.is_floating() {
-            continue;
-        }
-        let w = if c.is_atomic_inline() || c.form_state.is_some() || c.replaced_size().is_some() {
-            outer_intrinsic(c, min, depth)
-        } else if c.box_type == BoxType::Inline && has_atomic_inline(&c.children) {
-            let frame = resolve_insets(
-                &c.style.padding,
-                0.0,
-                c.style.font_size,
-                c.style.root_font_size,
-            );
-            let margin = resolve_insets(
-                &c.style.margin,
-                0.0,
-                c.style.font_size,
-                c.style.root_font_size,
-            );
-            let edges = frame.left
-                + frame.right
-                + margin.left
-                + margin.right
-                + c.style.borders.left.width
-                + c.style.borders.right.width;
-            inline_pieces(&c.children, min, depth + 1) + if min { 0.0 } else { edges }
-        } else {
-            shaped_width(std::slice::from_ref(c), min, &c.style)
-        };
-        total += w;
-        widest = widest.max(w);
+/// Inline content containing atomic boxes: shaped as it will be laid out, with a box of the
+/// intrinsic outer width standing in for each atom. White space around the atoms then
+/// collapses and takes up space as in layout.
+fn inline_pieces(b: &LayoutBox, min: bool, depth: usize) -> f64 {
+    fn stand_ins(children: &[LayoutBox], min: bool, depth: usize) -> Vec<LayoutBox> {
+        children
+            .iter()
+            .filter(|c| !c.is_out_of_flow() && !c.is_floating())
+            .map(|c| {
+                if c.is_atomic_inline() || c.form_state.is_some() || c.replaced_size().is_some() {
+                    let style = ComputedStyle::default();
+                    let mut atom = LayoutBox::new(c.node, BoxType::InlineBlock, style);
+                    atom.border_box.width = outer_intrinsic(c, min, depth);
+                    return atom;
+                }
+                let mut inline = LayoutBox::new(c.node, c.box_type, c.style.clone());
+                inline.text_content = c.text_content.clone();
+                if depth < 96 {
+                    inline.children = stand_ins(&c.children, min, depth + 1);
+                }
+                inline
+            })
+            .collect()
     }
-    if min { widest } else { total }
+    shaped_width(&stand_ins(&b.children, min, depth), min, &b.style)
 }
 
 /// Margin-box contribution of a child to its parent's intrinsic width.
@@ -215,6 +205,11 @@ pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
         Some(w) if c.style.box_sizing == BoxSizing::BorderBox => (w - frame).max(0.0),
         Some(w) => w,
         None => {
+            let min = match c.style.width_of_content {
+                Some(ContentSize::Min) => true,
+                Some(ContentSize::Max) => false,
+                _ => min,
+            };
             let mut w = intrinsic_content(c, min, depth + 1);
             let border_box = c.style.box_sizing == BoxSizing::BorderBox;
             if let Some(max) = definite(c.style.max_width, c) {
@@ -235,6 +230,12 @@ pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
         }
     };
     content + frame + margin.left.max(0.0) + margin.right.max(0.0)
+}
+
+/// The first baseline of a laid out item below the top of its margin box.
+pub fn baseline_offset(c: &LayoutBox) -> f64 {
+    let baseline = wega_layout_text::first_baseline(c).unwrap_or(c.border_box.bottom());
+    c.margin.top + baseline - c.border_box.y
 }
 
 pub fn border_main_limit(
@@ -302,6 +303,8 @@ pub fn border_main_limit(
     (value + extra).max(0.0)
 }
 
+/// Lay out an item or cell whose container decides its size, a border box. The container also
+/// shares out its auto margins, which are zero here.
 pub fn forced_size(
     b: &mut LayoutBox,
     cb: Rect,
@@ -339,7 +342,15 @@ pub fn forced_size(
         };
         b.style.height = Length::Px((h - extra).max(0.0));
     }
+    let margin = b.style.margin;
+    let m = &mut b.style.margin;
+    for side in [&mut m.top, &mut m.right, &mut m.bottom, &mut m.left] {
+        if *side == Length::Auto {
+            *side = Length::Px(0.0);
+        }
+    }
     layout_box(b, cb, positioned, ctx);
+    b.style.margin = margin;
     b.style.width = old.0;
     b.style.height = old.1;
 }

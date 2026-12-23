@@ -186,78 +186,129 @@ pub(crate) fn apply_declaration(style: &mut ComputedStyle, prop: &str, val: &str
             }
         }
         "grid-column" | "grid-row" => {
-            let mut parts = val.split('/');
-            let first = parts.next().unwrap_or("");
-            let second = parts.next().unwrap_or("auto");
-            grid_axis(
-                style,
-                prop == "grid-column",
-                grid_line(first),
-                grid_line(second),
-            );
+            let mut parts = val.split('/').map(GridLine::parse);
+            let (Some(Some(start)), end) = (parts.next(), parts.next()) else {
+                return;
+            };
+            let end = match end {
+                Some(Some(end)) => end,
+                Some(None) => return,
+                None => same_name(&start),
+            };
+            if prop == "grid-column" {
+                style.grid_column = (start, end);
+            } else {
+                style.grid_row = (start, end);
+            }
         }
         "grid-area" => {
-            let parts: Vec<&str> = val.split('/').map(str::trim).collect();
-            let line = |i: usize, fallback: usize| {
-                parts.get(i).map(|p| grid_line(p)).unwrap_or_else(|| {
-                    match grid_line(parts[fallback.min(parts.len() - 1)]) {
-                        GridLine::Name(n) => GridLine::Name(n),
-                        _ => GridLine::Auto,
-                    }
-                })
+            let parts: Option<Vec<GridLine>> = val.split('/').map(GridLine::parse).collect();
+            let Some(parts) = parts else {
+                return;
             };
-            grid_axis(style, false, line(0, 0), line(2, 0));
-            grid_axis(style, true, line(1, 0), line(3, 1));
+            let row = parts[0].clone();
+            let column = parts.get(1).cloned().unwrap_or_else(|| same_name(&row));
+            let row_end = parts.get(2).cloned().unwrap_or_else(|| same_name(&row));
+            let column_end = parts.get(3).cloned();
+            let column_end = column_end.unwrap_or_else(|| same_name(&column));
+            style.grid_row = (row, row_end);
+            style.grid_column = (column, column_end);
         }
         "grid-column-start" | "grid-row-start" | "grid-column-end" | "grid-row-end" => {
-            let column = prop.starts_with("grid-column");
-            let (start, end) = if column {
-                (style.grid_column_start, style.grid_column_end)
-            } else {
-                (style.grid_row_start, style.grid_row_end)
-            };
-            let keep = |n: Option<i32>| n.map_or(GridLine::Auto, GridLine::Number);
-            if prop.ends_with("-start") {
-                grid_axis(style, column, grid_line(val), keep(end));
-            } else {
-                grid_axis(style, column, keep(start), grid_line(val));
+            if let Some(line) = GridLine::parse(val) {
+                match prop {
+                    "grid-column-start" => style.grid_column.0 = line,
+                    "grid-column-end" => style.grid_column.1 = line,
+                    "grid-row-start" => style.grid_row.0 = line,
+                    _ => style.grid_row.1 = line,
+                }
             }
         }
-        "grid-template" => {
-            let (rows, columns) = val.split_once('/').unwrap_or((val, ""));
-            if rows.contains('"') || rows.contains('\'') {
-                let mut areas = Vec::new();
-                let mut sizes = Vec::new();
-                let mut rest = rows;
-                while let Some(open) = rest.find(['"', '\'']) {
-                    let quote = rest.as_bytes()[open] as char;
-                    let after = &rest[open + 1..];
-                    let Some(close) = after.find(quote) else {
-                        break;
-                    };
-                    areas.push(
-                        after[..close]
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect(),
-                    );
-                    rest = &after[close + 1..];
-                    let size = rest.split(['"', '\'']).next().unwrap_or("").trim();
-                    sizes.push(if size.is_empty() { "auto" } else { size });
-                }
-                style.grid_template_areas = areas;
-                if let Some(tracks) = tracks(&sizes.join(" ")) {
-                    style.grid_template_rows = tracks;
-                }
-            } else if let Some(tracks) = tracks(rows.trim()) {
-                style.grid_template_rows = tracks;
-                style.grid_template_areas.clear();
-            }
-            if let Some(tracks) = tracks(columns.trim()) {
-                style.grid_template_columns = tracks;
-            }
-        }
+        "grid" => grid_shorthand(style, val),
+        "grid-template" => grid_template(style, val),
         _ => {}
+    }
+}
+
+/// What an omitted end of a placement is: the same name, or `auto`.
+fn same_name(start: &GridLine) -> GridLine {
+    match start {
+        GridLine::Name(name) => GridLine::Name(name.clone()),
+        _ => GridLine::Auto,
+    }
+}
+
+fn grid_template(style: &mut ComputedStyle, val: &str) {
+    let (rows, columns) = val.split_once('/').unwrap_or((val, ""));
+    if rows.contains('"') || rows.contains('\'') {
+        let mut areas = Vec::new();
+        let mut sizes = Vec::new();
+        let mut rest = rows;
+        while let Some(open) = rest.find(['"', '\'']) {
+            let quote = rest.as_bytes()[open] as char;
+            let after = &rest[open + 1..];
+            let Some(close) = after.find(quote) else {
+                break;
+            };
+            areas.push(
+                after[..close]
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect(),
+            );
+            rest = &after[close + 1..];
+            let size = rest.split(['"', '\'']).next().unwrap_or("").trim();
+            sizes.push(if size.is_empty() { "auto" } else { size });
+        }
+        style.grid_template_areas = areas;
+        if let Some(tracks) = tracks(&sizes.join(" ")) {
+            style.grid_template_rows = tracks;
+        }
+    } else if let Some(tracks) = tracks(rows.trim()) {
+        style.grid_template_rows = tracks;
+        style.grid_template_areas.clear();
+    }
+    if let Some(tracks) = tracks(columns.trim()) {
+        style.grid_template_columns = tracks;
+    }
+}
+
+/// `grid`: a template, or `auto-flow` with implicit tracks on one side of the slash.
+fn grid_shorthand(style: &mut ComputedStyle, val: &str) {
+    let (rows, columns) = val.split_once('/').unwrap_or((val, "none"));
+    let auto = |side: &str| -> Option<(bool, Vec<GridTrack>)> {
+        let mut words: Vec<&str> = side.split_ascii_whitespace().collect();
+        let before = words.len();
+        words.retain(|w| !w.eq_ignore_ascii_case("auto-flow"));
+        if words.len() == before {
+            return None;
+        }
+        let flowing = words.len();
+        words.retain(|w| !w.eq_ignore_ascii_case("dense"));
+        Some((
+            words.len() < flowing,
+            tracks(&words.join(" ")).unwrap_or_default(),
+        ))
+    };
+    style.grid_template_areas.clear();
+    style.grid_template_rows.clear();
+    style.grid_template_columns.clear();
+    style.grid_auto_rows.clear();
+    style.grid_auto_columns.clear();
+    style.grid_auto_flow = GridAutoFlow::default();
+    if let Some((dense, implicit)) = auto(rows) {
+        style.grid_auto_flow.dense = dense;
+        style.grid_auto_rows = implicit;
+        style.grid_template_columns = tracks(columns.trim()).unwrap_or_default();
+    } else if let Some((dense, implicit)) = auto(columns) {
+        style.grid_auto_flow = GridAutoFlow {
+            column: true,
+            dense,
+        };
+        style.grid_auto_columns = implicit;
+        style.grid_template_rows = tracks(rows.trim()).unwrap_or_default();
+    } else {
+        grid_template(style, val);
     }
 }
 

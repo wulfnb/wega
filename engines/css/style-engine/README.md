@@ -25,6 +25,6 @@ Implemented as `wega-style`, a member of the `engines` workspace. The code moved
 
 Modules: `computed_style`, `cascade`, `apply`, `values`, `gradient`, `hints`, `user_agent`, `computed` (serialization for `getComputedStyle`).
 
-Actual dependencies: `wega-css-values`, `wega-css-selectors`, `wega-css-parser`, `wega-dom`.
+Actual dependencies: `wega-css-values`, `wega-css-selectors`, `wega-css-parser`, `wega-dom`, `kurbo`.
 
 Deviations from the target: Depends on `wega-dom` for element access and presentational hints. `apply.rs` (687 lines) is over the 600-line limit; it splits per property family in Phase 2. See [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).

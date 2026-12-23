@@ -6,6 +6,7 @@
 //! dispatcher they recurse through and re-exports the public API.
 #![forbid(unsafe_code)]
 use wega_css_values::*;
+use wega_layout_block::{extend_overflow, layout_positioned_descendants};
 use wega_layout_core::LayoutContext as CoreContext;
 pub use wega_layout_core::*;
 pub use wega_layout_text as text;

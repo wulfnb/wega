@@ -1,8 +1,13 @@
 //! Inline SVG serialization and vector decoding.
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use wega_dom::{DocumentView, NodeKey, NodeKind, NodeView};
 
-pub fn svg_source<D: DocumentView>(doc: &D, key: NodeKey) -> Option<String> {
+/// The elements of an inline SVG by the `id` they have in its source.
+pub type SvgElements = HashMap<String, NodeKey>;
+
+/// The markup of an inline SVG. An element without an `id` gets one, which finds it again in
+/// the decoded tree.
+pub fn svg_source<D: DocumentView>(doc: &D, key: NodeKey) -> Option<(String, SvgElements)> {
     fn escape(value: &str) -> String {
         value
             .replace('&', "&amp;")
@@ -15,6 +20,7 @@ pub fn svg_source<D: DocumentView>(doc: &D, key: NodeKey) -> Option<String> {
         out: &mut String,
         depth: usize,
         nodes: &mut usize,
+        elements: &mut SvgElements,
     ) -> Option<()> {
         if depth > 64 || *nodes >= 16384 || out.len() > 1024 * 1024 {
             return None;
@@ -49,13 +55,21 @@ pub fn svg_source<D: DocumentView>(doc: &D, key: NodeKey) -> Option<String> {
             out.push_str(&escape(value));
             out.push('"');
         }
+        if depth > 0 {
+            let own = node.attr("id").filter(|id| !id.is_empty());
+            let id = own.map_or_else(|| format!("wega-node-{}", key.as_u64()), str::to_owned);
+            if own.is_none() && node.attr("id").is_none() {
+                out.push_str(&format!(" id=\"{id}\""));
+            }
+            elements.entry(id).or_insert(key);
+        }
         out.push('>');
         for child in node.children() {
             if doc
                 .node(child)
                 .is_some_and(|n| matches!(n.kind(), NodeKind::Element | NodeKind::Text))
             {
-                write(doc, child, out, depth + 1, nodes)?;
+                write(doc, child, out, depth + 1, nodes, elements)?;
             }
         }
         out.push_str("</");
@@ -64,8 +78,9 @@ pub fn svg_source<D: DocumentView>(doc: &D, key: NodeKey) -> Option<String> {
         Some(())
     }
     let mut xml = String::new();
-    write(doc, key, &mut xml, 0, &mut 0)?;
-    Some(xml)
+    let mut elements = SvgElements::new();
+    write(doc, key, &mut xml, 0, &mut 0, &mut elements)?;
+    Some((xml, elements))
 }
 
 #[derive(Debug, Clone)]
@@ -74,9 +89,33 @@ pub struct SvgGraphic {
     pub(crate) view_box: Option<usvg::NonZeroRect>,
     pub(crate) aspect: svgtypes::AspectRatio,
     pub degenerate: bool,
+    /// The bounds of its elements in the coordinates of `tree`, for `getBoundingClientRect()`.
+    pub shapes: Vec<(NodeKey, kurbo::Rect)>,
 }
 
 impl SvgGraphic {
+    /// Find the bounds of `elements` in the decoded tree. Strokes do not count, as in Chrome.
+    pub fn locate(&mut self, elements: &SvgElements) {
+        fn walk(
+            group: &usvg::Group,
+            elements: &SvgElements,
+            shapes: &mut Vec<(NodeKey, kurbo::Rect)>,
+        ) {
+            for node in group.children() {
+                if let Some(key) = elements.get(node.id()) {
+                    let r = node.abs_bounding_box();
+                    let (left, top) = (f64::from(r.left()), f64::from(r.top()));
+                    let (right, bottom) = (f64::from(r.right()), f64::from(r.bottom()));
+                    shapes.push((*key, kurbo::Rect::new(left, top, right, bottom)));
+                }
+                if let usvg::Node::Group(group) = node {
+                    walk(group, elements, shapes);
+                }
+            }
+        }
+        self.shapes.clear();
+        walk(self.tree.root(), elements, &mut self.shapes);
+    }
     /// Attach a tree already decoded by the embedding browser's bounded decoder.
     /// The decoder accepts only authorized bytes and never opens files or sockets.
     pub fn from_decoded(
@@ -90,6 +129,7 @@ impl SvgGraphic {
             view_box,
             aspect,
             degenerate,
+            shapes: Vec::new(),
         }
     }
     pub fn transform(&self, w: f64, h: f64) -> kurbo::Affine {

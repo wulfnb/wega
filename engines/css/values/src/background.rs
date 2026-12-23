@@ -7,7 +7,7 @@ pub fn image_url(value: &str) -> Option<String> {
 }
 
 pub fn position(value: &str) -> Option<(Length, Length)> {
-    let mut p = value.split_whitespace();
+    let mut p = components(value).into_iter();
     let first = p.next()?;
     let second = p.next().unwrap_or("center");
     let length = |v: &str| match v {
@@ -50,7 +50,7 @@ impl BackgroundSize {
                         _ => true,
                     })
                 };
-                let mut p = value.split_whitespace();
+                let mut p = components(value).into_iter();
                 let size = Self::Explicit(size(p.next()?)?, size(p.next().unwrap_or("auto"))?);
                 if p.next().is_some() {
                     return None;
@@ -107,7 +107,7 @@ impl ClipPath {
                 let points: Option<Vec<_>> = args
                     .split(',')
                     .map(|point| {
-                        let mut p = point.split_whitespace();
+                        let mut p = components(point).into_iter();
                         let pair = (Length::parse(p.next()?)?, Length::parse(p.next()?)?);
                         p.next().is_none().then_some(pair)
                     })
@@ -120,8 +120,8 @@ impl ClipPath {
                 Some(Self::Circle(Length::parse(r.trim())?, position(p)?))
             }
             "inset" => {
-                let p: Vec<_> = args
-                    .split_whitespace()
+                let p: Vec<_> = components(args)
+                    .into_iter()
                     .map(Length::parse)
                     .collect::<Option<_>>()?;
                 if p.is_empty() || p.len() > 4 {

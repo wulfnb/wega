@@ -582,10 +582,30 @@ Progress (2026-11-22):
   - An inline box now has one fragment per line, not one per text run, so its background and
     `getClientRects()` no longer split at a nested element.
   - Not yet: `backdrop-filter`, `text-shadow`, `url()` filters; blurred outer shadows still use
-    the largest corner; a filter does not contain fixed or absolute descendants (nor does a
-    transform).
-- **Open, from the list above:** tables, grid, SVG child rects, the
-  Google card width, Verdana fallback width and viewport `overflow:hidden`.
+    the largest corner; neither a filter nor a transform contains fixed descendants.
+- **Done: tables, grid and flex alignment (2026-12-23).**
+  - Tables: `layout/core/table_grid.rs` and `layout/inline/table_columns.rs` (cell grid and
+    column widths), `layout/table/table.rs` (rows, captions, collapsed borders).
+  - Grid: `layout/inline/grid_placement.rs` (named lines and areas, spans, dense and column
+    flow, auto-repeat), `layout/inline/grid_tracks.rs` (CSS Grid 2 §12) and `layout/grid`.
+  - Flex: `align-self`, auto margins, baselines, minimum and maximum sizes, `order`.
+  - Absolutely positioned boxes are laid out by their containing block once its size is final;
+    a transform or filter makes one.
+  - Contents of a stretched flex or grid item resolve percentage heights
+    (`layout/core/indefinite.rs`).
+- **Done: text and values the sites needed (2026-12-23).**
+  - `line-height: normal` from font metrics, `letter-spacing`, `word-spacing`,
+    `font-size-adjust`, `text-wrap`, the `lh` unit, nested math functions, em-based default
+    margins, and Chrome's default fonts and their metric equivalents. This also settled the
+    Verdana fallback width and the Google card.
+  - `css/values/transform.rs`: percentages in `transform`; `translate`, `rotate` and `scale`.
+  - SVG child elements have client rects.
+  - A viewport with `overflow: hidden` scrolls for scripts only.
+- WPT, 11 layout suites (7,203 tests, this machine): 2,439 → 2,810 passing between the table
+  work and the end of the grid and flex work. Most of the 69 lost tests need subgrid or
+  grid-lanes and passed by luck.
+- **Open:** `aspect-ratio`; `safe` alignment; subgrid; vertical writing modes in block, inline
+  and grid layout; fieldset as a flex or grid container; `box-decoration-break`.
 
 ### Phase 5: Performance
 1. Selector map and bloom filter (`css/cache`).

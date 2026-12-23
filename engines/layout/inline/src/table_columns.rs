@@ -10,6 +10,8 @@ pub struct ColumnWidth {
     pub max: f64,
     /// A fraction of the table's width.
     pub percent: Option<f64>,
+    /// In fixed layout, the padding and borders a percentage does not include.
+    pub percent_frame: f64,
     /// An authored length: the column takes no spare width while others can.
     pub fixed: Option<f64>,
     /// `visibility: collapse`.
@@ -120,9 +122,15 @@ impl TableColumns {
             let between = table.style.border_spacing.0 * (share - 1.0);
             let width = authored(cell, base).map(|w| (w - between).max(0.0) / share);
             let percent = percentage(cell.style.width).map(|p| p / share);
+            let percent_frame = if cell.style.box_sizing == BoxSizing::BorderBox {
+                0.0
+            } else {
+                frame(cell, base) / share
+            };
             for column in columns {
                 if column.fixed.is_none() && column.percent.is_none() {
                     (column.fixed, column.percent) = (width, percent);
+                    column.percent_frame = percent_frame;
                 }
             }
         }
@@ -271,7 +279,11 @@ impl TableColumns {
         let mut widths: Vec<f64> = self
             .columns
             .iter()
-            .map(|c| c.fixed.or(c.percent.map(|p| p * room)).unwrap_or(0.0))
+            .map(|c| {
+                c.fixed
+                    .or(c.percent.map(|p| p * room + c.percent_frame))
+                    .unwrap_or(0.0)
+            })
             .collect();
         let open = |c: &ColumnWidth| c.fixed.is_none() && c.percent.is_none();
         let weights: Vec<f64> = if self.columns.iter().any(open) {

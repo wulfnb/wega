@@ -1,28 +1,28 @@
 {
   "example": {
-    "geometry": 0.417,
-    "sizes": 0.667,
-    "pixels": 0.962
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.976
   },
   "google": {
-    "geometry": 0.295,
-    "sizes": 0.462,
-    "pixels": 0.821
+    "geometry": 0.939,
+    "sizes": 0.955,
+    "pixels": 0.966
   },
   "hackernews": {
-    "geometry": 0.048,
-    "sizes": 0.462,
-    "pixels": 0.905
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.961
   },
   "wikipedia": {
-    "geometry": 0.075,
-    "sizes": 0.395,
-    "pixels": 0.896
+    "geometry": 0.812,
+    "sizes": 0.972,
+    "pixels": 0.916
   },
   "edudia": {
-    "geometry": 0.255,
-    "sizes": 0.532,
-    "pixels": 0.953
+    "geometry": 1.0,
+    "sizes": 1.0,
+    "pixels": 0.994
   },
   "environment": "linux-245-abe3f4b2af30bfff"
 }

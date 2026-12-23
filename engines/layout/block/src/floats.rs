@@ -47,6 +47,10 @@ pub(crate) fn layout_lines(
             move_floats(child, content, &layout.placed);
         }
     }
+    let line_start = empty_line_start(b, content.width);
+    for child in &mut b.children {
+        static_in_lines(child, line_start, &layout.static_points);
+    }
     layout.height
 }
 
@@ -70,12 +74,49 @@ fn prepare_inline(
     } else if b.is_atomic_inline() || b.form_state.is_some() || b.replaced_size().is_some() {
         layout_box(b, cb, positioned, ctx);
     } else {
+        if b.box_type == BoxType::Inline {
+            // As in the space its lines reserve for them, percentages count as zero.
+            let (fs, rfs) = (b.style.font_size, ctx.font_size_root);
+            b.padding = resolve_insets(&b.style.padding, 0.0, fs, rfs);
+            b.margin = resolve_insets(&b.style.margin, 0.0, fs, rfs);
+            b.border = Insets {
+                top: b.style.borders.top.width,
+                right: b.style.borders.right.width,
+                bottom: b.style.borders.bottom.width,
+                left: b.style.borders.left.width,
+            };
+        }
         // `<br clear>`: the next line starts below the floats.
         if b.box_type == BoxType::Inline && b.text_content.is_some() && clear != (false, false) {
             inside.insert(key, InlineFloat { size: None, clear });
         }
         for child in &mut b.children {
             prepare_inline(child, cb, positioned, ctx, inside);
+        }
+    }
+}
+
+/// Record the static positions of the out-of-flow boxes in inline content.
+fn static_in_lines(b: &mut LayoutBox, line_start: f64, points: &HashMap<u64, StaticPoint>) {
+    if b.is_out_of_flow() {
+        let inline_level = b.style.display.is_inline_level();
+        let point = b.node.and_then(|k| points.get(&k.as_u64()));
+        let (x, y) = match point {
+            Some(p) if inline_level => (p.x, p.top),
+            // A block-level box would start its own line, below the text before it.
+            Some(p) if p.x > p.line_start + 0.5 => (0.0, p.bottom),
+            Some(p) => (0.0, p.top),
+            None if inline_level => (line_start, 0.0),
+            None => (0.0, 0.0),
+        };
+        b.static_position = StaticPosition {
+            x,
+            y,
+            end: (0.0, 0.0),
+        };
+    } else if b.box_type == BoxType::Inline {
+        for child in &mut b.children {
+            static_in_lines(child, line_start, points);
         }
     }
 }

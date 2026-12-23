@@ -5,6 +5,7 @@ use wega_css_values::*;
 use wega_layout_block::*;
 use wega_layout_core::*;
 use wega_layout_inline::*;
+use wega_style::*;
 
 mod grid;
 

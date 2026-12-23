@@ -9,6 +9,8 @@ pub struct ComputedStyle {
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     pub width: Length,
+    /// `width: min-content` and the like; `width` is `auto` then.
+    pub width_of_content: Option<ContentSize>,
     pub height: Length,
     pub min_width: Length,
     pub max_width: Length,
@@ -43,6 +45,16 @@ pub struct ComputedStyle {
     pub clip_path: Option<ClipPath>,
     pub custom_properties: std::collections::BTreeMap<String, String>,
     pub line_height_factor: Option<f64>,
+    pub font_size_adjust: Option<FontSizeAdjust>,
+    /// Glyph size over `font-size`; layout sets it from `font_size_adjust`.
+    pub font_scale: f64,
+    /// `text-wrap-style: balance`.
+    pub text_balance: bool,
+    /// Extra space after each character and each word, in px.
+    pub letter_spacing: f64,
+    pub word_spacing: f64,
+    /// `line-height: normal`: layout sets `line_height` from the metrics of the font.
+    pub line_height_normal: bool,
     pub font_size: f64,
     /// Computed root font metric for rem units; propagated with style context.
     pub root_font_size: f64,
@@ -75,16 +87,19 @@ pub struct ComputedStyle {
     pub column_gap_percent: f64,
     pub grid_template_columns: Vec<GridTrack>,
     pub grid_template_rows: Vec<GridTrack>,
-    pub grid_column_start: Option<i32>,
-    pub grid_row_start: Option<i32>,
-    pub grid_column_span: usize,
-    pub grid_row_span: usize,
-    /// Explicit end lines (negative counts from the end), resolved at layout.
-    pub grid_column_end: Option<i32>,
-    pub grid_row_end: Option<i32>,
-    /// Named area placement per axis (`grid-area: main`, `grid-column: main`).
-    pub grid_column_name: Option<String>,
-    pub grid_row_name: Option<String>,
+    /// `(start, end)`.
+    pub grid_column: (GridLine, GridLine),
+    pub grid_row: (GridLine, GridLine),
+    /// Implicit tracks, repeated; empty is `auto`.
+    pub grid_auto_columns: Vec<GridTrack>,
+    pub grid_auto_rows: Vec<GridTrack>,
+    pub grid_auto_flow: GridAutoFlow,
+    /// `None` is `auto`: what the container's `align-items` says.
+    pub align_self: Option<AlignItems>,
+    pub justify_items: AlignItems,
+    pub justify_self: Option<AlignItems>,
+    /// The order of a flex or grid item.
+    pub order: i32,
     pub grid_template_areas: Vec<Vec<String>>,
     /// `(horizontal, vertical)`.
     pub border_spacing: (f64, f64),
@@ -102,6 +117,10 @@ pub struct ComputedStyle {
     /// horizontal value.
     pub border_radii: [(f64, f64); 4],
     pub transform: Option<Transform>,
+    /// The individual transforms, applied before `transform` in this order.
+    pub translate: Option<Transform>,
+    pub rotate: Option<Transform>,
+    pub scale: Option<Transform>,
     pub transform_origin: (Length, Length),
     /// The first layer is painted on top.
     pub box_shadow: Vec<BoxShadow>,
@@ -136,6 +155,7 @@ impl Default for ComputedStyle {
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             width: Length::Auto,
+            width_of_content: None,
             height: Length::Auto,
             min_width: Length::Auto,
             max_width: Length::Auto,
@@ -166,6 +186,12 @@ impl Default for ComputedStyle {
             clip_path: None,
             custom_properties: Default::default(),
             line_height_factor: Some(1.25),
+            font_size_adjust: None,
+            font_scale: 1.0,
+            text_balance: false,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            line_height_normal: true,
             font_size: 16.0,
             root_font_size: 16.0,
             line_height: 20.0,
@@ -175,7 +201,7 @@ impl Default for ComputedStyle {
             font_italic: false,
             white_space: WhiteSpace::Normal,
             flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::FlexStart,
+            justify_content: JustifyContent::Normal,
             align_items: AlignItems::Stretch,
             flex_grow: 0.0,
             flex_shrink: 1.0,
@@ -192,14 +218,15 @@ impl Default for ComputedStyle {
             column_gap_percent: 0.0,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
-            grid_column_start: None,
-            grid_row_start: None,
-            grid_column_span: 1,
-            grid_row_span: 1,
-            grid_column_end: None,
-            grid_row_end: None,
-            grid_column_name: None,
-            grid_row_name: None,
+            grid_column: Default::default(),
+            grid_row: Default::default(),
+            grid_auto_columns: Vec::new(),
+            grid_auto_rows: Vec::new(),
+            grid_auto_flow: GridAutoFlow::default(),
+            align_self: None,
+            justify_items: AlignItems::Stretch,
+            justify_self: None,
+            order: 0,
             grid_template_areas: Vec::new(),
             border_spacing: (0.0, 0.0),
             border_collapse: false,
@@ -209,6 +236,9 @@ impl Default for ComputedStyle {
             visibility_collapse: false,
             border_radii: [(0.0, 0.0); 4],
             transform: None,
+            translate: None,
+            rotate: None,
+            scale: None,
             transform_origin: (Length::Percent(50.0), Length::Percent(50.0)),
             box_shadow: Vec::new(),
             filter: Vec::new(),
@@ -244,6 +274,36 @@ impl ComputedStyle {
 }
 
 impl ComputedStyle {
+    pub fn has_transform(&self) -> bool {
+        self.transforms().next().is_some()
+    }
+
+    fn transforms(&self) -> impl Iterator<Item = &Transform> {
+        [&self.translate, &self.rotate, &self.scale, &self.transform]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The transform of a border box of `width` by `height`, about its origin.
+    pub fn transform_matrix(&self, width: f64, height: f64) -> Option<kurbo::Affine> {
+        let font = self.font_size;
+        let (x, y) = &self.transform_origin;
+        let origin = kurbo::Vec2::new(x.resolve(width, font, 16.0), y.resolve(height, font, 16.0));
+        self.has_transform().then(|| {
+            kurbo::Affine::translate(origin)
+                * self
+                    .transforms()
+                    .map(|t| t.resolve(width, height, font))
+                    .fold(kurbo::Affine::IDENTITY, |all, t| all * t)
+                * kurbo::Affine::translate(-origin)
+        })
+    }
+
+    /// Whether the box contains its absolutely positioned descendants.
+    pub fn contains_positioned(&self) -> bool {
+        self.position != Position::Static || self.has_transform() || !self.filter.is_empty()
+    }
+
     /// The color glyphs are painted with.
     pub fn text_paint_color(&self) -> Color {
         self.text_fill_color.unwrap_or(self.color)

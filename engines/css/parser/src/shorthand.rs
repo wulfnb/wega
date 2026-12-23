@@ -14,8 +14,34 @@ pub fn shorthand_properties(property: &str) -> &'static [&'static str] {
             "line-height",
             "font-family",
         ],
+        "place-content" => &["align-content", "justify-content"],
+        "place-items" => &["align-items", "justify-items"],
+        "place-self" => &["align-self", "justify-self"],
         _ => &[],
     }
+}
+
+/// `place-*`: one value for both axes, or `<align> <justify>`.
+fn place_shorthand(names: &[&'static str], css: &str) -> Option<Vec<(&'static str, String)>> {
+    let words: Vec<&str> = components(css);
+    // `safe center` and `first baseline` are single values of two words.
+    let first = match words.first()?.to_ascii_lowercase().as_str() {
+        "safe" | "unsafe" | "first" | "last" => 2,
+        _ => 1,
+    };
+    let align = words.get(..first)?.join(" ");
+    let justify = match &words[first..] {
+        [] => align.clone(),
+        rest => rest.join(" "),
+    };
+    let values = [(names[0], align), (names[1], justify)];
+    let valid = |(name, value): &(&'static str, String)| {
+        matches!(
+            PropertyDeclaration::parse_value(name, value),
+            Parsed::Typed(_)
+        )
+    };
+    values.iter().all(valid).then(|| values.to_vec())
 }
 
 pub fn expand_shorthand(decl: Declaration) -> Vec<Declaration> {
@@ -40,6 +66,8 @@ pub fn expand_shorthand(decl: Declaration) -> Vec<Declaration> {
         flex_shorthand(&decl.value)
     } else if decl.property == "flex-flow" {
         flex_flow_shorthand(&decl.value)
+    } else if decl.property.starts_with("place-") {
+        place_shorthand(names, &decl.value)
     } else {
         return vec![decl];
     };
@@ -93,13 +121,13 @@ pub(crate) fn font_shorthand(css: &str) -> Option<Vec<(&'static str, String)>> {
 }
 
 pub(crate) fn flex_shorthand(css: &str) -> Option<Vec<(&'static str, String)>> {
-    let values: Vec<_> = css.split_ascii_whitespace().collect();
+    let values: Vec<_> = components(css);
     let (grow, shrink, basis) = match values.as_slice() {
         ["none"] => (0.0, 0.0, "auto".to_owned()),
         ["auto"] => (1.0, 1.0, "auto".to_owned()),
         ["initial"] => (0.0, 1.0, "auto".to_owned()),
         [grow] => {
-            if let Ok(g) = grow.parse::<f64>() {
+            if let Some(g) = css_number(grow) {
                 (g, 1.0, "0%".into())
             } else {
                 Length::parse(grow)?;
@@ -107,8 +135,8 @@ pub(crate) fn flex_shorthand(css: &str) -> Option<Vec<(&'static str, String)>> {
             }
         }
         [grow, second] => {
-            let g = grow.parse::<f64>().ok()?;
-            if let Ok(s) = second.parse::<f64>() {
+            let g = css_number(grow)?;
+            if let Some(s) = css_number(second) {
                 (g, s, "0%".into())
             } else {
                 Length::parse(second)?;
@@ -117,11 +145,7 @@ pub(crate) fn flex_shorthand(css: &str) -> Option<Vec<(&'static str, String)>> {
         }
         [grow, shrink, basis] => {
             Length::parse(basis)?;
-            (
-                grow.parse::<f64>().ok()?,
-                shrink.parse::<f64>().ok()?,
-                basis.to_string(),
-            )
+            (css_number(grow)?, css_number(shrink)?, basis.to_string())
         }
         _ => return None,
     };

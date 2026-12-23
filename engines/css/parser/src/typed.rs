@@ -43,6 +43,8 @@ pub enum PropertyDeclaration {
     Height(Length),
     MinWidth(Length),
     MaxWidth(Length),
+    /// `width: min-content` and the like.
+    WidthOfContent(ContentSize),
     MinHeight(Length),
     MaxHeight(Length),
     Margin(Side, Length),
@@ -86,6 +88,10 @@ pub enum PropertyDeclaration {
     FontWeight(f32),
     FontItalic(bool),
     LineHeight(LineHeight),
+    FontSizeAdjust(Option<FontSizeAdjust>),
+    TextWrap(TextWrap),
+    LetterSpacing(Length),
+    WordSpacing(Length),
     WhiteSpace(WhiteSpace),
     TextAlign(TextAlign),
     VerticalAlign(VerticalAlign),
@@ -97,6 +103,10 @@ pub enum PropertyDeclaration {
     FlexDirection(FlexDirection),
     JustifyContent(JustifyContent),
     AlignItems(AlignItems),
+    AlignSelf(Option<AlignItems>),
+    JustifyItems(AlignItems),
+    JustifySelf(Option<AlignItems>),
+    Order(i32),
     FlexGrow(f64),
     FlexShrink(f64),
     FlexBasis(Length),
@@ -112,9 +122,15 @@ pub enum PropertyDeclaration {
     GridTemplateColumns(Vec<GridTrack>),
     GridTemplateRows(Vec<GridTrack>),
     GridTemplateAreas(Vec<Vec<String>>),
+    GridAutoColumns(Vec<GridTrack>),
+    GridAutoRows(Vec<GridTrack>),
+    GridAutoFlow(GridAutoFlow),
     // Transforms and effects.
     Transform(Option<Box<Transform>>),
     TransformOrigin((Length, Length)),
+    Translate(Option<Box<Transform>>),
+    Rotate(Option<Box<Transform>>),
+    Scale(Option<Box<Transform>>),
     ObjectFit(ObjectFit),
     ObjectPosition((Length, Length)),
     BoxShadow(Vec<BoxShadow<Length>>),
@@ -173,7 +189,7 @@ const CURSORS: &[&str] = &[
 
 /// `transform-origin` and `object-position`: keywords or lengths, y defaults to center.
 fn origin(value: &str) -> Option<(Length, Length)> {
-    let p: Vec<_> = value.split_ascii_whitespace().collect();
+    let p: Vec<_> = components(value);
     let axis = |v: &str| match v {
         "center" => Some(Length::Percent(50.0)),
         "left" | "top" => Some(Length::Percent(0.0)),
@@ -187,6 +203,24 @@ fn origin(value: &str) -> Option<(Length, Length)> {
             .and_then(|v| axis(v))
             .unwrap_or(Length::Percent(50.0)),
     ))
+}
+
+/// `letter-spacing` and `word-spacing`: `normal` or a length.
+fn spacing(value: &str) -> Option<Length> {
+    if value.eq_ignore_ascii_case("normal") {
+        return Some(Length::Px(0.0));
+    }
+    Length::parse(value)
+        .map(viewport_px)
+        .filter(|l| *l != Length::Auto)
+}
+
+/// `none`, or an individual transform.
+fn none_or(value: &str, parse: fn(&str) -> Option<Transform>) -> Option<Option<Box<Transform>>> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    parse(value).map(|v| Some(Box::new(v)))
 }
 
 /// A length that is not negative where the property forbids negative values.
@@ -338,6 +372,7 @@ impl PropertyDeclaration {
         ) || lower.contains("var(")
             || lower.contains("attr(")
             || lower.contains("currentcolor")
+            || resolve_line_height_units(&lower, 0.0).is_some()
             // Math functions resolve viewport units against the style pass's viewport,
             // which is only known at cascade time.
             || (lower.contains('(') && ["vw", "vh", "vmin", "vmax"].iter().any(|u| lower.contains(u)))
@@ -352,6 +387,11 @@ impl PropertyDeclaration {
     pub fn parse_value(property: &str, value: &str) -> Parsed {
         let lower = value.trim().to_ascii_lowercase();
         let length = |make: fn(Length) -> Self| Length::parse(value).map(make);
+        // `none` is no limit.
+        let limit = |make: fn(Length) -> Self| match value {
+            "none" => Some(make(Length::Auto)),
+            _ => length(make),
+        };
         let side =
             |make: fn(Side, Length) -> Self, side| Length::parse(value).map(|l| make(side, l));
         use PropertyDeclaration as P;
@@ -364,12 +404,14 @@ impl PropertyDeclaration {
             "pointer-events" => {
                 matches!(value, "auto" | "none").then(|| P::PointerEvents(value == "auto"))
             }
-            "width" => length(P::Width),
+            "width" => ContentSize::parse(value)
+                .map(P::WidthOfContent)
+                .or_else(|| length(P::Width)),
             "height" => length(P::Height),
             "min-width" => length(P::MinWidth),
-            "max-width" => length(P::MaxWidth),
+            "max-width" => limit(P::MaxWidth),
             "min-height" => length(P::MinHeight),
-            "max-height" => length(P::MaxHeight),
+            "max-height" => limit(P::MaxHeight),
             "margin-top" => side(P::Margin, Side::Top),
             "margin-right" => side(P::Margin, Side::Right),
             "margin-bottom" => side(P::Margin, Side::Bottom),
@@ -465,7 +507,7 @@ impl PropertyDeclaration {
             "line-height" => {
                 if value == "normal" {
                     Some(P::LineHeight(LineHeight::Normal))
-                } else if let Ok(factor) = value.parse::<f64>() {
+                } else if let Some(factor) = css_number(value) {
                     (factor >= 0.0 && factor.is_finite())
                         .then_some(P::LineHeight(LineHeight::Factor(factor)))
                 } else {
@@ -474,6 +516,12 @@ impl PropertyDeclaration {
                         .map(|l| P::LineHeight(LineHeight::Length(l)))
                 }
             }
+            "font-size-adjust" => FontSizeAdjust::parse(value).map(P::FontSizeAdjust),
+            "text-wrap" | "text-wrap-mode" | "text-wrap-style" => {
+                TextWrap::parse(property, value).map(P::TextWrap)
+            }
+            "letter-spacing" => spacing(value).map(P::LetterSpacing),
+            "word-spacing" => spacing(value).map(P::WordSpacing),
             "white-space" => WhiteSpace::parse(value).map(P::WhiteSpace),
             "text-align" => TextAlign::parse(value).map(P::TextAlign),
             "vertical-align" => VerticalAlign::parse(value).map(P::VerticalAlign),
@@ -483,6 +531,12 @@ impl PropertyDeclaration {
             "flex-direction" => FlexDirection::parse(value).map(P::FlexDirection),
             "justify-content" => JustifyContent::parse(value).map(P::JustifyContent),
             "align-items" => AlignItems::parse(value).map(P::AlignItems),
+            "align-self" if lower == "auto" => Some(P::AlignSelf(None)),
+            "align-self" => AlignItems::parse(value).map(|v| P::AlignSelf(Some(v))),
+            "justify-items" => AlignItems::parse_justify(value).map(P::JustifyItems),
+            "justify-self" if lower == "auto" => Some(P::JustifySelf(None)),
+            "justify-self" => AlignItems::parse_justify(value).map(|v| P::JustifySelf(Some(v))),
+            "order" => value.trim().parse().ok().map(P::Order),
             "flex-grow" => css_number(value).filter(|g| *g >= 0.0).map(P::FlexGrow),
             "flex-shrink" => css_number(value).filter(|s| *s >= 0.0).map(P::FlexShrink),
             "flex-basis" => Length::parse(value).filter(non_negative).map(P::FlexBasis),
@@ -506,11 +560,17 @@ impl PropertyDeclaration {
             "column-gap" => gap_value(value).map(P::ColumnGap),
             "grid-template-columns" => tracks(value).map(P::GridTemplateColumns),
             "grid-template-rows" => tracks(value).map(P::GridTemplateRows),
+            "grid-auto-columns" => tracks(value).map(P::GridAutoColumns),
+            "grid-auto-rows" => tracks(value).map(P::GridAutoRows),
+            "grid-auto-flow" => GridAutoFlow::parse(value).map(P::GridAutoFlow),
             "grid-template-areas" => {
                 Some(P::GridTemplateAreas(grid_areas(value).unwrap_or_default()))
             }
             "transform" => Some(P::Transform(Transform::parse(value).map(Box::new))),
             "transform-origin" => origin(value).map(P::TransformOrigin),
+            "translate" => none_or(value, Transform::parse_translate).map(P::Translate),
+            "rotate" => none_or(value, Transform::parse_rotate).map(P::Rotate),
+            "scale" => none_or(value, Transform::parse_scale).map(P::Scale),
             "object-fit" => ObjectFit::parse(value).map(P::ObjectFit),
             "object-position" => origin(value).map(P::ObjectPosition),
             "content" => Content::parse(value).map(P::Content),

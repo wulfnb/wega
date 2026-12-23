@@ -6,78 +6,124 @@ type Error = ParseError<()>;
 // Length expressions retain dimensional terms until the containing block is known.
 /// A unitless `calc()`/`min()`/`max()`/`clamp()` result, e.g. `calc(10 * -1)`.
 pub fn calc_number(css: &str) -> Option<f64> {
-    let mut p = Parser::new(css);
-    p.parse_entirely(|p| {
-        let name = p.expect_function()?.to_ascii_lowercase();
-        p.parse_nested_block(|p| {
-            let number = |q: Quantity| match q {
-                Quantity::Number(n) => Ok(n),
-                _ => Err(ParseError::unexpected_token()),
-            };
-            if name == "calc" {
-                return number(expression(p, 0)?);
-            }
-            let args = p.parse_comma_separated(|p| expression(p, 0).and_then(number))?;
-            Ok(match (name.as_str(), args.as_slice()) {
-                ("min", [_, ..]) => args.iter().copied().fold(f64::INFINITY, f64::min),
-                ("max", [_, ..]) => args.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                ("clamp", [lo, v, hi]) => v.min(*hi).max(*lo),
-                _ => return Err(ParseError::unexpected_token()),
-            })
-        })
-    })
-    .ok()
-    .filter(|n: &f64| n.is_finite())
-}
-
-pub(crate) fn narrow(v: [f64; 4]) -> [f32; 4] {
-    v.map(|x| x as f32)
+    match parse_math(css)? {
+        Quantity::Number(n) if n.is_finite() => Some(n),
+        _ => None,
+    }
 }
 
 pub fn calc_length(css: &str) -> Option<Length> {
+    match parse_math(css)? {
+        Quantity::Number(0.0) => Some(Length::Calc([0.0; 4])),
+        Quantity::Number(_) => None,
+        Quantity::Length(v) => Some(Length::Calc(v)),
+        Quantity::Clamp(v) => Some(Length::Clamp(v.map(|v| v.map(|x| x as f32)))),
+    }
+}
+
+fn parse_math(css: &str) -> Option<Quantity> {
     let mut p = Parser::new(css);
     p.parse_entirely(|p| {
         let name = p.expect_function()?.to_ascii_lowercase();
-        p.parse_nested_block(|p| {
-            let linear = |q: Quantity| match q {
-                Quantity::Length(v) => Ok(v),
-                Quantity::Number(0.0) => Ok([0.0; 4]),
-                _ => Err(ParseError::unexpected_token()),
-            };
-            let pure = |v: &[f64; 4]| v[1] == 0.0 && v[2] == 0.0 && v[3] == 0.0;
-            if name == "calc" {
-                return Ok(Length::Calc(linear(expression(p, 0)?)?));
-            }
-            let args = p.parse_comma_separated(|p| expression(p, 0).and_then(linear))?;
-            let (inf, neg) = (
-                [f64::INFINITY, 0.0, 0.0, 0.0],
-                [f64::NEG_INFINITY, 0.0, 0.0, 0.0],
-            );
-            Ok(match (name.as_str(), args.as_slice()) {
-                ("clamp", [lo, value, hi]) => Length::Clamp([*lo, *value, *hi].map(narrow)),
-                ("min" | "max", [only]) => Length::Calc(*only),
-                ("min" | "max", many) if many.iter().all(pure) => {
-                    let values = many.iter().map(|v| v[0]);
-                    Length::Px(if name == "min" {
-                        values.fold(f64::INFINITY, f64::min)
-                    } else {
-                        values.fold(f64::NEG_INFINITY, f64::max)
-                    })
-                }
-                // Mixed-unit lists beyond two arguments keep the first pair.
-                ("min", [a, b, ..]) => Length::Clamp([neg, *a, *b].map(narrow)),
-                ("max", [a, b, ..]) => Length::Clamp([*a, *b, inf].map(narrow)),
-                _ => return Err(ParseError::unexpected_token()),
-            })
-        })
+        p.parse_nested_block(|p| math_function(&name, p, 0))
     })
     .ok()
 }
 
-#[derive(Clone, Copy)]
+/// The arguments of `calc()`, `min()`, `max()` or `clamp()`.
+fn math_function(name: &str, p: &mut Parser<'_>, depth: usize) -> Result<Quantity, Error> {
+    let error = || ParseError::unexpected_token();
+    if name == "calc" {
+        return expression(p, depth);
+    }
+    if !matches!(name, "min" | "max" | "clamp") {
+        return Err(error());
+    }
+    let args = p.parse_comma_separated(|p| expression(p, depth))?;
+    if name == "clamp" && args.len() != 3 {
+        return Err(error());
+    }
+    let pick = |values: &[f64]| match (name, values) {
+        ("clamp", [lo, value, hi]) => value.min(*hi).max(*lo),
+        ("min", _) => values.iter().copied().fold(f64::INFINITY, f64::min),
+        _ => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    };
+    let numbers = args.iter().map(|q| match q {
+        Quantity::Number(n) => Some(*n),
+        _ => None,
+    });
+    if let Some(numbers) = numbers.collect::<Option<Vec<f64>>>() {
+        return Ok(Quantity::Number(pick(&numbers)));
+    }
+    // A bare zero counts as a length here.
+    let args = args.into_iter().map(|q| match q {
+        Quantity::Number(0.0) => Ok(Quantity::Length([0.0; 4])),
+        Quantity::Number(_) => Err(error()),
+        q => Ok(q),
+    });
+    let args = args.collect::<Result<Vec<_>, _>>()?;
+    let pixels = args.iter().map(|q| match q {
+        Quantity::Length([px, 0.0, 0.0, 0.0]) => Some(*px),
+        _ => None,
+    });
+    if let Some(pixels) = pixels.collect::<Option<Vec<f64>>>() {
+        return Ok(Quantity::Length([pick(&pixels), 0.0, 0.0, 0.0]));
+    }
+    let bound = |v: f64| [v, 0.0, 0.0, 0.0];
+    let (inf, neg) = (bound(f64::INFINITY), bound(f64::NEG_INFINITY));
+    use Quantity::{Clamp, Length as Linear};
+    Ok(match (name, args.as_slice()) {
+        ("clamp", [Linear(lo), Linear(value), Linear(hi)]) => Clamp([*lo, *value, *hi]),
+        ("min" | "max", [only]) => *only,
+        // One of the two is already bounded on the other side.
+        ("min", [Clamp([lo, v, hi]), Linear(a), ..] | [Linear(a), Clamp([lo, v, hi]), ..])
+            if *hi == inf =>
+        {
+            Clamp([*lo, *v, *a])
+        }
+        ("max", [Clamp([lo, v, hi]), Linear(a), ..] | [Linear(a), Clamp([lo, v, hi]), ..])
+            if *lo == neg =>
+        {
+            Clamp([*a, *v, *hi])
+        }
+        // Mixed-unit lists beyond two arguments keep the first pair.
+        ("min", [Linear(a), Linear(b), ..]) => Clamp([neg, *a, *b]),
+        ("max", [Linear(a), Linear(b), ..]) => Clamp([*a, *b, inf]),
+        _ => return Err(error()),
+    })
+}
+
+/// A value while its expression is parsed. Lengths are linear `[px, %, em, rem]` terms.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Quantity {
     Number(f64),
     Length([f64; 4]),
+    /// `clamp(lo, value, hi)`; it stays one when a length is added or it is scaled.
+    Clamp([[f64; 4]; 3]),
+}
+
+impl Quantity {
+    fn scaled(self, scale: f64) -> Self {
+        let terms = |v: [f64; 4]| v.map(|x| x * scale);
+        match self {
+            Self::Number(v) => Self::Number(v * scale),
+            Self::Length(v) => Self::Length(terms(v)),
+            Self::Clamp(_) if scale == 0.0 => Self::Length([0.0; 4]),
+            Self::Clamp([lo, v, hi]) if scale < 0.0 => Self::Clamp([hi, v, lo].map(terms)),
+            Self::Clamp(v) => Self::Clamp(v.map(terms)),
+        }
+    }
+    fn plus(self, other: Self) -> Option<Self> {
+        let sum = |a: [f64; 4], b: [f64; 4]| std::array::from_fn(|i| a[i] + b[i]);
+        Some(match (self, other) {
+            (Self::Number(a), Self::Number(b)) => Self::Number(a + b),
+            (Self::Length(a), Self::Length(b)) => Self::Length(sum(a, b)),
+            (Self::Clamp(c), Self::Length(l)) | (Self::Length(l), Self::Clamp(c)) => {
+                Self::Clamp(c.map(|v| sum(v, l)))
+            }
+            _ => return None,
+        })
+    }
 }
 
 pub(crate) fn expression(p: &mut Parser<'_>, depth: usize) -> Result<Quantity, Error> {
@@ -89,16 +135,9 @@ pub(crate) fn expression(p: &mut Parser<'_>, depth: usize) -> Result<Quantity, E
             _ => return Err(ParseError::unexpected_token()),
         };
         let b = product(p, depth)?;
-        a = match (a, b) {
-            (Quantity::Number(a), Quantity::Number(b)) => Quantity::Number(a + op * b),
-            (Quantity::Length(mut a), Quantity::Length(b)) => {
-                for i in 0..4 {
-                    a[i] += op * b[i];
-                }
-                Quantity::Length(a)
-            }
-            _ => return Err(ParseError::unexpected_token()),
-        };
+        a = a
+            .plus(b.scaled(op))
+            .ok_or_else(ParseError::unexpected_token)?;
     }
     Ok(a)
 }
@@ -122,15 +161,7 @@ pub(crate) fn product(p: &mut Parser<'_>, depth: usize) -> Result<Quantity, Erro
             (a, Quantity::Number(b), '/') if b != 0.0 => (a, 1.0 / b),
             _ => return Err(ParseError::unexpected_token()),
         };
-        a = match quantity {
-            Quantity::Number(v) => Quantity::Number(v * scale),
-            Quantity::Length(mut v) => {
-                for x in &mut v {
-                    *x *= scale;
-                }
-                Quantity::Length(v)
-            }
-        };
+        a = quantity.scaled(scale);
     }
     Ok(a)
 }
@@ -156,8 +187,9 @@ pub(crate) fn atom(p: &mut Parser<'_>, depth: usize) -> Result<Quantity, Error> 
             }
         }
         Token::ParenthesisBlock => return p.parse_nested_block(|p| expression(p, depth + 1)),
-        Token::Function(f) if f.eq_ignore_ascii_case("calc") => {
-            return p.parse_nested_block(|p| expression(p, depth + 1));
+        Token::Function(f) => {
+            let name = f.to_ascii_lowercase();
+            return p.parse_nested_block(|p| math_function(&name, p, depth + 1));
         }
         _ => return Err(ParseError::unexpected_token()),
     }
@@ -189,4 +221,21 @@ pub(crate) fn consume_at(input: &mut Parser<'_>, depth: usize) -> Result<(), Err
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_lengths_nest_in_other_math() {
+        let at = |css: &str, parent: f64| calc_length(css).unwrap().resolve(parent, 10.0, 16.0);
+        assert_eq!(at("calc(clamp(20rem, 25%, 26rem) / 2)", 1400.0), 175.0);
+        assert_eq!(at("calc(100% - min(50%, 30px))", 100.0), 70.0);
+        assert_eq!(at("calc(100% - min(50%, 30px))", 40.0), 20.0);
+        assert_eq!(at("min(max(20px, 10%), 5em)", 1000.0), 50.0);
+        assert_eq!(at("max(10px, 20px)", 0.0), 20.0);
+        assert_eq!(calc_number("calc(2 * max(1, 3))"), Some(6.0));
+        assert_eq!(calc_length("calc(1px + 2)"), None);
+    }
 }

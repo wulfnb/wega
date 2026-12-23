@@ -28,6 +28,17 @@ pub struct InlineLayout {
     pub height: f64,
     /// Margin box positions of the floats inside the text.
     pub placed: HashMap<u64, Point>,
+    /// The places of the out-of-flow boxes in the text, by key.
+    pub static_points: HashMap<u64, StaticPoint>,
+}
+
+/// Where an out-of-flow box appears in a line, relative to the content box.
+#[derive(Clone, Copy, Debug)]
+pub struct StaticPoint {
+    pub x: f64,
+    pub line_start: f64,
+    pub top: f64,
+    pub bottom: f64,
 }
 
 impl FloatArea<'_> {

@@ -2,12 +2,21 @@
 //! style of anonymous boxes.
 use crate::*;
 
+/// Move `b` and its contents. Out-of-flow descendants that `b` does not contain are laid out
+/// later, when their containing block is done, so moving them here does no harm.
 pub fn translate_tree(b: &mut LayoutBox, dx: f64, dy: f64) {
     b.border_box.x += dx;
     b.border_box.y += dy;
     for r in &mut b.fragments {
         r.x += dx;
         r.y += dy;
+    }
+    if let Some(table) = &mut b.table {
+        let edges = table.edges.iter_mut().map(|(r, _)| r);
+        for r in table.grid.iter_mut().chain(&mut table.areas).chain(edges) {
+            r.x += dx;
+            r.y += dy;
+        }
     }
     if let Some(ref mut form) = b.form_state {
         if let Some(ref mut caret) = form.caret_rect {
@@ -67,6 +76,12 @@ pub fn anonymous_style(parent: &ComputedStyle) -> ComputedStyle {
         font_size: parent.font_size,
         line_height: parent.line_height,
         line_height_factor: parent.line_height_factor,
+        letter_spacing: parent.letter_spacing,
+        font_size_adjust: parent.font_size_adjust.clone(),
+        font_scale: parent.font_scale,
+        text_balance: parent.text_balance,
+        word_spacing: parent.word_spacing,
+        line_height_normal: parent.line_height_normal,
         font_family: parent.font_family.clone(),
         font_weight: parent.font_weight,
         font_italic: parent.font_italic,

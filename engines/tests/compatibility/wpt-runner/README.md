@@ -17,6 +17,7 @@ printf '%s\n' /resources/ /fonts/ /images/ /common/ /css/support/ /css/reference
   /css/css-color/ /css/css-values/ /css/mediaqueries/ /css/css-conditional/ /css/css-variables/ \
   /css/css-logical/ /css/css-flexbox/ /css/css-grid/ /css/CSS2/floats/ /css/CSS2/floats-clear/ \
   /css/CSS2/tables/ /css/css-backgrounds/ /css/css-display/ /css/css-sizing/ /css/css-position/ \
+  /css/CSS2/reference/ /css/css-fonts/ /css/css-tables/ /css/cssom/ \
   > .git/info/sparse-checkout
 git fetch --depth 1 --filter=blob:none origin "$(cat <engines>/tests/compatibility/wpt-runner/WPT_COMMIT)"
 git checkout FETCH_HEAD

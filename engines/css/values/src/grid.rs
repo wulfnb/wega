@@ -5,11 +5,94 @@ type Error = ParseError<()>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GridTrack {
+    /// A length or percentage, or `auto`.
     Length(Length),
+    MinContent,
+    MaxContent,
+    FitContent(Length),
     Fraction(f64),
-    MinMax(Length, Box<GridTrack>),
+    MinMax(Box<GridTrack>, Box<GridTrack>),
     /// `repeat(auto-fill | auto-fit, …)`; expanded once the container width is known.
-    AutoRepeat(Vec<GridTrack>),
+    AutoRepeat {
+        tracks: Vec<GridTrack>,
+        fit: bool,
+    },
+    /// `[a b]`: names of the line before the next track.
+    LineNames(Vec<String>),
+}
+
+/// `grid-auto-flow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GridAutoFlow {
+    pub column: bool,
+    pub dense: bool,
+}
+
+impl GridAutoFlow {
+    pub fn parse(s: &str) -> Option<Self> {
+        let lower = s.trim().to_ascii_lowercase();
+        let words: Vec<&str> = lower.split_ascii_whitespace().collect();
+        let (column, dense) = match words.as_slice() {
+            ["row"] => (false, false),
+            ["column"] => (true, false),
+            ["dense"] | ["row", "dense"] | ["dense", "row"] => (false, true),
+            ["column", "dense"] | ["dense", "column"] => (true, true),
+            _ => return None,
+        };
+        Some(Self { column, dense })
+    }
+}
+
+/// One end of a grid placement (`grid-row-start` and so on).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum GridLine {
+    #[default]
+    Auto,
+    Number(i32),
+    Span(usize),
+    /// The edge of a named area, or the line with this name.
+    Name(String),
+    /// The nth line with a name.
+    NthName(i32, String),
+}
+
+impl GridLine {
+    pub fn parse(s: &str) -> Option<Self> {
+        let (mut number, mut name, mut span) = (None, None, false);
+        for word in s.split_ascii_whitespace() {
+            if word.eq_ignore_ascii_case("span") && !span {
+                span = true;
+            } else if word.eq_ignore_ascii_case("auto") {
+                return (s.trim().len() == 4).then_some(Self::Auto);
+            } else if let Ok(n) = word.parse::<i32>() {
+                if n == 0 || number.replace(n.clamp(-1000, 1000)).is_some() {
+                    return None;
+                }
+            } else if word.starts_with(|c: char| c.is_ascii_digit() || "+.\"'(".contains(c))
+                || name.replace(word.to_owned()).is_some()
+            {
+                return None;
+            }
+        }
+        Some(match (span, number, name) {
+            // Spanning to a named line is not supported: it spans that many lines.
+            (true, n, name) if n.is_some() || name.is_some() => {
+                Self::Span(usize::try_from(n.unwrap_or(1)).ok()?)
+            }
+            (false, Some(n), Some(name)) => Self::NthName(n, name),
+            (false, Some(n), None) => Self::Number(n),
+            (false, None, Some(name)) => Self::Name(name),
+            _ => return None,
+        })
+    }
+}
+
+impl GridTrack {
+    pub const AUTO: Self = Self::Length(Length::Auto);
+    /// Whether this is a track rather than the names of a line.
+    pub fn is_track(&self) -> bool {
+        !matches!(self, Self::LineNames(_))
+    }
 }
 
 pub fn tracks(css: &str) -> Option<Vec<GridTrack>> {
@@ -29,30 +112,56 @@ pub(crate) fn track_list(p: &mut Parser<'_>, depth: usize) -> Result<Vec<GridTra
         match p.next()?.clone() {
             Token::Function(f) if f.eq_ignore_ascii_case("minmax") => {
                 out.push(p.parse_nested_block(|p| {
-                    let start = p.position();
-                    p.parse_until_before(cssparser::Delimiter::Comma, consume)?;
-                    let min = Length::parse(p.slice_from(start).trim())
-                        .ok_or_else(ParseError::unexpected_token)?;
-                    p.expect_comma()?;
-                    let mut max = track_list(p, depth + 1)?;
-                    if max.len() != 1 {
+                    let one = |mut tracks: Vec<GridTrack>| match (tracks.pop(), tracks.pop()) {
+                        (
+                            Some(
+                                GridTrack::MinMax(..)
+                                | GridTrack::AutoRepeat { .. }
+                                | GridTrack::FitContent(_)
+                                | GridTrack::LineNames(_),
+                            ),
+                            _,
+                        ) => Err(ParseError::unexpected_token()),
+                        (Some(track), None) => Ok(Box::new(track)),
+                        _ => Err(ParseError::unexpected_token()),
+                    };
+                    let min = one(p.parse_until_before(cssparser::Delimiter::Comma, |p| {
+                        track_list(p, depth + 1)
+                    })?)?;
+                    if matches!(*min, GridTrack::Fraction(_)) {
                         return Err(ParseError::unexpected_token());
                     }
-                    Ok(GridTrack::MinMax(min, Box::new(max.remove(0))))
+                    p.expect_comma()?;
+                    let max = one(track_list(p, depth + 1)?)?;
+                    Ok(GridTrack::MinMax(min, max))
                 })?)
             }
-            Token::SquareBracketBlock => continue,
-            Token::Ident(ref i)
-                if matches!(
-                    i.to_ascii_lowercase().as_str(),
-                    "min-content" | "max-content" | "auto"
-                ) =>
-            {
-                out.push(GridTrack::Length(Length::Auto))
+            Token::SquareBracketBlock => {
+                let names = p.parse_nested_block(|p| {
+                    let mut names = Vec::new();
+                    while !p.is_exhausted() {
+                        names.push(p.expect_ident()?.to_string());
+                    }
+                    Ok::<_, Error>(names)
+                })?;
+                out.push(GridTrack::LineNames(names));
+            }
+            Token::Ident(ref i) if i.eq_ignore_ascii_case("auto") => out.push(GridTrack::AUTO),
+            Token::Ident(ref i) if i.eq_ignore_ascii_case("min-content") => {
+                out.push(GridTrack::MinContent)
+            }
+            Token::Ident(ref i) if i.eq_ignore_ascii_case("max-content") => {
+                out.push(GridTrack::MaxContent)
             }
             Token::Function(f) if f.eq_ignore_ascii_case("fit-content") => {
-                p.parse_nested_block(consume)?;
-                out.push(GridTrack::Length(Length::Auto));
+                let limit = p.parse_nested_block(|p| {
+                    let start = p.position();
+                    consume(p)?;
+                    Length::parse(p.slice_from(start).trim())
+                        .filter(|l| *l != Length::Auto)
+                        .ok_or_else(ParseError::unexpected_token)
+                })?;
+                out.push(GridTrack::FitContent(limit));
             }
             Token::Function(f)
                 if f.eq_ignore_ascii_case("repeat")
@@ -71,15 +180,15 @@ pub(crate) fn track_list(p: &mut Parser<'_>, depth: usize) -> Result<Vec<GridTra
             {
                 // `try_parse` above consumed the block on success; re-read it.
                 let mut inner = Parser::new(p.slice_from(start));
-                let items = inner.parse_entirely(|p| {
+                let (fit, tracks) = inner.parse_entirely(|p| {
                     p.expect_function()?;
                     p.parse_nested_block(|p| {
-                        p.expect_ident()?;
+                        let fit = p.expect_ident()?.eq_ignore_ascii_case("auto-fit");
                         p.expect_comma()?;
-                        track_list(p, depth + 1)
+                        Ok::<_, Error>((fit, track_list(p, depth + 1)?))
                     })
                 })?;
-                out.push(GridTrack::AutoRepeat(items));
+                out.push(GridTrack::AutoRepeat { tracks, fit });
             }
             Token::Function(f) if f.eq_ignore_ascii_case("repeat") => {
                 let repeated = p.parse_nested_block(|p| {

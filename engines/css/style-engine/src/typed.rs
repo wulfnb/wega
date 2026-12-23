@@ -38,7 +38,14 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
             (style.visible, style.visibility_collapse) = (visible, collapse);
         }
         P::PointerEvents(v) => style.pointer_events = v,
-        P::Width(v) => style.width = v,
+        P::Width(v) => {
+            style.width = v;
+            style.width_of_content = None;
+        }
+        P::WidthOfContent(v) => {
+            style.width = Length::Auto;
+            style.width_of_content = Some(v);
+        }
         P::Height(v) => style.height = v,
         P::MinWidth(v) => style.min_width = v,
         P::MaxWidth(v) => style.max_width = v,
@@ -75,13 +82,29 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::FontFamily(v) => style.font_family = v,
         P::FontWeight(v) => style.font_weight = v,
         P::FontItalic(v) => style.font_italic = v,
-        P::LineHeight(LineHeight::Normal) => style.line_height_factor = Some(1.25),
-        P::LineHeight(LineHeight::Factor(f)) => style.line_height_factor = Some(f),
+        P::FontSizeAdjust(v) => style.font_size_adjust = v,
+        P::TextWrap(v) => {
+            style.text_balance = v.balance.unwrap_or(style.text_balance);
+            if let Some(wraps) = v.wraps {
+                style.white_space = style.white_space.wrapping(wraps);
+            }
+        }
+        P::LetterSpacing(v) => style.letter_spacing = v.resolve(font, font, root),
+        P::WordSpacing(v) => style.word_spacing = v.resolve(font, font, root),
+        P::LineHeight(LineHeight::Normal) => {
+            style.line_height_factor = Some(1.25);
+            style.line_height_normal = true;
+        }
+        P::LineHeight(LineHeight::Factor(f)) => {
+            style.line_height_factor = Some(f);
+            style.line_height_normal = false;
+        }
         P::LineHeight(LineHeight::Length(l)) => {
             let h = l.resolve(font, font, root);
             if h >= 0.0 && h.is_finite() {
                 style.line_height = h;
                 style.line_height_factor = None;
+                style.line_height_normal = false;
             }
         }
         P::WhiteSpace(v) => style.white_space = v,
@@ -93,6 +116,13 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::FlexDirection(v) => style.flex_direction = v,
         P::JustifyContent(v) => style.justify_content = v,
         P::AlignItems(v) => style.align_items = v,
+        P::AlignSelf(v) => style.align_self = v,
+        P::JustifyItems(v) => style.justify_items = v,
+        P::JustifySelf(v) => style.justify_self = v,
+        P::Order(v) => style.order = v,
+        P::GridAutoColumns(v) => style.grid_auto_columns = v,
+        P::GridAutoRows(v) => style.grid_auto_rows = v,
+        P::GridAutoFlow(v) => style.grid_auto_flow = v,
         P::FlexGrow(v) => style.flex_grow = v,
         P::FlexShrink(v) => style.flex_shrink = v,
         P::FlexBasis(v) => style.flex_basis = v,
@@ -113,7 +143,10 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::GridTemplateColumns(v) => style.grid_template_columns = v,
         P::GridTemplateRows(v) => style.grid_template_rows = v,
         P::GridTemplateAreas(v) => style.grid_template_areas = v,
-        P::Transform(v) => style.transform = v.map(|v| *v),
+        P::Transform(v) => style.transform = v.map(|v| v.viewport_resolved()),
+        P::Translate(v) => style.translate = v.map(|v| v.viewport_resolved()),
+        P::Rotate(v) => style.rotate = v.map(|v| *v),
+        P::Scale(v) => style.scale = v.map(|v| *v),
         P::TransformOrigin(v) => style.transform_origin = v,
         P::ObjectFit(v) => style.object_fit = v,
         P::ObjectPosition(v) => style.object_position = v,

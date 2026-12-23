@@ -8,9 +8,20 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
     // children are still attached; the container is then sized without them.
     let width = b.style.width;
     let absolute = matches!(b.style.position, Position::Absolute | Position::Fixed);
-    if (b.inline_level || b.is_floating() || (b.box_type == BoxType::Table && !absolute))
-        && width == Length::Auto
-    {
+    let table = b.box_type == BoxType::Table;
+    // Two insets stretch an out-of-flow box, but not a table.
+    let shrinks = if absolute {
+        table || b.style.left == Length::Auto || b.style.right == Length::Auto
+    } else {
+        b.inline_level || b.is_floating() || table
+    };
+    if (shrinks || b.style.width_of_content.is_some()) && width == Length::Auto {
+        let space = if absolute {
+            let containing = positioned_containing_block(b, positioned, ctx);
+            available_width(b, cb, containing, ctx.font_size_root)
+        } else {
+            cb.width
+        };
         let padding = resolve_insets(
             &b.style.padding,
             cb.width,
@@ -25,10 +36,12 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
             b.style.font_size,
             ctx.font_size_root,
         );
-        let available = (cb.width - frame - margin.left - margin.right).max(0.0);
-        let fit = intrinsic_width(b, false)
-            .min(available)
-            .max(intrinsic_width(b, true));
+        let available = (space - frame - margin.left - margin.right).max(0.0);
+        let fit = width_of_content(b, available).unwrap_or_else(|| {
+            intrinsic_width(b, false)
+                .min(available)
+                .max(intrinsic_width(b, true))
+        });
         let extra = if b.style.box_sizing == BoxSizing::BorderBox {
             frame
         } else {
@@ -41,6 +54,34 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
     b.children = children;
     b.style.width = width;
     b.content_box()
+}
+
+/// Whether the height of a container does not depend on its contents.
+pub fn has_definite_height(b: &LayoutBox) -> bool {
+    let s = &b.style;
+    let absolute = matches!(s.position, Position::Absolute | Position::Fixed);
+    s.height != Length::Auto || (absolute && s.top != Length::Auto && s.bottom != Length::Auto)
+}
+
+/// `height`, the content height of a container of automatic height, within its `min-height`
+/// and `max-height`.
+pub fn constrained_height(b: &LayoutBox, height: f64, cb: Rect, ctx: &LayoutContext) -> f64 {
+    let s = &b.style;
+    let (fs, rfs) = (s.font_size, ctx.font_size_root);
+    let frame = b.border.top + b.border.bottom + b.padding.top + b.padding.bottom;
+    let limit = |l| content_constraint(l, frame, s.box_sizing, cb.height, fs, rfs);
+    let (min, max) = (limit(s.min_height), limit(s.max_height));
+    clamp_dimension(height, min, max, cb.height, fs, rfs)
+}
+
+/// Whether the bottom margin of a block collapses with that of its last child (CSS 2.1 §8.3.1).
+pub(crate) fn collapses_bottom(b: &LayoutBox, width: f64, ctx: &LayoutContext) -> bool {
+    let (fs, rfs) = (b.style.font_size, ctx.font_size_root);
+    !b.establishes_bfc()
+        && b.style.height == Length::Auto
+        && b.style.min_height.resolve(0.0, fs, rfs) == 0.0
+        && b.style.borders.bottom.width == 0.0
+        && b.style.padding.bottom.resolve(width, fs, rfs) == 0.0
 }
 
 pub fn collapse_margins(a: f64, b: f64) -> f64 {

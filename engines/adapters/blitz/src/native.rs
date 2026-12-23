@@ -121,7 +121,7 @@ fn images(b: &mut LayoutBox, doc: &mut BlitzDocument) {
             .filter(|n| n.local == "svg")
             .and_then(|_| wega_image::svg_source(doc, key))
     }) {
-        b.svg = decode_svg(source.as_bytes());
+        b.svg = decode_svg(source.0.as_bytes());
     }
     if let Some(image) = b
         .node

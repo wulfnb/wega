@@ -14,6 +14,10 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
             };
         };
         let s = &mut b.style;
+        s.font_scale = wega_layout_text::font_scale(s);
+        if s.line_height_normal {
+            s.line_height = wega_layout_text::normal_line_height(s);
+        }
         for l in [
             &mut s.width,
             &mut s.height,
@@ -38,7 +42,7 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
         }
         fn track(t: &mut GridTrack, ctx: &CoreContext) {
             match t {
-                GridTrack::Length(l) => {
+                GridTrack::Length(l) | GridTrack::FitContent(l) => {
                     *l = match *l {
                         Length::Vw(v) => Length::Px(v * ctx.viewport_width / 100.0),
                         Length::Vh(v) => Length::Px(v * ctx.viewport_height / 100.0),
@@ -46,13 +50,12 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
                         l => l,
                     }
                 }
-                GridTrack::MinMax(l, max) => {
-                    let mut min = GridTrack::Length(*l);
-                    track(&mut min, ctx);
-                    if let GridTrack::Length(v) = min {
-                        *l = v;
-                    }
+                GridTrack::MinMax(min, max) => {
+                    track(min, ctx);
                     track(max, ctx);
+                }
+                GridTrack::AutoRepeat { tracks, .. } => {
+                    tracks.iter_mut().for_each(|t| track(t, ctx));
                 }
                 _ => {}
             }
@@ -61,6 +64,8 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
             .grid_template_columns
             .iter_mut()
             .chain(&mut s.grid_template_rows)
+            .chain(&mut s.grid_auto_columns)
+            .chain(&mut s.grid_auto_rows)
         {
             track(t, ctx);
         }
@@ -78,6 +83,11 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
         height: ctx.viewport_height,
     };
     layout_box(root, containing_block, containing_block, ctx);
+    let extent = layout_positioned_descendants(root, containing_block, ctx);
+    if let Some(html) = root.children.iter_mut().find(|c| c.is_root) {
+        extend_overflow(html, extent);
+    }
+    extend_overflow(root, extent);
 }
 
 /// CSS 2.1 §10.5 / css-sizing-3 §5.1: a percentage `height` (or `min-height`,
@@ -90,6 +100,10 @@ pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
 /// Reference: Stylo/Taffy treat these as "indefinite" through `MaybeResolve`
 /// (`stylo_taffy/convert.rs`, `taffy::util::resolve`).
 pub(crate) fn indefinite_percent_heights(b: &mut LayoutBox, definite: bool, ctx: &CoreContext) {
+    // A grid item resolves them against its area, whose height is always known in the end.
+    let container_definite = definite;
+    let definite = definite || b.box_type == BoxType::Grid;
+    let (item_align, column) = (b.style.align_items, is_column(b));
     for c in &mut b.children {
         let absolute = matches!(c.style.position, Position::Absolute | Position::Fixed);
         let s = &mut c.style;
@@ -118,6 +132,11 @@ pub(crate) fn indefinite_percent_heights(b: &mut LayoutBox, definite: bool, ctx:
                     || matches!(c.box_type, BoxType::TableCell)
                     // Anonymous wrappers are transparent for percentage resolution.
                     || (c.node.is_none() && definite && !c.is_root)
+                    || match b.box_type {
+                        BoxType::Flex if column => container_definite,
+                        BoxType::Flex | BoxType::Grid => is_stretched(c, item_align),
+                        _ => false,
+                    }
             }
             l => !has_percent(l) || definite || absolute,
         };
@@ -125,10 +144,25 @@ pub(crate) fn indefinite_percent_heights(b: &mut LayoutBox, definite: bool, ctx:
     }
 }
 
+fn is_column(b: &LayoutBox) -> bool {
+    let row = matches!(
+        b.style.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    );
+    row == b.style.writing_mode.is_vertical()
+}
+
+/// Whether an item of automatic height is as high as its line or area.
+fn is_stretched(b: &LayoutBox, all: AlignItems) -> bool {
+    let s = &b.style;
+    s.align_self.unwrap_or(all) == AlignItems::Stretch
+        && s.margin.top != Length::Auto
+        && s.margin.bottom != Length::Auto
+}
+
 /// css-overflow-3 §3.3: `overflow` on the root element, or on `body` when the
 /// root's is `visible`, applies to the viewport, not to the element's box. So
 /// neither box clips its content (Google sets `body{overflow:hidden;height:100%}`).
-/// The viewport itself does not yet honour `hidden`: the page still scrolls.
 pub(crate) fn propagate_viewport_overflow(root: &mut LayoutBox) {
     let visible = |b: &LayoutBox| {
         b.style.overflow_x == Overflow::Visible && b.style.overflow_y == Overflow::Visible
@@ -137,13 +171,13 @@ pub(crate) fn propagate_viewport_overflow(root: &mut LayoutBox) {
         return;
     };
     let html_visible = visible(html);
+    let mut viewport = (html.style.overflow_x, html.style.overflow_y);
     html.style.overflow_x = Overflow::Visible;
     html.style.overflow_y = Overflow::Visible;
-    if !html_visible {
-        return;
-    }
-    if let Some(body) = html.children.iter_mut().find(|c| c.is_body) {
+    if html_visible && let Some(body) = html.children.iter_mut().find(|c| c.is_body) {
+        viewport = (body.style.overflow_x, body.style.overflow_y);
         body.style.overflow_x = Overflow::Visible;
         body.style.overflow_y = Overflow::Visible;
     }
+    root.viewport_overflow = viewport;
 }

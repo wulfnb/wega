@@ -87,7 +87,7 @@ pub(crate) fn paint_entry(
         Position::Absolute => entry
             .path
             .iter()
-            .rposition(|a| a.style.position != Position::Static || a.style.transform.is_some())
+            .rposition(|a| a.style.contains_positioned())
             .map_or(0, |i| i + 1),
         _ => entry.path.len(),
     };
@@ -125,24 +125,17 @@ pub(crate) fn paint_context(
             transform: Affine::translate((scroll.x * s, scroll.y * s)),
         });
     }
-    let transform = b.style.transform.map(|t| {
-        let r = b.border_box;
-        let ox = r.x
-            + b.style
-                .transform_origin
-                .0
-                .resolve(r.width, b.style.font_size, 16.0);
-        let oy = r.y
-            + b.style
-                .transform_origin
-                .1
-                .resolve(r.height, b.style.font_size, 16.0);
-        Affine::translate((ox * s, oy * s))
-            * Affine::scale(s)
-            * t.to_kurbo()
-            * Affine::scale(1.0 / s)
-            * Affine::translate((-ox * s, -oy * s))
-    });
+    let r = b.border_box;
+    let transform = transformed(b)
+        .then(|| b.style.transform_matrix(r.width, r.height))
+        .flatten()
+        .map(|t| {
+            Affine::translate((r.x * s, r.y * s))
+                * Affine::scale(s)
+                * t
+                * Affine::scale(1.0 / s)
+                * Affine::translate((-r.x * s, -r.y * s))
+        });
     if let Some(transform) = transform {
         list.items.push(DisplayItem::PushTransform { transform });
     }

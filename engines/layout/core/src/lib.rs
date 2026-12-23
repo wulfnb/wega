@@ -19,6 +19,7 @@ pub mod controls;
 mod floats;
 mod generated;
 mod geometry;
+mod indefinite;
 pub mod resources;
 mod table_grid;
 
@@ -29,4 +30,5 @@ pub use context::*;
 pub use floats::*;
 use generated::*;
 pub use geometry::*;
+pub use indefinite::*;
 pub use table_grid::*;

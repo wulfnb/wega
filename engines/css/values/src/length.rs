@@ -50,6 +50,7 @@ impl Length {
                 "em" => Some(Self::Em(n)),
                 "rem" => Some(Self::Rem(n)),
                 "ex" | "ch" | "cap" | "ic" => Some(Self::Em(n * 0.5)),
+                // The cascade replaces `lh`; this is for values parsed outside of it.
                 "lh" => Some(Self::Em(n * 1.25)),
                 "rlh" => Some(Self::Rem(n * 1.25)),
                 "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" | "vmax" | "svmax"

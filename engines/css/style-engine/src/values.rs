@@ -152,62 +152,6 @@ pub(crate) fn background_layer(style: &mut ComputedStyle, layer: &str) {
     }
 }
 
-pub(crate) enum GridLine {
-    Auto,
-    Number(i32),
-    Span(usize),
-    Name(String),
-}
-
-pub(crate) fn grid_line(val: &str) -> GridLine {
-    let v = val.trim();
-    let lower = v.to_ascii_lowercase();
-    if lower.is_empty() || lower == "auto" {
-        GridLine::Auto
-    } else if let Some(n) = lower.strip_prefix("span") {
-        GridLine::Span(n.trim().parse::<usize>().unwrap_or(1).clamp(1, 256))
-    } else if let Ok(n) = lower.parse::<i32>() {
-        if n == 0 {
-            GridLine::Auto
-        } else {
-            GridLine::Number(n.clamp(-256, 256))
-        }
-    } else {
-        // `main-start`/`main-end` name the area's edges.
-        let name = v.trim_end_matches("-start").trim_end_matches("-end");
-        GridLine::Name(name.to_owned())
-    }
-}
-
-pub(crate) fn grid_axis(style: &mut ComputedStyle, column: bool, start: GridLine, end: GridLine) {
-    let (mut s, mut e, mut span, mut name) = (None, None, 1usize, None);
-    match start {
-        GridLine::Number(n) => s = Some(n),
-        GridLine::Span(n) => span = n,
-        GridLine::Name(n) => name = Some(n),
-        GridLine::Auto => {}
-    }
-    match end {
-        GridLine::Number(n) => e = Some(n),
-        GridLine::Span(n) => span = n,
-        GridLine::Name(n) => {
-            name.get_or_insert(n);
-        }
-        GridLine::Auto => {}
-    }
-    if column {
-        style.grid_column_start = s;
-        style.grid_column_end = e;
-        style.grid_column_span = span;
-        style.grid_column_name = name;
-    } else {
-        style.grid_row_start = s;
-        style.grid_row_end = e;
-        style.grid_row_span = span;
-        style.grid_row_name = name;
-    }
-}
-
 /// Map a logical property to its physical equivalents for horizontal,
 /// left-to-right text: `(longhands, value split into start/end)`.
 pub(crate) fn logical_longhands(prop: &str) -> Option<(&'static str, &'static str, bool)> {

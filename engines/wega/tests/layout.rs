@@ -36,7 +36,7 @@ const BOXES: &str = "<style>body{margin:0}\
     #inner{width:40px;height:20px;margin:3px}#frac{width:33.5px;height:10.25px;margin-left:.5px}\
     #ov{width:50px;height:30px;overflow:scroll}#big{width:200px;height:100px}\
     #none{display:none}#tall{height:1000px}\
-    #tf{transform:translate(10px,20px) scale(2);width:10px;height:10px}</style>\
+    p{line-height:20px}#tf{transform:translate(10px,20px) scale(2);width:10px;height:10px}</style>\
     <div id=outer><div id=inner></div></div><div id=frac></div>\
     <div id=ov><div id=big></div></div><div id=none><b id=nb></b></div>\
     <p>some <span id=sp>inline text that is fairly long and may wrap across several lines when the container is narrow</span></p>\

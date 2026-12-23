@@ -725,7 +725,7 @@ impl<D: NativeResources> NativeDocument<D> {
         while let Some(k) = at {
             if let Some(b) = self.find_box(k) {
                 use wega_protocol::inspector::geometry::{PaintMapping, UnsupportedPaint};
-                if b.style.transform.is_some() {
+                if b.style.has_transform() {
                     paint = PaintMapping::Unsupported {
                         reason: UnsupportedPaint::Transform,
                     };
@@ -911,9 +911,25 @@ impl<D: NativeResources> NativeDocument<D> {
             }
             at = self.doc.borrow().node(k).and_then(NodeView::parent);
         }
+        self.scroll_viewport_by(dx, dy);
+    }
+    /// Scroll the viewport for the user, whom `overflow: hidden` stops. Scripts can still
+    /// scroll it (CSS Overflow 3 §3.1).
+    pub fn scroll_viewport_by(&mut self, dx: f64, dy: f64) {
+        use super::css::Overflow::{Clip, Hidden};
+        self.ensure_layout();
+        let (x, y) = self
+            .layout_tree
+            .as_ref()
+            .map(|b| b.viewport_overflow)
+            .unwrap_or_default();
+        let by = |overflow, distance| match overflow {
+            Hidden | Clip => 0.0,
+            _ => distance,
+        };
         self.scroll_viewport_to(Point {
-            x: self.scroll.x + dx,
-            y: self.scroll.y + dy,
+            x: self.scroll.x + by(x, dx),
+            y: self.scroll.y + by(y, dy),
         });
     }
 }

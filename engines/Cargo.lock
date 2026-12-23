@@ -7137,6 +7137,7 @@ dependencies = [
  "wega-layout-block",
  "wega-layout-core",
  "wega-layout-inline",
+ "wega-style",
 ]
 
 [[package]]
@@ -7254,6 +7255,7 @@ dependencies = [
 name = "wega-style"
 version = "0.1.0"
 dependencies = [
+ "kurbo",
  "wega-css-parser",
  "wega-css-selectors",
  "wega-css-values",

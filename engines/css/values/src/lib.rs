@@ -13,6 +13,8 @@ mod grid;
 mod keywords;
 mod length;
 mod split;
+mod text;
+mod transform;
 
 pub use background::*;
 pub use box_values::*;
@@ -25,3 +27,5 @@ pub use grid::*;
 pub use keywords::*;
 pub use length::*;
 pub use split::*;
+pub use text::*;
+pub use transform::*;

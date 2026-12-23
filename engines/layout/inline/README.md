@@ -10,6 +10,7 @@ Inline formatting context layout, and intrinsic (min-/max-content) sizing.
 
 - Inline formatting context: line layout and inline geometry (`inline`)
 - Intrinsic sizing measured from content (`intrinsic`)
+- Table column widths (`table_columns`), grid placement (`grid_placement`) and grid track sizing (`grid_tracks`), which intrinsic sizing needs
 
 ## Expected dependencies
 

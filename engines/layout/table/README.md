@@ -9,6 +9,9 @@ Table layout.
 ## Responsibilities
 
 - Row, column and cell sizing, with row and column spans
+- Captions, collapsed and separated borders, `visibility: collapse`
+
+The cell grid is built in `layout/core` (`table_grid`) and column widths in `layout/inline` (`table_columns`), because intrinsic sizing needs both.
 
 ## Expected dependencies
 
@@ -24,4 +27,4 @@ Implemented as `wega-layout-table`, a member of the `engines` workspace, split o
 
 Actual dependencies: `wega-layout-core`, `wega-layout-inline`, `wega-layout-block`, `wega-css-values`.
 
-Deviations from the target: Builds on `ComputedStyle` (`wega-style`, `wega-css-values`) directly rather than a plain layout style from `adapters/style-layout` (target of the modularization plan). Table layout is still basic (Phase 4). See [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).
+Deviations from the target: Builds on `ComputedStyle` (`wega-style`, `wega-css-values`) directly rather than a plain layout style from `adapters/style-layout` (target of the modularization plan). See [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).

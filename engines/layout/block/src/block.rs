@@ -7,10 +7,8 @@ pub fn layout_block_or_flow(
     positioned_cb: Rect,
     ctx: &LayoutContext,
 ) {
-    let fs = box_node.style.font_size;
-    let rfs = ctx.font_size_root;
-    let cb_w = containing_block.width;
-    let cb_h = containing_block.height;
+    let (fs, rfs) = (box_node.style.font_size, ctx.font_size_root);
+    let (cb_w, cb_h) = (containing_block.width, containing_block.height);
 
     box_node.padding = resolve_insets(&box_node.style.padding, cb_w, fs, rfs);
     box_node.border = Insets {
@@ -28,6 +26,8 @@ pub fn layout_block_or_flow(
         box_node.margin.top
     };
 
+    box_node.flow_margin_bottom = box_node.margin.bottom;
+
     let total_border_w = box_node.border.left + box_node.border.right;
     let total_padding_w = box_node.padding.left + box_node.padding.right;
     let total_border_h = box_node.border.top + box_node.border.bottom;
@@ -35,15 +35,8 @@ pub fn layout_block_or_flow(
 
     let is_absolute =
         box_node.style.position == Position::Absolute || box_node.style.position == Position::Fixed;
-    let effective_cb = if box_node.style.position == Position::Fixed {
-        Rect {
-            x: 0.0,
-            y: 0.0,
-            width: ctx.viewport_width,
-            height: ctx.viewport_height,
-        }
-    } else if is_absolute {
-        positioned_cb
+    let effective_cb = if is_absolute {
+        positioned_containing_block(box_node, positioned_cb, ctx)
     } else {
         containing_block
     };
@@ -65,6 +58,12 @@ pub fn layout_block_or_flow(
                 total
             }
         }
+        Length::Auto if box_node.style.width_of_content.is_some() => {
+            let frame =
+                box_node.margin.left + box_node.margin.right + total_border_w + total_padding_w;
+            let room = (effective_cb.width - frame).max(0.0);
+            width_of_content(box_node, room).unwrap_or(room)
+        }
         Length::Auto => {
             if is_absolute {
                 // If both left and right are specified, width is stretch
@@ -80,8 +79,13 @@ pub fn layout_block_or_flow(
                         - total_padding_w)
                         .max(0.0)
                 } else {
+                    let available = available_width(box_node, containing_block, effective_cb, rfs)
+                        - box_node.margin.left
+                        - box_node.margin.right
+                        - total_border_w
+                        - total_padding_w;
                     intrinsic_width(box_node, false)
-                        .min(effective_cb.width)
+                        .min(available)
                         .max(intrinsic_width(box_node, true))
                 }
             } else if !box_node.inline_level
@@ -189,6 +193,31 @@ pub fn layout_block_or_flow(
             _ => {}
         }
     }
+    // Between two insets, auto margins take the space a definite width leaves (§10.3.7).
+    if is_absolute
+        && box_node.style.width != Length::Auto
+        && box_node.style.left != Length::Auto
+        && box_node.style.right != Length::Auto
+    {
+        let free = available_width(box_node, containing_block, effective_cb, rfs)
+            - border_box_w
+            - box_node.margin.left
+            - box_node.margin.right;
+        let margin = &mut box_node.margin;
+        match (
+            box_node.style.margin.left == Length::Auto,
+            box_node.style.margin.right == Length::Auto,
+        ) {
+            // A box that is too wide sticks out at the end.
+            (true, true) => {
+                margin.left = (free / 2.0).max(0.0);
+                margin.right = free - margin.left;
+            }
+            (true, false) => margin.left = free,
+            (false, true) => margin.right = free,
+            _ => {}
+        }
+    }
     // 2. Resolve X coordinate
     let x = if is_absolute {
         if box_node.style.left != Length::Auto {
@@ -201,7 +230,10 @@ pub fn layout_block_or_flow(
                 - box_node.margin.right
                 - border_box_w
         } else {
-            effective_cb.x + box_node.margin.left
+            let margin_box = border_box_w + box_node.margin.left + box_node.margin.right;
+            containing_block.x + box_node.static_position.x
+                - box_node.static_position.end.0 * margin_box
+                + box_node.margin.left
         }
     } else {
         containing_block.x + box_node.margin.left
@@ -218,7 +250,7 @@ pub fn layout_block_or_flow(
                 - box_node.style.bottom.resolve(effective_cb.height, fs, rfs)
                 - box_node.margin.bottom
         } else {
-            effective_cb.y + box_node.margin.top
+            containing_block.y + box_node.static_position.y + box_node.margin.top
         }
     } else {
         containing_block.y + box_node.flow_margin_top
@@ -231,15 +263,14 @@ pub fn layout_block_or_flow(
         0.0
     } else {
         let h = box_node.style.height.resolve(effective_cb.height, fs, rfs);
-        if box_node.style.box_sizing == BoxSizing::BorderBox {
-            h
-        } else {
-            h + total_border_h + total_padding_h
-        }
+        let frame = total_border_h + total_padding_h;
+        let outer = box_node.style.box_sizing == BoxSizing::BorderBox;
+        let content = if outer { (h - frame).max(0.0) } else { h };
+        constrained_height(box_node, content, effective_cb, ctx) + frame
     };
 
     // Determine positioned containing block for children
-    let this_is_pos = box_node.style.position != Position::Static;
+    let this_is_pos = box_node.style.contains_positioned();
     let next_positioned_cb = if this_is_pos {
         box_node.padding_box()
     } else {
@@ -261,6 +292,7 @@ pub fn layout_block_or_flow(
         .floats
         .filter(|_| !box_node.establishes_bfc())
         .unwrap_or(&own_floats);
+    let collapse_bottom = ctx.floats.is_some() && collapses_bottom(box_node, cb_w, ctx);
     let ctx = &ctx.isolated();
 
     let mut content_h = if let Some((iw, ih)) = box_node.replaced_size() {
@@ -280,7 +312,7 @@ pub fn layout_block_or_flow(
             x: inner_x,
             y: inner_y,
             width: content_w,
-            height: 0.0,
+            height: box_node.content_box().height,
         };
         content_h = layout_lines(box_node, inner_cb, next_positioned_cb, floats, ctx);
     } else {
@@ -292,10 +324,15 @@ pub fn layout_block_or_flow(
             width: content_w,
             height: box_node.content_box().height,
         };
+        let line_start = empty_line_start(box_node, content_w);
+        let rtl = box_node.style.direction_rtl;
         let mut previous_bottom: f64 = 0.0;
         let mut first = true;
+        // Whether the margin above comes from an empty block with clearance.
+        let mut after_clearance = false;
         for child in &mut box_node.children {
             if child.is_out_of_flow() {
+                static_in_block(child, rtl, line_start, content_w, cursor_y - inner_cb.y);
                 continue;
             }
             if child.is_floating() {
@@ -308,14 +345,13 @@ pub fn layout_block_or_flow(
             }
             let top = collapsed_top(child, content_w, ctx);
             if !first {
-                let collapsed =
-                    previous_bottom.max(top).max(0.0) + previous_bottom.min(top).min(0.0);
-                cursor_y += collapsed - previous_bottom - top;
+                cursor_y += collapse_margins(previous_bottom, top) - previous_bottom - top;
             }
             // The child's border box starts at `child_y + top`, or lower to clear floats.
             let mut child_y = cursor_y - if first && collapse_children { top } else { 0.0 };
             let cleared = floats.clearance(child.style.clear);
-            if cleared > child_y + top {
+            let has_clearance = cleared > child_y + top;
+            if has_clearance {
                 cursor_y += cleared - (child_y + top);
                 child_y = cleared - top;
             }
@@ -334,8 +370,25 @@ pub fn layout_block_or_flow(
                 layout_box(child, child_cb, next_positioned_cb, &flow);
             }
 
+            // The margins of an empty block collapse into one, which collapses with those around.
+            after_clearance = child.collapses_through && (has_clearance || after_clearance);
+            if child.collapses_through && !(first && collapse_children) && !has_clearance {
+                let own = collapse_margins(child.flow_margin_top, child.flow_margin_bottom);
+                // The border box of the child starts at `cursor_y + top`.
+                let (above, merged) = if first {
+                    (top, own)
+                } else {
+                    let above = collapse_margins(previous_bottom, top);
+                    (above, collapse_margins(previous_bottom, own))
+                };
+                cursor_y += top - above + merged;
+                previous_bottom = merged;
+                content_h = cursor_y - inner_cb.y;
+                first = false;
+                continue;
+            }
             let child_outer_h = child.border_box.height
-                + child.margin.bottom
+                + child.flow_margin_bottom
                 + if first && collapse_children {
                     0.0
                 } else {
@@ -343,8 +396,14 @@ pub fn layout_block_or_flow(
                 };
             cursor_y += child_outer_h;
             content_h = cursor_y - inner_cb.y;
-            previous_bottom = child.margin.bottom;
+            previous_bottom = child.flow_margin_bottom;
             first = false;
+        }
+        // Margins that collapsed with those of a box with clearance stay inside (§8.3.1).
+        if collapse_bottom && !first && !after_clearance {
+            content_h -= previous_bottom;
+            box_node.flow_margin_bottom =
+                collapse_margins(box_node.flow_margin_bottom, previous_bottom);
         }
     }
     // A formatting context root grows to contain its floats (CSS 2.1 §10.6.7).
@@ -383,11 +442,11 @@ pub fn layout_block_or_flow(
                         is_textarea: true,
                         ..
                     })
-                ) && content_h < fs * box_node.style.line_height_factor.unwrap_or(1.25)
+                ) && content_h < box_node.style.line_height
                     && !is_absolute
                 {
                     // Empty single-line controls keep one line of height.
-                    fs * box_node.style.line_height_factor.unwrap_or(1.25)
+                    box_node.style.line_height
                 } else if is_absolute
                     && box_node.style.top != Length::Auto
                     && box_node.style.bottom != Length::Auto
@@ -463,6 +522,10 @@ pub fn layout_block_or_flow(
     );
 
     let border_box_h = final_content_h + total_border_h + total_padding_h;
+    box_node.collapses_through = collapse_bottom
+        && border_box_h == 0.0
+        && total_border_h + total_padding_h == 0.0
+        && box_node.lines.is_empty();
     box_node.border_box.height = border_box_h;
     center_control_text(box_node);
 
@@ -472,6 +535,36 @@ pub fn layout_block_or_flow(
             - box_node.style.bottom.resolve(effective_cb.height, fs, rfs)
             - box_node.margin.bottom
             - border_box_h;
+    }
+    if is_absolute && box_node.style.top == Length::Auto && box_node.style.bottom == Length::Auto {
+        let margin_box = border_box_h + box_node.margin.top + box_node.margin.bottom;
+        box_node.border_box.y -= box_node.static_position.end.1 * margin_box;
+    }
+    // Auto margins center a box of definite height between `top` and `bottom` (§10.6.4).
+    if is_absolute
+        && box_node.style.height != Length::Auto
+        && box_node.style.top != Length::Auto
+        && box_node.style.bottom != Length::Auto
+    {
+        let free = effective_cb.height
+            - box_node.style.top.resolve(effective_cb.height, fs, rfs)
+            - box_node.style.bottom.resolve(effective_cb.height, fs, rfs)
+            - border_box_h
+            - box_node.margin.top
+            - box_node.margin.bottom;
+        let margin = &mut box_node.margin;
+        match (
+            box_node.style.margin.top == Length::Auto,
+            box_node.style.margin.bottom == Length::Auto,
+        ) {
+            (true, true) => (margin.top, margin.bottom) = (free / 2.0, free / 2.0),
+            (true, false) => margin.top = free,
+            (false, true) => margin.bottom = free,
+            _ => {}
+        }
+        if box_node.style.margin.top == Length::Auto {
+            box_node.border_box.y += box_node.margin.top;
+        }
     }
 
     // 5. Apply relative positioning offsets
@@ -502,6 +595,5 @@ pub fn layout_block_or_flow(
             translate_tree(child, dx, dy);
         }
     }
-    layout_positioned_children(box_node, positioned_cb, ctx);
-    update_overflow(box_node);
+    finish_box(box_node, ctx);
 }

@@ -1,9 +1,14 @@
 //! Paint one box: decorations and contents.
 use crate::*;
 
+/// A transform applies to every box except inline ones that are not atomic.
+pub(crate) fn transformed(b: &LayoutBox) -> bool {
+    b.style.has_transform() && b.box_type != BoxType::Inline
+}
+
 pub(crate) fn context(b: &LayoutBox, parent_flex: bool) -> bool {
     b.style.clip_path.is_some()
-        || b.style.transform.is_some()
+        || transformed(b)
         || b.style.opacity < 1.0
         || !b.style.filter.is_empty()
         || (b.style.z_index.is_some() && (b.style.position != Position::Static || parent_flex))
@@ -226,6 +231,23 @@ pub(crate) fn content(
             rect: scaled(c, s),
             tree: tree.clone(),
         });
+        // Clicks still go to the `<svg>`; these only give the shapes their client rectangles.
+        let to_box = Affine::translate((c.x, c.y)) * tree.transform(c.width, c.height);
+        for (node, bounds) in &tree.shapes {
+            let bounds = to_box.transform_rect_bbox(*bounds);
+            let rect = Rect {
+                x: bounds.x0,
+                y: bounds.y0,
+                width: bounds.width(),
+                height: bounds.height(),
+            };
+            list.items.push(DisplayItem::HitRegion {
+                node: *node,
+                enabled: false,
+                rect: scaled(rect, s),
+                border_radius: 0.0.into(),
+            });
+        }
     }
     if let Some(image) = b.image.as_ref().filter(|_| b.style.visible) {
         let iw = image.width as f64;
@@ -329,7 +351,8 @@ pub(crate) fn content(
                     rect: scaled(
                         Rect {
                             x: c.x + run.rect.x,
-                            y: c.y + run.rect.y,
+                            y: c.y + run.rect.y + run.content_area.0,
+                            height: run.content_area.1,
                             ..run.rect
                         },
                         s,

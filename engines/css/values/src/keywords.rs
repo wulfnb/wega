@@ -1,4 +1,5 @@
 //! Keyword-valued properties.
+use crate::{Length, viewport_px};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Display {
@@ -28,6 +29,17 @@ pub enum Display {
 }
 
 impl Display {
+    /// Whether the outer display type is `inline`.
+    pub fn is_inline_level(self) -> bool {
+        matches!(
+            self,
+            Self::Inline
+                | Self::InlineBlock
+                | Self::InlineFlex
+                | Self::InlineGrid
+                | Self::InlineTable
+        )
+    }
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "none" => Some(Self::None),
@@ -183,7 +195,7 @@ impl ObjectFit {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum VerticalAlign {
     #[default]
     Baseline,
@@ -194,6 +206,8 @@ pub enum VerticalAlign {
     TextBottom,
     Sub,
     Super,
+    /// Raised by a length, or a percentage of the line height.
+    Length(Length),
 }
 
 impl VerticalAlign {
@@ -207,8 +221,28 @@ impl VerticalAlign {
             "text-bottom" => Some(Self::TextBottom),
             "sub" => Some(Self::Sub),
             "super" => Some(Self::Super),
-            _ => None,
+            "auto" => None,
+            other => Length::parse(other).map(viewport_px).map(Self::Length),
         }
+    }
+}
+
+/// `width` keywords for a size that depends on the contents (CSS Sizing 3 §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentSize {
+    Min,
+    Max,
+    Fit,
+}
+
+impl ContentSize {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "min-content" | "-webkit-min-content" | "-moz-min-content" => Self::Min,
+            "max-content" | "-webkit-max-content" | "-moz-max-content" | "intrinsic" => Self::Max,
+            "fit-content" | "-webkit-fit-content" | "-moz-fit-content" => Self::Fit,
+            _ => return None,
+        })
     }
 }
 
@@ -235,9 +269,17 @@ impl FlexDirection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JustifyContent {
+    /// `flex-start` in a flex container and `stretch` in a grid.
     #[default]
+    Normal,
+    Stretch,
     FlexStart,
     FlexEnd,
+    /// `start` and `end` follow the writing mode, whatever the `flex-direction`.
+    Start,
+    End,
+    Left,
+    Right,
     Center,
     SpaceBetween,
     SpaceAround,
@@ -245,17 +287,53 @@ pub enum JustifyContent {
 }
 
 impl JustifyContent {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "flex-start" | "start" => Some(Self::FlexStart),
-            "flex-end" | "end" => Some(Self::FlexEnd),
-            "center" => Some(Self::Center),
-            "space-between" => Some(Self::SpaceBetween),
-            "space-around" => Some(Self::SpaceAround),
-            "space-evenly" => Some(Self::SpaceEvenly),
-            _ => None,
+    /// The value in terms of the main axis of a flex container, or the inline axis of a grid.
+    /// `reversed` is whether `flex-direction` reverses the axis, `inline` whether it is the
+    /// inline axis, and `rtl` whether that runs from right to left.
+    pub fn along(self, inline: bool, reversed: bool, rtl: bool) -> Self {
+        let edge = |start: bool| {
+            if start {
+                Self::FlexStart
+            } else {
+                Self::FlexEnd
+            }
+        };
+        match self {
+            Self::Start => edge(!reversed),
+            Self::End => edge(reversed),
+            // They act as `start` across the inline axis (CSS Box Alignment 3 §4.4).
+            Self::Left | Self::Right if !inline => edge(!reversed),
+            Self::Left => edge(reversed == rtl),
+            Self::Right => edge(reversed != rtl),
+            other => other,
         }
     }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match alignment_keyword(s).as_str() {
+            "normal" => Self::Normal,
+            "stretch" => Self::Stretch,
+            "flex-start" => Self::FlexStart,
+            "flex-end" => Self::FlexEnd,
+            "start" => Self::Start,
+            "end" => Self::End,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "center" => Self::Center,
+            "space-between" => Self::SpaceBetween,
+            "space-around" => Self::SpaceAround,
+            "space-evenly" => Self::SpaceEvenly,
+            _ => return None,
+        })
+    }
+}
+
+/// An alignment value without its overflow position: `safe` and `unsafe` are not told apart.
+fn alignment_keyword(s: &str) -> String {
+    let lower = s.trim().to_ascii_lowercase();
+    lower
+        .strip_prefix("safe ")
+        .or_else(|| lower.strip_prefix("unsafe "))
+        .map_or(lower.clone(), |rest| rest.trim().to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -270,13 +348,28 @@ pub enum AlignItems {
 
 impl AlignItems {
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "stretch" => Some(Self::Stretch),
-            "flex-start" | "start" | "flow-start" => Some(Self::FlexStart),
-            "flex-end" | "end" | "flow-end" => Some(Self::FlexEnd),
-            "center" => Some(Self::Center),
-            "baseline" => Some(Self::Baseline),
-            _ => None,
+        Some(match alignment_keyword(s).as_str() {
+            "stretch" | "normal" => Self::Stretch,
+            "flex-start" | "start" | "self-start" | "flow-start" => Self::FlexStart,
+            "flex-end" | "end" | "self-end" | "flow-end" => Self::FlexEnd,
+            "center" => Self::Center,
+            "baseline" | "first baseline" => Self::Baseline,
+            // The fallback alignment (CSS Box Alignment 3 §4.2).
+            "last baseline" => Self::FlexEnd,
+            _ => return None,
+        })
+    }
+    /// `justify-items` and `justify-self`, which also take `left` and `right`.
+    pub fn parse_justify(s: &str) -> Option<Self> {
+        let value = alignment_keyword(s);
+        match value
+            .strip_prefix("legacy")
+            .map_or(value.as_str(), str::trim)
+        {
+            "left" => Some(Self::FlexStart),
+            "right" => Some(Self::FlexEnd),
+            "" => Some(Self::Stretch),
+            other => Self::parse(other),
         }
     }
 }
@@ -312,6 +405,17 @@ impl WhiteSpace {
             _ => return None,
         })
     }
+
+    /// The same treatment of spaces, with or without line wrapping (`text-wrap-mode`).
+    pub fn wrapping(self, wraps: bool) -> Self {
+        match (self, wraps) {
+            (Self::NoWrap, true) => Self::Normal,
+            (Self::Pre, true) => Self::PreWrap,
+            (Self::Normal, false) => Self::NoWrap,
+            (Self::PreWrap | Self::BreakSpaces, false) => Self::Pre,
+            _ => self,
+        }
+    }
 }
 
 /// `align-content` on a multi-line flex container. `normal` behaves as `stretch`.
@@ -330,7 +434,7 @@ pub enum AlignContent {
 
 impl AlignContent {
     pub fn parse(s: &str) -> Option<Self> {
-        Some(match s.trim().to_ascii_lowercase().as_str() {
+        Some(match alignment_keyword(s).as_str() {
             "normal" => Self::Normal,
             "stretch" => Self::Stretch,
             "flex-start" | "start" | "flow-start" => Self::FlexStart,

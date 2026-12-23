@@ -60,7 +60,7 @@ fn grid_tracks_spans_and_content_rows() {
 #[test]
 fn table_intrinsic_columns_spanning_and_real_row_height() {
     let d = document(
-        "<body style='margin:0'><table id=t style='width:300px;border-spacing:0px'><tr><td id=a rowspan=2>A</td><td id=b>Substantially wider column</td></tr><tr><td id=c>C</td></tr><tr><td id=d colspan=2>D</td></tr></table></body>",
+        "<body style='margin:0;line-height:20px'><table id=t style='width:300px;border-spacing:0px'><tr><td id=a rowspan=2>A</td><td id=b>Substantially wider column</td></tr><tr><td id=c>C</td></tr><tr><td id=d colspan=2>D</td></tr></table></body>",
     );
     assert!(rect(&d, "b").width > rect(&d, "a").width);
     assert_eq!(rect(&d, "c").x, rect(&d, "b").x);
