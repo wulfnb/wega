@@ -56,11 +56,17 @@ pub fn intrinsic_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     if let Some((iw, _)) = b.replaced_size() {
         return iw;
     }
+    // `init_container` takes the children away for a while.
+    if b.children.is_empty() && b.box_type != BoxType::Text && b.text_content.is_none() {
+        return 0.0;
+    }
+    b.cache
+        .content_width(min, || measure_content(b, min, depth))
+}
+
+fn measure_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     if b.box_type == BoxType::Text || b.text_content.is_some() {
         return shaped_width(std::slice::from_ref(b), min, &b.style);
-    }
-    if b.children.is_empty() {
-        return 0.0;
     }
     if b.box_type == BoxType::Table {
         let columns = TableColumns::measure(b, &TableGrid::new(b), 0.0, depth);
@@ -193,7 +199,7 @@ fn inline_pieces(b: &LayoutBox, min: bool, depth: usize) -> f64 {
 /// Margin-box contribution of a child to its parent's intrinsic width.
 pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
     if c.box_type == BoxType::Text {
-        return shaped_width(std::slice::from_ref(c), min, &c.style);
+        return intrinsic_content(c, min, depth);
     }
     let fs = c.style.font_size;
     let rfs = c.style.root_font_size;
@@ -301,56 +307,4 @@ pub fn border_main_limit(
         b.padding.top + b.padding.bottom + b.border.top + b.border.bottom
     };
     (value + extra).max(0.0)
-}
-
-/// Lay out an item or cell whose container decides its size, a border box. The container also
-/// shares out its auto margins, which are zero here.
-pub fn forced_size(
-    b: &mut LayoutBox,
-    cb: Rect,
-    positioned: Rect,
-    ctx: &LayoutContext,
-    width: Option<f64>,
-    height: Option<f64>,
-) {
-    let old = (b.style.width, b.style.height);
-    if let Some(w) = width {
-        let padding = resolve_insets(
-            &b.style.padding,
-            cb.width,
-            b.style.font_size,
-            ctx.font_size_root,
-        );
-        let extra = if b.style.box_sizing == BoxSizing::BorderBox {
-            0.0
-        } else {
-            padding.left + padding.right + b.style.borders.left.width + b.style.borders.right.width
-        };
-        b.style.width = Length::Px((w - extra).max(0.0));
-    }
-    if let Some(h) = height {
-        let padding = resolve_insets(
-            &b.style.padding,
-            cb.width,
-            b.style.font_size,
-            ctx.font_size_root,
-        );
-        let extra = if b.style.box_sizing == BoxSizing::BorderBox {
-            0.0
-        } else {
-            padding.top + padding.bottom + b.style.borders.top.width + b.style.borders.bottom.width
-        };
-        b.style.height = Length::Px((h - extra).max(0.0));
-    }
-    let margin = b.style.margin;
-    let m = &mut b.style.margin;
-    for side in [&mut m.top, &mut m.right, &mut m.bottom, &mut m.left] {
-        if *side == Length::Auto {
-            *side = Length::Px(0.0);
-        }
-    }
-    layout_box(b, cb, positioned, ctx);
-    b.style.margin = margin;
-    b.style.width = old.0;
-    b.style.height = old.1;
 }

@@ -28,21 +28,29 @@ pub fn build_box_tree<D: DocumentView>(
     // Styles flow down; completed boxes flow up. Keep traversal frames on the
     // heap so accepted-depth documents do not exhaust the engine thread stack.
     use std::rc::Rc;
-    let mut work = vec![(node_key, parent_style.cloned().map(Rc::new), false)];
+    let context = StyleContext {
+        sheets: author_sheets,
+        media: media_ctx,
+        ancestors: None,
+    };
+    let filter = Rc::new(ancestors_of(doc, node_key));
+    let mut work = vec![(node_key, parent_style.cloned().map(Rc::new), filter, false)];
     let mut built = std::collections::HashMap::new();
-    let mut generated = GeneratedContent::new(doc, author_sheets, media_ctx);
-    while let Some((key, parent, exit)) = work.pop() {
+    let mut generated = GeneratedContent::new(doc, context);
+    while let Some((key, parent, filter, exit)) = work.pop() {
         let Some(node) = doc.node(key) else {
             continue;
         };
         if !exit {
             let style = match node.kind() {
-                NodeKind::Element => Rc::new(resolve_computed_style(
+                NodeKind::Element => Rc::new(resolve_element_style(
                     doc,
                     key,
                     parent.as_deref(),
-                    author_sheets,
-                    media_ctx,
+                    &StyleContext {
+                        ancestors: Some(&filter),
+                        ..context
+                    },
                 )),
                 NodeKind::Document => Rc::new(ComputedStyle {
                     display: Display::Block,
@@ -55,21 +63,22 @@ pub fn build_box_tree<D: DocumentView>(
                 continue;
             }
             // Boxes are styled in document order: `::before` on entry, `::after` on exit.
-            let before = generated.boxes(key.before(), &style);
+            let before = generated.boxes(key.before(), &style, &filter);
             if !before.is_empty() {
                 built.insert(key.before(), before);
             }
-            work.push((key, Some(style.clone()), true));
+            work.push((key, Some(style.clone()), filter.clone(), true));
             if !node.element_name().is_some_and(|n| n.local == "svg") {
+                let filter = Rc::new(filter_for_children(*filter, &node));
                 work.extend(
                     node.children()
                         .rev()
-                        .map(|child| (child, Some(style.clone()), false)),
+                        .map(|child| (child, Some(style.clone()), filter.clone(), false)),
                 );
             }
         } else {
             let style = parent.unwrap();
-            let after = generated.boxes(key.after(), &style);
+            let after = generated.boxes(key.after(), &style, &filter);
             let children: Vec<LayoutBox> = std::iter::once(key.before())
                 .chain(node.children())
                 .filter_map(|child| built.remove(&child))
@@ -91,6 +100,15 @@ pub fn build_box_tree<D: DocumentView>(
     built
         .remove(&node_key)
         .and_then(|mut b| (b.len() == 1).then(|| b.remove(0)))
+}
+
+fn ancestors_of<D: DocumentView>(doc: &D, key: NodeKey) -> AncestorFilter {
+    let parent = |key| doc.node(key).and_then(|n| n.parent());
+    std::iter::successors(parent(key), |key| parent(*key))
+        .filter_map(|key| doc.node(key))
+        .fold(AncestorFilter::default(), |filter, node| {
+            filter_for_children(filter, &node)
+        })
 }
 
 /// The box an element with this `display` generates, if any.

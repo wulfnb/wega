@@ -6,14 +6,18 @@
 use crate::*;
 
 type Heights = [Length; 3];
+/// The heights of a box, and whether its contents were hidden already.
+type Hidden = (Heights, bool);
 
 /// Lay out `c` as if percentage heights of its contents were `auto`, as far as they depend on
 /// its own automatic height.
 pub fn with_indefinite_contents(c: &mut LayoutBox, layout: impl FnOnce(&mut LayoutBox)) {
     let mut hidden = Vec::new();
+    let before = c.cache.indefinite;
     hide_contents(c, &mut hidden);
     layout(c);
     restore_contents(c, &mut hidden.into_iter());
+    c.cache.indefinite = before;
 }
 
 /// Like [`with_indefinite_contents`], including the percentage heights of `c` itself.
@@ -47,26 +51,33 @@ fn restore(c: &mut LayoutBox, old: Heights) {
     }
 }
 
-fn hide_contents(c: &mut LayoutBox, hidden: &mut Vec<Heights>) {
+/// Marks the boxes with hidden percentages below them, and returns whether `c` is one.
+fn hide_contents(c: &mut LayoutBox, hidden: &mut Vec<Hidden>) -> bool {
     if c.style.height != Length::Auto {
-        return;
+        return false;
     }
+    let mut any = false;
     for child in c.children.iter_mut().filter(|c| !c.is_out_of_flow()) {
-        hidden.push(hide(child));
-        hide_contents(child, hidden);
+        let old = hide(child);
+        hidden.push((old, child.cache.indefinite));
+        any |= old.into_iter().any(has_percent);
+        any |= hide_contents(child, hidden);
     }
+    c.cache.indefinite |= any;
+    any
 }
 
 /// Visits the same boxes as [`hide_contents`]: the heights it replaced are still `auto`.
-fn restore_contents(c: &mut LayoutBox, hidden: &mut impl Iterator<Item = Heights>) {
+fn restore_contents(c: &mut LayoutBox, hidden: &mut impl Iterator<Item = Hidden>) {
     if c.style.height != Length::Auto {
         return;
     }
     for child in c.children.iter_mut().filter(|c| !c.is_out_of_flow()) {
         let old = hidden.next();
         restore_contents(child, hidden);
-        if let Some(old) = old {
+        if let Some((old, indefinite)) = old {
             restore(child, old);
+            child.cache.indefinite = indefinite;
         }
     }
 }

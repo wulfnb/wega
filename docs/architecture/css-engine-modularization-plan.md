@@ -622,10 +622,33 @@ Progress (2026-11-22):
     corpus scores are identical.
   - The site corpus test took 56 s against 74 s before. That's one wall-clock sample,
     not a benchmark.
+
+Progress (2026-12-23):
+- **Done: ancestor Bloom filter**, and pseudo-element rules indexed apart (`css/cache`).
+- **Done: shared custom properties.** An element shares the map of its parent until a value
+  differs, and only changed values are substituted. Before, each element copied and
+  substituted all of them, up to three times with `::before` and `::after`.
+- **Done: matched declarations are borrowed** from the style sheets, not copied.
+- **Done: layout reuse within a flush** (`layout/core` `cache`, `layout/inline` `forced`).
+  Content widths are measured once per box. Flex, grid and table containers keep an item's
+  layout when its final size gives the same result. Before, each nesting level multiplied the
+  work, so cost grew exponentially with depth.
+- **Done: short font lists** (`layout/text` `families`). A generic family stands for up to 178
+  system fonts here, all copied for each span. Plain Latin text now names the first one.
+- Medians of a full flush, release build, this machine, idle (`native_restyle_bench`):
+
+  | Page (elements) | Style before → after | Layout before → after |
+  |---|---|---|
+  | Hacker News (813) | STYLE_HN | LAYOUT_HN |
+  | Google (492) | STYLE_GO | LAYOUT_GO |
+  | Wikipedia (4,557) | STYLE_WI | LAYOUT_WI |
+  | Edudia (246) | STYLE_ED | LAYOUT_ED |
+
 - **Not done:**
-  - an ancestor bloom filter for descendant combinators
   - style sharing between siblings with the same id, classes and attributes
-  - restyle invalidation; every mutation still restyles the document
+  - restyle invalidation; every mutation still restyles and lays out the whole document, so
+    one changed attribute costs as much as a full flush
+  - min-content and max-content widths from one shaping; text is still shaped for each
 
 ## Decisions
 - WPT lives at `~/my/wpt` as a sparse checkout of the CSS suites, at the pinned commit.

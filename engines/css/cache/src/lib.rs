@@ -4,21 +4,40 @@
 //! class, else tag), so the cascade only tests rules that can match an element. It returns
 //! candidate rule indices in source order; callers still run full selector matching.
 //!
+//! [`AncestorFilter`] drops candidates whose selectors need an ancestor the element lacks.
+//!
 //! Reference (concepts, not code): Stylo `selector_map.rs`.
 #![forbid(unsafe_code)]
+mod ancestors;
+pub use ancestors::AncestorFilter;
 use std::collections::HashMap;
 use wega_css_selectors::{ComplexSelector, SimpleSelector};
+
+/// A selector of the rule at `index`, and what its ancestors must have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    index: usize,
+    ancestors: Box<[u32]>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectorMap {
     /// Number of rules indexed; a different count means the map is stale.
     rule_count: usize,
-    ids: HashMap<String, Vec<usize>>,
-    classes: HashMap<String, Vec<usize>>,
+    /// Selectors whose subject is an element.
+    elements: Buckets,
+    /// Selectors by the pseudo-element they end in. They never match an element itself.
+    pseudo_elements: HashMap<String, Buckets>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Buckets {
+    ids: HashMap<String, Vec<Entry>>,
+    classes: HashMap<String, Vec<Entry>>,
     /// Lowercase local names (type selectors match ASCII case-insensitively).
-    tags: HashMap<String, Vec<usize>>,
+    tags: HashMap<String, Vec<Entry>>,
     /// Rules with a selector that has no id, class or type in its subject.
-    universal: Vec<usize>,
+    universal: Vec<Entry>,
 }
 
 enum Key<'a> {
@@ -61,14 +80,20 @@ impl SelectorMap {
         for (index, selectors) in rules.into_iter().enumerate() {
             map.rule_count = index + 1;
             for selector in selectors {
-                let bucket = match key(selector) {
-                    Key::Id(id) => map.ids.entry(id.to_owned()).or_default(),
-                    Key::Class(c) => map.classes.entry(c.to_owned()).or_default(),
-                    Key::Tag(t) => map.tags.entry(t).or_default(),
-                    Key::Universal => &mut map.universal,
+                let buckets = match selector.pseudo_element() {
+                    Some(name) => map.pseudo_elements.entry(name.to_owned()).or_default(),
+                    None => &mut map.elements,
                 };
-                if bucket.last() != Some(&index) {
-                    bucket.push(index);
+                let bucket = match key(selector) {
+                    Key::Id(id) => buckets.ids.entry(id.to_owned()).or_default(),
+                    Key::Class(c) => buckets.classes.entry(c.to_owned()).or_default(),
+                    Key::Tag(t) => buckets.tags.entry(t).or_default(),
+                    Key::Universal => &mut buckets.universal,
+                };
+                let ancestors = ancestors::required_ancestors(selector).into();
+                let entry = Entry { index, ancestors };
+                if bucket.last() != Some(&entry) {
+                    bucket.push(entry);
                 }
             }
         }
@@ -80,24 +105,39 @@ impl SelectorMap {
         self.rule_count == rule_count
     }
 
-    /// Indices of the rules that may match an element, ascending and without duplicates.
+    /// Indices of the rules that may match an element, or its `pseudo` element, ascending and without duplicates.
+    /// `ancestors` holds the ancestors of the element, if known.
     pub fn candidates<'a>(
         &self,
         id: Option<&str>,
         classes: impl Iterator<Item = &'a str>,
         local_name: &str,
+        ancestors: Option<&AncestorFilter>,
+        pseudo: Option<&str>,
     ) -> Vec<usize> {
-        let mut out = self.universal.clone();
-        if let Some(rules) = id.and_then(|id| self.ids.get(id)) {
-            out.extend(rules);
+        let mut out = Vec::new();
+        let buckets = match pseudo {
+            None => &self.elements,
+            Some(name) => match self.pseudo_elements.get(name) {
+                Some(buckets) => buckets,
+                None => return out,
+            },
+        };
+        let mut add = |entries: &[Entry]| {
+            let possible = |e: &&Entry| ancestors.is_none_or(|a| a.may_match(&e.ancestors));
+            out.extend(entries.iter().filter(possible).map(|e| e.index));
+        };
+        add(&buckets.universal);
+        if let Some(rules) = id.and_then(|id| buckets.ids.get(id)) {
+            add(rules);
         }
         for class in classes {
-            if let Some(rules) = self.classes.get(class) {
-                out.extend(rules);
+            if let Some(rules) = buckets.classes.get(class) {
+                add(rules);
             }
         }
-        if let Some(rules) = self.tags.get(&local_name.to_ascii_lowercase()) {
-            out.extend(rules);
+        if let Some(rules) = buckets.tags.get(&local_name.to_ascii_lowercase()) {
+            add(rules);
         }
         out.sort_unstable();
         out.dedup();
@@ -128,17 +168,49 @@ mod tests {
         ]);
         assert!(m.covers(7));
         assert_eq!(
-            m.candidates(None, ["card"].into_iter(), "div"),
+            m.candidates(None, ["card"].into_iter(), "div", None, None),
             vec![1, 2, 4, 5, 6]
         );
         assert_eq!(
-            m.candidates(Some("main"), std::iter::empty(), "SECTION"),
+            m.candidates(Some("main"), std::iter::empty(), "SECTION", None, None),
             vec![0, 4, 6]
         );
         assert_eq!(
-            m.candidates(None, ["note"].into_iter(), "span"),
+            m.candidates(None, ["note"].into_iter(), "span", None, None),
             vec![3, 4, 6]
         );
-        assert_eq!(m.candidates(None, std::iter::empty(), "a"), vec![4, 5, 6]);
+        assert_eq!(
+            m.candidates(None, std::iter::empty(), "a", None, None),
+            vec![4, 5, 6]
+        );
+    }
+
+    #[test]
+    fn rules_whose_ancestors_are_missing_are_no_candidates() {
+        let m = map(&[
+            ".nav a",
+            "#side > ul a",
+            "a",
+            "NAV a",
+            ".x + .y a",
+            ".nav a, .other a",
+            ":is(.gone) a",
+        ]);
+        let html = AncestorFilter::default().with_element(None, std::iter::empty(), "html");
+        let inside = html.with_element(Some("top"), ["nav", "y"].into_iter(), "nav");
+        let find = |filter| m.candidates(None, std::iter::empty(), "a", Some(filter), None);
+        assert_eq!(find(&html), vec![2, 6]);
+        // The sibling `.x` is not an ancestor, so it is not asked for.
+        assert_eq!(find(&inside), vec![0, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn pseudo_element_rules_are_apart() {
+        let m = map(&["p::before", ".x", ".x::before, .x::after", "::placeholder"]);
+        let find = |pseudo| m.candidates(None, ["x"].into_iter(), "p", None, pseudo);
+        assert_eq!(find(None), vec![1]);
+        assert_eq!(find(Some("before")), vec![0, 2]);
+        assert_eq!(find(Some("after")), vec![2]);
+        assert_eq!(find(Some("marker")), Vec::<usize>::new());
     }
 }

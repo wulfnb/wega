@@ -27,7 +27,14 @@ only the candidate rules, in source order, so matching results are unchanged. Ev
 `StyleSheet` builds its map at parse time; a map whose rule count differs from the sheet's
 is treated as stale and the cascade scans every rule.
 
-Not yet: bloom filters for ancestor combinators, style sharing, invalidation. See
+Rules whose subject is a pseudo-element are kept apart by its name, so they are only
+candidates when that pseudo-element is styled.
+
+`AncestorFilter` is a Bloom filter of the ids, classes and type names of an element's
+ancestors. The map drops candidates whose selector names an ancestor part that the filter does
+not hold. The box tree builder passes the filter down with the parent's style.
+
+Not yet: style sharing, invalidation. See
 [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).
 
 Dependencies: `wega-css-selectors`.

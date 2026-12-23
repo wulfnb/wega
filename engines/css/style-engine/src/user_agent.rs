@@ -74,6 +74,8 @@ center > table, center > :not(table, tbody, tr, td) > table, :not(td, th, tr, ta
 // CASCADE & STYLE RESOLUTION
 // ---------------------------------------------------------------------------
 
-thread_local! {
-    pub(crate) static USER_AGENT: StyleSheet = default_user_agent_stylesheet();
+/// The user-agent stylesheet, parsed once.
+pub(crate) fn user_agent() -> &'static StyleSheet {
+    static SHEET: std::sync::OnceLock<StyleSheet> = std::sync::OnceLock::new();
+    SHEET.get_or_init(default_user_agent_stylesheet)
 }

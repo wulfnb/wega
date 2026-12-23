@@ -33,14 +33,12 @@ pub fn resolve_pseudo_style<D: DocumentView>(
     author_sheets: &[&StyleSheet],
     media_ctx: Option<&MediaContext>,
 ) -> ComputedStyle {
-    cascade(
-        doc,
-        node_key,
-        Some(element),
-        author_sheets,
-        media_ctx,
-        Some(pseudo),
-    )
+    let context = StyleContext {
+        sheets: author_sheets,
+        media: media_ctx,
+        ancestors: None,
+    };
+    cascade(doc, node_key, Some(element), &context, Some(pseudo))
 }
 
 /// [`resolve_pseudo_style`] when the pseudo-element generates a box. Most elements have no
@@ -50,23 +48,24 @@ pub fn generated_style<D: DocumentView>(
     node_key: NodeKey,
     pseudo: &str,
     element: &ComputedStyle,
-    author_sheets: &[&StyleSheet],
-    media_ctx: Option<&MediaContext>,
+    context: &StyleContext<'_>,
 ) -> Option<ComputedStyle> {
     let node = doc.node(node_key)?;
     let matches = |sheet: &StyleSheet| {
-        candidate_rules(&node, sheet).into_iter().any(|rule| {
-            sets_content(rule)
-                && rule
-                    .selectors
-                    .iter()
-                    .any(|s| s.matches_pseudo_element(doc, node_key, pseudo))
-        })
+        candidate_rules(&node, sheet, context.ancestors, Some(pseudo))
+            .into_iter()
+            .any(|rule| {
+                sets_content(rule)
+                    && rule
+                        .selectors
+                        .iter()
+                        .any(|s| s.matches_pseudo_element(doc, node_key, pseudo))
+            })
     };
-    if !author_sheets.iter().any(|s| matches(s)) && !USER_AGENT.with(matches) {
+    if !context.sheets.iter().any(|s| matches(s)) && !matches(user_agent()) {
         return None;
     }
-    let style = resolve_pseudo_style(doc, node_key, pseudo, element, author_sheets, media_ctx);
+    let style = cascade(doc, node_key, Some(element), context, Some(pseudo));
     let boxed = matches!(style.content, Content::Items(_)) && style.display != Display::None;
     boxed.then_some(style)
 }

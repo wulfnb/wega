@@ -44,6 +44,7 @@ fn metrics(font: (&str, f32, bool), size: f64) -> Option<Metrics> {
     let (family, weight, italic) = font;
     TEXT.with(|cx| {
         let (fonts, layouts) = &mut *cx.borrow_mut();
+        families::prepare(fonts);
         // Fonts of the page can arrive under a name that was looked up before.
         let families = fonts.collection.family_names().count() as u64;
         let key = (
@@ -56,7 +57,7 @@ fn metrics(font: (&str, f32, bool), size: f64) -> Option<Metrics> {
             return found;
         }
         let root = TextStyle::<TextBrush> {
-            font_family: family_list(family),
+            font_family: families::family_list(family, "x"),
             font_size: size as f32,
             font_weight: parley::FontWeight::new(weight),
             font_style: if italic {
@@ -90,12 +91,6 @@ fn metrics(font: (&str, f32, bool), size: f64) -> Option<Metrics> {
         });
         found
     })
-}
-
-/// A `font-family` list that ends with the browser's standard font, `serif`. Without it, a
-/// list of missing fonts would fall back to whichever font the system lists first.
-pub(crate) fn family_list(families: &str) -> parley::FontFamily<'static> {
-    parley::FontFamily::Source(format!("{families}, serif").into())
 }
 
 /// Construct only the supplied broker fonts; system discovery is used solely

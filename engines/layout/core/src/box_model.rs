@@ -88,6 +88,8 @@ pub struct LayoutBox {
     pub inline_level: bool,
     /// What a table, row, row group or column paints besides its own box.
     pub table: Option<Box<TableBox>>,
+    /// Earlier measurements and layouts in this flush.
+    pub cache: LayoutCache,
 }
 
 /// A static position (CSS Positioned Layout 3 §4.1): the point `(x, y)`, measured from the
@@ -158,6 +160,7 @@ impl LayoutBox {
             scroll_height: 0.0,
             form_state: None,
             inline_level: false,
+            cache: LayoutCache::default(),
         }
     }
     /// Used corner radius; percentages resolve against the border box.

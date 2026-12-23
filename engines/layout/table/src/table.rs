@@ -362,7 +362,7 @@ fn place_cells(
             VerticalAlign::Bottom => spare,
             _ => (rows.baselines[at.row] - baseline).max(0.0),
         };
-        move_content(cell, offset);
+        move_contents(cell, offset);
         if collapsed {
             hide(cell);
         }
@@ -372,38 +372,8 @@ fn place_cells(
 fn hide(b: &mut LayoutBox) {
     b.style.visible = false;
     b.lines.clear();
+    b.cache = LayoutCache::default();
     b.children.iter_mut().for_each(hide);
-}
-
-/// Move the content of a cell down inside its box.
-fn move_content(cell: &mut LayoutBox, dy: f64) {
-    if dy == 0.0 {
-        return;
-    }
-    let contained = cell.style.contains_positioned();
-    for child in &mut cell.children {
-        let is_static = child.style.top == Length::Auto && child.style.bottom == Length::Auto;
-        if child.is_out_of_flow() {
-            child.static_position.y += dy;
-            if !(contained && is_static) {
-                continue;
-            }
-        }
-        translate_tree(child, 0.0, dy);
-    }
-    for line in &mut cell.lines {
-        line.rect.y += dy;
-        line.baseline += dy;
-        for inline in &mut line.inline_boxes {
-            inline.rect.y += dy;
-        }
-        for run in &mut line.text_runs {
-            run.rect.y += dy;
-            for glyph in &mut run.glyphs {
-                glyph.y += dy as f32;
-            }
-        }
-    }
 }
 
 /// Give rows, row groups and columns their boxes, and the cells their backgrounds show in.

@@ -10,8 +10,7 @@ use wega_dom::{DocumentView, NodeKey, NodeKind, NodeView};
 
 pub(crate) struct GeneratedContent<'a, D> {
     doc: &'a D,
-    sheets: &'a [&'a StyleSheet],
-    media: Option<&'a MediaContext>,
+    context: StyleContext<'a>,
     /// Whether an author sheet generates content at all.
     authored: bool,
     /// Open quotes so far, in document order (CSS 2.1 §12.3.2).
@@ -19,23 +18,27 @@ pub(crate) struct GeneratedContent<'a, D> {
 }
 
 impl<'a, D: DocumentView> GeneratedContent<'a, D> {
-    pub(crate) fn new(
-        doc: &'a D,
-        sheets: &'a [&'a StyleSheet],
-        media: Option<&'a MediaContext>,
-    ) -> Self {
+    pub(crate) fn new(doc: &'a D, context: StyleContext<'a>) -> Self {
         Self {
             doc,
-            sheets,
-            media,
-            authored: sheets_generate_content(sheets),
+            context,
+            authored: sheets_generate_content(context.sheets),
             quote_depth: 0,
         }
     }
 
     /// The boxes for the generated box `key`, whose element has the style `element`: none, one,
     /// or its bare text for `display: contents`. Call in document order.
-    pub(crate) fn boxes(&mut self, key: NodeKey, element: &ComputedStyle) -> Vec<LayoutBox> {
+    pub(crate) fn boxes(
+        &mut self,
+        key: NodeKey,
+        element: &ComputedStyle,
+        ancestors: &AncestorFilter,
+    ) -> Vec<LayoutBox> {
+        let context = StyleContext {
+            ancestors: Some(ancestors),
+            ..self.context
+        };
         let originating = key.originating();
         let Some(pseudo) = key.pseudo_element() else {
             return Vec::new();
@@ -50,14 +53,7 @@ impl<'a, D: DocumentView> GeneratedContent<'a, D> {
         if replaced(tag) || !(self.authored || tag.eq_ignore_ascii_case("q")) {
             return Vec::new();
         }
-        let Some(style) = generated_style(
-            self.doc,
-            originating,
-            pseudo,
-            element,
-            self.sheets,
-            self.media,
-        ) else {
+        let Some(style) = generated_style(self.doc, originating, pseudo, element, &context) else {
             return Vec::new();
         };
         let text = self.text(&style);

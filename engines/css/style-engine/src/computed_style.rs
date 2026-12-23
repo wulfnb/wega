@@ -43,7 +43,8 @@ pub struct ComputedStyle {
     pub background_size: BackgroundSize,
     pub background_repeat: (bool, bool),
     pub clip_path: Option<ClipPath>,
-    pub custom_properties: std::collections::BTreeMap<String, String>,
+    /// Substituted values. Elements that declare none share the map of their parent.
+    pub custom_properties: std::sync::Arc<std::collections::BTreeMap<String, String>>,
     pub line_height_factor: Option<f64>,
     pub font_size_adjust: Option<FontSizeAdjust>,
     /// Glyph size over `font-size`; layout sets it from `font_size_adjust`.

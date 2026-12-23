@@ -1,24 +1,10 @@
 //! Cascade: matching, origin and specificity order, inheritance and `var()` resolution.
 use crate::*;
+use std::{borrow::Cow, collections::BTreeMap};
 use wega_css_parser::*;
 use wega_css_selectors::ComplexSelector;
 use wega_css_values::*;
 use wega_dom::{DocumentView, NodeKey, NodeKind, NodeView};
-
-#[derive(Debug, Clone)]
-pub(crate) struct MatchedDecl {
-    property: String,
-    value: String,
-    typed: Parsed,
-    origin: u8, // 0 = UA, 1 = Author, 2 = Inline
-    important: bool,
-    specificity: (usize, usize, usize),
-    source_order: usize,
-    /// Cascade layer rank for author rules; unlayered rules rank highest.
-    layer: u32,
-    /// The style rule (per matching selector) the declaration came from, for `revert-rule`.
-    rule: usize,
-}
 
 pub fn resolve_computed_style<D: DocumentView>(
     doc: &D,
@@ -27,13 +13,52 @@ pub fn resolve_computed_style<D: DocumentView>(
     author_sheets: &[&StyleSheet],
     media_ctx: Option<&MediaContext>,
 ) -> ComputedStyle {
-    cascade(doc, node_key, parent_style, author_sheets, media_ctx, None)
+    let context = StyleContext {
+        sheets: author_sheets,
+        media: media_ctx,
+        ancestors: None,
+    };
+    resolve_element_style(doc, node_key, parent_style, &context)
 }
 
-/// Rules of `sheet` that may match an element, from its selector map, in source order.
+/// What the styles of all elements in a flush depend on, and what is known of the ancestors
+/// of one element.
+#[derive(Clone, Copy)]
+pub struct StyleContext<'a> {
+    pub sheets: &'a [&'a StyleSheet],
+    pub media: Option<&'a MediaContext>,
+    /// The ancestors of the element, to skip rules that need others.
+    pub ancestors: Option<&'a AncestorFilter>,
+}
+
+/// [`resolve_computed_style`] in a known context.
+pub fn resolve_element_style<D: DocumentView>(
+    doc: &D,
+    node_key: NodeKey,
+    parent_style: Option<&ComputedStyle>,
+    context: &StyleContext<'_>,
+) -> ComputedStyle {
+    cascade(doc, node_key, parent_style, context, None)
+}
+
+/// `ancestors` with `node` added: the filter for its children.
+pub fn filter_for_children<'n>(
+    ancestors: AncestorFilter,
+    node: &impl NodeView<'n>,
+) -> AncestorFilter {
+    let Some(name) = node.element_name() else {
+        return ancestors;
+    };
+    let class = node.attr("class").unwrap_or_default();
+    ancestors.with_element(node.attr("id"), class.split_whitespace(), name.local)
+}
+
+/// Rules of `sheet` that may match an element, or its `pseudo` element, from its selector map, in source order.
 pub(crate) fn candidate_rules<'a, 'n>(
     node: &impl NodeView<'n>,
     sheet: &'a StyleSheet,
+    ancestors: Option<&AncestorFilter>,
+    pseudo: Option<&str>,
 ) -> Vec<&'a Rule> {
     if !sheet.index.covers(sheet.rules.len()) {
         return sheet.rules.iter().collect();
@@ -42,7 +67,13 @@ pub(crate) fn candidate_rules<'a, 'n>(
     let class = node.attr("class").unwrap_or_default();
     sheet
         .index
-        .candidates(node.attr("id"), class.split_whitespace(), element)
+        .candidates(
+            node.attr("id"),
+            class.split_whitespace(),
+            element,
+            ancestors,
+            pseudo,
+        )
         .into_iter()
         .map(|i| &sheet.rules[i])
         .collect()
@@ -55,12 +86,12 @@ pub(crate) fn cascade<D: DocumentView>(
     doc: &D,
     node_key: NodeKey,
     parent_style: Option<&ComputedStyle>,
-    author_sheets: &[&StyleSheet],
-    media_ctx: Option<&MediaContext>,
+    context: &StyleContext<'_>,
     pseudo: Option<&str>,
 ) -> ComputedStyle {
+    let author_sheets = context.sheets;
     let default_ctx = MediaContext::default();
-    let m_ctx = media_ctx.unwrap_or(&default_ctx);
+    let m_ctx = context.media.unwrap_or(&default_ctx);
     set_viewport(m_ctx.viewport_width, m_ctx.viewport_height);
     let mut style = parent_style.map_or_else(ComputedStyle::default, |p| ComputedStyle {
         // Inherited properties:
@@ -109,16 +140,18 @@ pub(crate) fn cascade<D: DocumentView>(
             .is_some_and(|n| n.kind() == NodeKind::Document);
     // Registered custom properties (`@property`) start at their initial value:
     // on every element when they do not inherit, otherwise from the root.
+    let mut variables = Variables {
+        inherited: std::mem::take(&mut style.custom_properties),
+        changes: BTreeMap::new(),
+    };
     for sheet in author_sheets {
         for (name, initial, inherits) in &sheet.registered_properties {
-            if !inherits || !style.custom_properties.contains_key(name) {
-                style
-                    .custom_properties
-                    .insert(name.clone(), initial.clone());
+            if !inherits || variables.get(name).is_none() {
+                variables.set(name, Some(initial));
             }
         }
     }
-    let mut matched: Vec<MatchedDecl> = Vec::new();
+    let mut matched: Vec<MatchedDecl<'_>> = Vec::new();
 
     // 1. UA Stylesheet
     let mut order = 0;
@@ -127,33 +160,28 @@ pub(crate) fn cascade<D: DocumentView>(
         None => selector.matches(doc, node_key),
     };
     let mut rule_id = 0;
-    USER_AGENT.with(|ua| {
-        for rule in candidate_rules(&node, ua) {
-            if !rule.media.iter().all(|group| matches_media(group, m_ctx)) {
-                continue;
-            }
-            for sel in &rule.selectors {
-                if matches(sel) {
-                    let spec = sel.specificity();
-                    rule_id += 1;
-                    for d in &rule.declarations {
-                        matched.push(MatchedDecl {
-                            rule: rule_id,
-                            layer: u32::MAX,
-                            property: d.property.clone(),
-                            value: d.value.clone(),
-                            typed: d.typed.clone(),
-                            origin: 0,
-                            important: d.important,
-                            specificity: spec,
-                            source_order: order,
-                        });
-                        order += 1;
-                    }
+    for rule in candidate_rules(&node, user_agent(), context.ancestors, pseudo) {
+        if !rule.media.iter().all(|group| matches_media(group, m_ctx)) {
+            continue;
+        }
+        for sel in &rule.selectors {
+            if matches(sel) {
+                let spec = sel.specificity();
+                rule_id += 1;
+                for d in &rule.declarations {
+                    matched.push(MatchedDecl {
+                        rule: rule_id,
+                        layer: u32::MAX,
+                        declaration: Cow::Borrowed(d),
+                        origin: 0,
+                        specificity: spec,
+                        source_order: order,
+                    });
+                    order += 1;
                 }
             }
         }
-    });
+    }
 
     // HTML presentational attributes map to author-level hints with zero
     // specificity that precede every authored rule (HTML §15 Rendering).
@@ -167,18 +195,20 @@ pub(crate) fn cascade<D: DocumentView>(
         matched.push(MatchedDecl {
             rule: rule_id,
             layer: u32::MAX,
-            typed: PropertyDeclaration::parse(property, &value),
-            property: property.into(),
-            value,
+            declaration: Cow::Owned(Declaration {
+                typed: PropertyDeclaration::parse(property, &value),
+                property: property.into(),
+                value,
+                important: false,
+            }),
             origin: 1,
-            important: false,
             specificity: (0, 0, 0),
             source_order: 0,
         });
     }
     // 2. Author Stylesheets
     for (sheet_index, sheet) in author_sheets.iter().enumerate() {
-        for rule in candidate_rules(&node, sheet) {
+        for rule in candidate_rules(&node, sheet, context.ancestors, pseudo) {
             let layer = rule.layer.map_or(u32::MAX, |l| {
                 (sheet_index as u32)
                     .saturating_mul(4096)
@@ -195,11 +225,8 @@ pub(crate) fn cascade<D: DocumentView>(
                         matched.push(MatchedDecl {
                             rule: rule_id,
                             layer,
-                            property: d.property.clone(),
-                            value: d.value.clone(),
-                            typed: d.typed.clone(),
+                            declaration: Cow::Borrowed(d),
                             origin: 1,
-                            important: d.important,
                             specificity: spec,
                             source_order: order,
                         });
@@ -217,11 +244,8 @@ pub(crate) fn cascade<D: DocumentView>(
             matched.push(MatchedDecl {
                 rule: rule_id,
                 layer: u32::MAX,
-                property: d.property,
-                value: d.value,
-                typed: d.typed.clone(),
+                declaration: Cow::Owned(d),
                 origin: 2,
-                important: d.important,
                 specificity: (1, 0, 0), // Inline origin weight
                 source_order: order,
             });
@@ -268,34 +292,21 @@ pub(crate) fn cascade<D: DocumentView>(
     for decl in &matched {
         if decl.property.starts_with("--") {
             match decl.value.trim() {
-                "initial" => {
-                    style.custom_properties.remove(&decl.property);
-                }
+                "initial" => variables.set(&decl.property, None),
                 "inherit" | "unset" => {
-                    if let Some(value) =
-                        parent_style.and_then(|p| p.custom_properties.get(&decl.property))
-                    {
-                        style
-                            .custom_properties
-                            .insert(decl.property.clone(), value.clone());
-                    } else {
-                        style.custom_properties.remove(&decl.property);
-                    }
+                    let parent = parent_style.and_then(|p| p.custom_properties.get(&decl.property));
+                    variables.set(&decl.property, parent.map(String::as_str));
                 }
-                _ => {
-                    style
-                        .custom_properties
-                        .insert(decl.property.clone(), decl.value.clone());
-                }
+                _ => variables.set(&decl.property, Some(&decl.value)),
             }
         }
     }
-    style.custom_properties = resolve_variables(&style.custom_properties);
+    style.custom_properties = variables.finish();
     // Pending variable shorthands participate in the cascade as their
     // longhands. Expand only after substitution, retaining the original rank.
     // Invalid-at-computed-value shorthands reset their longhands (CSS Variables
     // 3.1); an earlier declaration must not silently become the winner.
-    let matched: Vec<MatchedDecl> = matched
+    let matched: Vec<MatchedDecl<'_>> = matched
         .into_iter()
         .flat_map(|d| {
             let names = shorthand_properties(&d.property);
@@ -316,9 +327,7 @@ pub(crate) fn cascade<D: DocumentView>(
                 .into_iter()
                 .map(|e| MatchedDecl {
                     layer: u32::MAX,
-                    property: e.property,
-                    value: e.value,
-                    typed: e.typed,
+                    declaration: Cow::Owned(e),
                     ..d.clone()
                 })
                 .collect()
@@ -358,12 +367,12 @@ pub(crate) fn cascade<D: DocumentView>(
                 left: side,
             };
         }
-        match decl.typed {
+        match &decl.typed {
             Parsed::Typed(typed) => {
                 if matches!(decl.property.as_str(), "background-color" | "background") {
                     style.background_color_current = None;
                 }
-                apply_typed(&mut style, typed);
+                apply_typed(&mut style, typed.clone());
                 continue;
             }
             Parsed::Invalid => continue,
@@ -517,41 +526,6 @@ pub(crate) fn cascade<D: DocumentView>(
         }
     }
     style
-}
-
-/// Resolve `revert`, `revert-layer` and `revert-rule` (CSS Cascade 5 §7.3–7.4).
-///
-/// Declarations are in cascade order and are applied in turn, each overriding the last. A
-/// revert keyword for a property removes the earlier declarations for it in the scope it
-/// rolls back: `revert` its origin (and the ones above it), `revert-layer` its layer in
-/// its origin, `revert-rule` its own rule. What remains below is the reverted value; with
-/// nothing below, the property keeps its inherited or initial value, as `unset` does.
-fn apply_reverts(matched: Vec<MatchedDecl>) -> Vec<MatchedDecl> {
-    let mut out: Vec<MatchedDecl> = Vec::with_capacity(matched.len());
-    for decl in matched {
-        let keyword = decl.value.trim().to_ascii_lowercase();
-        let rolled_back: Box<dyn Fn(&MatchedDecl) -> bool> = match keyword.as_str() {
-            // Author and inline declarations both roll back to the user-agent origin.
-            "revert" => {
-                let origin = decl.origin;
-                Box::new(move |d| d.origin >= origin.min(1))
-            }
-            "revert-layer" => {
-                let (origin, layer) = (decl.origin, decl.layer);
-                Box::new(move |d| d.origin == origin && d.layer == layer)
-            }
-            "revert-rule" => {
-                let rule = decl.rule;
-                Box::new(move |d| d.rule == rule)
-            }
-            _ => {
-                out.push(decl);
-                continue;
-            }
-        };
-        out.retain(|d| d.property != decl.property || !rolled_back(d));
-    }
-    out
 }
 
 /// Replace each `currentcolor` keyword in `value` with `color`.

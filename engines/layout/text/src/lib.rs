@@ -1,10 +1,13 @@
 //! Native typography. Parley provides font selection, Unicode shaping, bidi and
 //! line breaking; neither Blitz styles nor Blitz layout are consulted here.
 #![forbid(unsafe_code)]
+mod balance;
+mod families;
 mod floats;
 mod fonts;
 pub use fonts::{font_context, font_scale, normal_line_height};
 
+use balance::break_lines;
 pub use floats::*;
 use parley::{FontContext, LayoutContext, PositionedLayoutItem, TextStyle};
 use std::cell::{Cell, RefCell};
@@ -45,6 +48,7 @@ pub fn configure_fonts(source: FontSource) {
         }
         let fonts = font_context(source.as_deref().map(Vec::as_slice));
         TEXT.with(|cx| *cx.borrow_mut() = (fonts, LayoutContext::new()));
+        families::reset();
         *active.borrow_mut() = Some(source);
     });
 }
@@ -54,6 +58,7 @@ pub fn sync_font_context(doc_fonts: std::sync::Arc<std::sync::Mutex<FontContext>
         TEXT.with(|cx| {
             cx.borrow_mut().0 = guard.clone();
         });
+        families::reset();
     }
 }
 
@@ -75,12 +80,14 @@ pub fn register_font_bytes(
         let mut text = cx.borrow_mut();
         text.0.collection.register_fonts(font, Some(info));
     });
+    families::reset();
 }
 
 pub(crate) fn text_style(
     style: &ComputedStyle,
     node: Option<NodeKey>,
     alpha: f32,
+    text: &str,
 ) -> TextStyle<'static, 'static, TextBrush> {
     let (collapse, wrap) = match style.white_space {
         WhiteSpace::Normal => (
@@ -115,7 +122,7 @@ pub(crate) fn text_style(
         0
     };
     TextStyle {
-        font_family: fonts::family_list(&style.font_family),
+        font_family: families::family_list(&style.font_family, text),
         font_size: (style.font_size * style.font_scale) as f32,
         font_weight: parley::FontWeight::new(style.font_weight),
         font_style: if style.font_italic {
@@ -219,7 +226,12 @@ pub(crate) fn append_inline(
         } else {
             b.style.opacity
         };
-    let mut style = text_style(&b.style, owner, alpha);
+    let mut style = text_style(
+        &b.style,
+        owner,
+        alpha,
+        b.text_content.as_deref().unwrap_or_default(),
+    );
     // A <br> is a forced break even under normal whitespace collapsing.
     if b.text_content.as_deref() == Some("\n") && b.box_type != BoxType::Text {
         style.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
@@ -339,55 +351,6 @@ pub fn shape_inline_with_style(
 ) -> Vec<LineBox> {
     shape_inline_beside_floats(children, width, align, style, None).lines
 }
-/// Longer paragraphs are not balanced: the effect is lost and the search costs time.
-const MAX_BALANCED_LINES: usize = 10;
-
-/// Break all lines at `width` or, balanced, at the least width that needs no more lines.
-fn break_lines(
-    shaped: &mut parley::Layout<TextBrush>,
-    width: f32,
-    align: TextAlign,
-    balance: bool,
-) {
-    shaped.break_all_lines(Some(width));
-    let count = shaped.len();
-    if !balance || !(2..=MAX_BALANCED_LINES).contains(&count) {
-        return;
-    }
-    let (mut low, mut high) = (0.0, width);
-    while high - low > 1.0 {
-        let middle = (low + high) / 2.0;
-        shaped.break_all_lines(Some(middle));
-        // A word wider than the line overflows it without adding a line.
-        if shaped.len() > count || shaped.width() > middle {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    let inset = match align {
-        TextAlign::Left | TextAlign::Justify => 0.0,
-        TextAlign::Center => (width - high) / 2.0,
-        TextAlign::Right => width - high,
-    };
-    let mut lines = shaped.break_lines();
-    lines.state_mut().set_layout_max_advance(width);
-    loop {
-        lines.state_mut().set_line_x(inset);
-        lines.state_mut().set_line_max_advance(high);
-        match lines.break_next() {
-            Some(parley::YieldData::InlineBoxBreak(at)) => {
-                // A float that was placed elsewhere.
-                let state = lines.state_mut();
-                state.append_inline_box_to_line(at.advance, 0.0, 0.0);
-            }
-            Some(_) => {}
-            None => break,
-        }
-    }
-    lines.finish();
-}
-
 /// Shape and break `children` into lines, beside the floats of `area`.
 pub fn shape_inline_beside_floats(
     children: &[LayoutBox],
@@ -403,11 +366,12 @@ pub fn shape_inline_beside_floats(
     }
     let result = TEXT.with(|cx| {
         let (fonts, layouts) = &mut *cx.borrow_mut();
+        families::prepare(fonts);
         // The line strut uses the owning block's font/line-height, including
         // image-only lines. A library default gives different descent metrics.
         let mut root = TextStyle::<TextBrush>::default();
         if let Some(s) = style {
-            root.font_family = fonts::family_list(&s.font_family);
+            root.font_family = families::family_list(&s.font_family, "");
             root.font_size = (s.font_size * s.font_scale) as f32;
             root.font_weight = parley::FontWeight::new(s.font_weight);
             root.font_style = if s.font_italic {

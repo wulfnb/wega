@@ -145,7 +145,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
         } else {
             column_item_width(c, b.style.align_items, inner.width, ctx)
         };
-        with_indefinite_contents(c, |c| forced_size(c, inner, positioned, ctx, natural, None));
+        measure_item(c, inner, positioned, ctx, natural);
         // Percentage bases resolve to content when the container main size
         // is indefinite (including 0% from flex:1). Resolving against zero
         // collapses nested auto-height columns and overlaps following content.

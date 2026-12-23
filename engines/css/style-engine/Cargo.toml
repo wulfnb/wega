@@ -10,6 +10,7 @@ description = "CSS cascade, user-agent sheet, presentational hints and computed 
 [dependencies]
 kurbo = "=0.13.1"
 wega-css-values = { path = "../../css/values" }
+wega-css-cache = { path = "../../css/cache" }
 wega-css-selectors = { path = "../../css/selectors" }
 wega-css-parser = { path = "../../css/parser" }
 wega-dom = { path = "../../dom/core" }

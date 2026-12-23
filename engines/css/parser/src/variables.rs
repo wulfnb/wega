@@ -1,15 +1,25 @@
 //! Custom properties: `var()` substitution and cycle detection.
 use cssparser::{ParseError, Parser, Token};
+use std::collections::BTreeMap;
 use wega_css_values::{Color, Length};
 type Error = ParseError<()>;
 
-pub fn substitute(css: &str, vars: &std::collections::BTreeMap<String, String>) -> Option<String> {
+/// Plain words and numbers, which substitution leaves as they are.
+fn is_plain(css: &str) -> bool {
+    css.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b" .,#%+-_".contains(&b))
+}
+
+pub fn substitute(css: &str, vars: &BTreeMap<String, String>) -> Option<String> {
+    if is_plain(css) {
+        return Some(css.to_owned());
+    }
     expand(&mut Parser::new(css), vars, &mut Vec::new(), 0).ok()
 }
 
 pub(crate) fn expand(
     p: &mut Parser<'_>,
-    vars: &std::collections::BTreeMap<String, String>,
+    vars: &BTreeMap<String, String>,
     stack: &mut Vec<String>,
     depth: usize,
 ) -> Result<String, Error> {
@@ -72,9 +82,10 @@ pub(crate) fn expand(
     Ok(out)
 }
 
-pub fn resolve_variables(
-    raw: &std::collections::BTreeMap<String, String>,
-) -> std::collections::BTreeMap<String, String> {
+/// Substitute the `changed` custom properties of `map`, whose other values are substituted
+/// already. Those that refer to a missing property, or to each other in a cycle, are removed
+/// (CSS Variables 1 §2.3, §3.1).
+pub fn resolve_variables(map: &mut BTreeMap<String, String>, changed: &[String]) {
     fn dependencies(p: &mut Parser<'_>, out: &mut Vec<String>, depth: usize) -> Result<(), Error> {
         if depth > 64 {
             return Err(ParseError::unexpected_token());
@@ -100,7 +111,7 @@ pub fn resolve_variables(
     }
     fn visit(
         key: &str,
-        graph: &std::collections::BTreeMap<String, Vec<String>>,
+        graph: &BTreeMap<String, Vec<String>>,
         states: &mut std::collections::HashMap<String, u8>,
         path: &mut Vec<String>,
         invalid: &mut std::collections::HashSet<String>,
@@ -130,28 +141,37 @@ pub fn resolve_variables(
         path.pop();
         states.insert(key.to_owned(), 2);
     }
-    let mut graph = std::collections::BTreeMap::new();
+    let mut graph = BTreeMap::new();
     let mut invalid = std::collections::HashSet::new();
-    for (k, v) in raw {
+    for name in changed {
+        let Some(value) = map.get(name) else {
+            continue;
+        };
         let mut deps = Vec::new();
-        if dependencies(&mut Parser::new(v), &mut deps, 0).is_err() {
-            invalid.insert(k.clone());
+        if !is_plain(value) && dependencies(&mut Parser::new(value), &mut deps, 0).is_err() {
+            invalid.insert(name.clone());
         }
-        graph.insert(k.clone(), deps);
+        graph.insert(name.clone(), deps);
     }
     let mut states = std::collections::HashMap::new();
-    for key in raw.keys() {
+    for key in graph.keys() {
         visit(key, &graph, &mut states, &mut Vec::new(), &mut invalid);
     }
-    let valid: std::collections::BTreeMap<_, _> = raw
-        .iter()
-        .filter(|(k, _)| !invalid.contains(*k))
-        .map(|(k, v)| (k.clone(), v.clone()))
+    map.retain(|name, _| !invalid.contains(name));
+    let resolved: Vec<_> = graph
+        .into_keys()
+        .filter_map(|name| {
+            let value = map.get(&name).filter(|value| !is_plain(value))?;
+            let value = substitute(value, map);
+            Some((name, value))
+        })
         .collect();
-    valid
-        .iter()
-        .filter_map(|(k, v)| substitute(v, &valid).map(|v| (k.clone(), v)))
-        .collect()
+    for (name, value) in resolved {
+        match value {
+            Some(value) => map.insert(name, value),
+            None => map.remove(&name),
+        };
+    }
 }
 
 /// Substitute `attr()` (CSS Values 5 §7.7) using `attribute` to read the element's

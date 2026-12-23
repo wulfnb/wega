@@ -55,299 +55,304 @@ impl CompoundSelector {
         node_key: NodeKey,
         scope: Option<NodeKey>,
     ) -> bool {
-        let Some(node) = doc.node(node_key) else {
-            return false;
-        };
-        if node.kind() != NodeKind::Element {
-            return false;
-        };
-        let (raw_tag, html) = node
-            .element_name()
-            .map(|e| (e.local, e.namespace == HTML_NAMESPACE))
-            .unwrap_or_default();
-        let tag = raw_tag.to_ascii_lowercase();
-        // Attribute names match case-insensitively on HTML elements (Selectors 4 §6.1).
-        let attr = |name: &str| -> Option<&str> {
-            node.attributes()
-                .find(|(n, _)| {
-                    if html {
-                        (*n.local).eq_ignore_ascii_case(name)
-                    } else {
-                        &*n.local == name
-                    }
-                })
-                .map(|(_, v)| v)
-        };
+        matches_components(&self.components, doc, node_key, scope)
+    }
+}
 
-        for comp in &self.components {
-            match comp {
-                SimpleSelector::Universal => {}
-                SimpleSelector::Type(name) => {
-                    let matched = if html {
-                        name.eq_ignore_ascii_case(raw_tag)
-                    } else {
-                        name == raw_tag
-                    };
-                    if !matched {
-                        return false;
-                    }
+fn matches_components<D: DocumentView>(
+    components: &[SimpleSelector],
+    doc: &D,
+    node_key: NodeKey,
+    scope: Option<NodeKey>,
+) -> bool {
+    let Some(node) = doc.node(node_key) else {
+        return false;
+    };
+    if node.kind() != NodeKind::Element {
+        return false;
+    };
+    let (raw_tag, html) = node
+        .element_name()
+        .map(|e| (e.local, e.namespace == HTML_NAMESPACE))
+        .unwrap_or_default();
+    let tag = || raw_tag.to_ascii_lowercase();
+    // Attribute names match case-insensitively on HTML elements (Selectors 4 §6.1).
+    let attr = |name: &str| -> Option<&str> {
+        node.attributes()
+            .find(|(n, _)| {
+                if html {
+                    (*n.local).eq_ignore_ascii_case(name)
+                } else {
+                    &*n.local == name
                 }
-                SimpleSelector::Namespace(url) => {
-                    if node.element_name().is_none_or(|e| e.namespace != url) {
-                        return false;
-                    }
+            })
+            .map(|(_, v)| v)
+    };
+
+    for comp in components {
+        match comp {
+            SimpleSelector::Universal => {}
+            SimpleSelector::Type(name) => {
+                let matched = if html {
+                    name.eq_ignore_ascii_case(raw_tag)
+                } else {
+                    name == raw_tag
+                };
+                if !matched {
+                    return false;
                 }
-                SimpleSelector::Class(name) => {
-                    let class_attr = node.attr("class").unwrap_or_default();
-                    let has_class = class_attr.split_whitespace().any(|c| c == name);
-                    if !has_class {
-                        return false;
-                    }
+            }
+            SimpleSelector::Namespace(url) => {
+                if node.element_name().is_none_or(|e| e.namespace != url) {
+                    return false;
                 }
-                SimpleSelector::Id(name) => {
-                    if node.attr("id") != Some(name.as_str()) {
-                        return false;
-                    }
+            }
+            SimpleSelector::Class(name) => {
+                let class_attr = node.attr("class").unwrap_or_default();
+                let has_class = class_attr.split_whitespace().any(|c| c == name);
+                if !has_class {
+                    return false;
                 }
-                SimpleSelector::AttrPresent(name) => {
-                    if attr(name).is_none() {
-                        return false;
-                    }
+            }
+            SimpleSelector::Id(name) => {
+                if node.attr("id") != Some(name.as_str()) {
+                    return false;
                 }
-                SimpleSelector::AttrEquals(name, val) => {
-                    if attr(name) != Some(val.as_str()) {
-                        return false;
-                    }
+            }
+            SimpleSelector::AttrPresent(name) => {
+                if attr(name).is_none() {
+                    return false;
                 }
-                SimpleSelector::AttrMatch(name, value, op, flag) => {
-                    let Some(attr) = attr(name) else {
-                        return false;
-                    };
-                    let insensitive =
-                        flag.unwrap_or_else(|| html && case_insensitive_attribute(name));
-                    let (attr, value) = if insensitive {
-                        (attr.to_ascii_lowercase(), value.to_ascii_lowercase())
-                    } else {
-                        (attr.to_owned(), value.clone())
-                    };
-                    let matched = match op {
-                        '=' => attr == value,
-                        '~' => {
-                            !value.is_empty() && attr.split_ascii_whitespace().any(|v| v == value)
-                        }
-                        '|' => attr == value || attr.starts_with(&format!("{value}-")),
-                        '^' => !value.is_empty() && attr.starts_with(&value),
-                        '$' => !value.is_empty() && attr.ends_with(&value),
-                        '*' => !value.is_empty() && attr.contains(&value),
-                        _ => false,
-                    };
-                    if !matched {
-                        return false;
-                    }
+            }
+            SimpleSelector::AttrEquals(name, val) => {
+                if attr(name) != Some(val.as_str()) {
+                    return false;
                 }
-                SimpleSelector::Is(list) | SimpleSelector::Where(list) => {
-                    if !list.iter().any(|s| s.matches_scoped(doc, node_key, scope)) {
-                        return false;
-                    }
+            }
+            SimpleSelector::AttrMatch(name, value, op, flag) => {
+                let Some(attr) = attr(name) else {
+                    return false;
+                };
+                let insensitive = flag.unwrap_or_else(|| html && case_insensitive_attribute(name));
+                let (attr, value) = if insensitive {
+                    (attr.to_ascii_lowercase(), value.to_ascii_lowercase())
+                } else {
+                    (attr.to_owned(), value.clone())
+                };
+                let matched = match op {
+                    '=' => attr == value,
+                    '~' => !value.is_empty() && attr.split_ascii_whitespace().any(|v| v == value),
+                    '|' => attr == value || attr.starts_with(&format!("{value}-")),
+                    '^' => !value.is_empty() && attr.starts_with(&value),
+                    '$' => !value.is_empty() && attr.ends_with(&value),
+                    '*' => !value.is_empty() && attr.contains(&value),
+                    _ => false,
+                };
+                if !matched {
+                    return false;
                 }
-                SimpleSelector::Not(list) => {
-                    if list.iter().any(|s| s.matches_scoped(doc, node_key, scope)) {
-                        return false;
-                    }
+            }
+            SimpleSelector::Is(list) | SimpleSelector::Where(list) => {
+                if !list.iter().any(|s| s.matches_scoped(doc, node_key, scope)) {
+                    return false;
                 }
-                SimpleSelector::Scope => {
-                    let is_scope = match scope {
-                        Some(scope) => scope == node_key,
-                        None => node
-                            .parent()
-                            .and_then(|p| doc.node(p))
-                            .is_some_and(|p| p.kind() == NodeKind::Document),
-                    };
-                    if !is_scope {
-                        return false;
-                    }
+            }
+            SimpleSelector::Not(list) => {
+                if list.iter().any(|s| s.matches_scoped(doc, node_key, scope)) {
+                    return false;
                 }
-                SimpleSelector::Never | SimpleSelector::PseudoElement(_) => return false,
-                SimpleSelector::Has(list) => {
-                    if !list
-                        .iter()
-                        .any(|(combinator, s)| has_relative(doc, node_key, *combinator, s, scope))
-                    {
-                        return false;
-                    }
-                }
-                SimpleSelector::Lang(range) => {
-                    let mut current = Some(node_key);
-                    let mut lang = None;
-                    while let Some(k) = current {
-                        let Some(n) = doc.node(k) else { break };
-                        if let Some(l) = n.attr("lang") {
-                            lang = Some(l.to_ascii_lowercase());
-                            break;
-                        }
-                        current = n.parent();
-                    }
-                    if !lang.is_some_and(|l| l == *range || l.starts_with(&format!("{range}-"))) {
-                        return false;
-                    }
-                }
-                SimpleSelector::Optional | SimpleSelector::ReadOnly(_) => {
-                    let form = matches!(tag.as_str(), "input" | "select" | "textarea");
-                    let matched = match comp {
-                        SimpleSelector::Optional => form && node.attr("required").is_none(),
-                        SimpleSelector::ReadOnly(read_only) => {
-                            let editable = matches!(tag.as_str(), "input" | "textarea")
-                                && node.attr("readonly").is_none()
-                                && node.attr("disabled").is_none()
-                                || node
-                                    .attr("contenteditable")
-                                    .is_some_and(|v| !v.eq_ignore_ascii_case("false"));
-                            editable != *read_only
-                        }
-                        _ => unreachable!(),
-                    };
-                    if !matched {
-                        return false;
-                    }
-                }
-                SimpleSelector::PlaceholderShown => {
-                    if !matches!(tag.as_str(), "input" | "textarea")
-                        || node.attr("placeholder").is_none()
-                        || node.attr("value").is_some_and(|v| !v.is_empty())
-                    {
-                        return false;
-                    }
-                }
-                SimpleSelector::Hover
-                | SimpleSelector::Focus
-                | SimpleSelector::FocusWithin
-                | SimpleSelector::Active
-                | SimpleSelector::Checked
-                | SimpleSelector::Disabled
-                | SimpleSelector::Enabled => {
-                    let state = doc.element_state(node_key);
-                    let matches = match comp {
-                        SimpleSelector::Hover => state.hovered,
-                        SimpleSelector::Focus => state.focused,
-                        SimpleSelector::FocusWithin => state.focus_within,
-                        SimpleSelector::Active => state.active,
-                        SimpleSelector::Checked => state.checked,
-                        SimpleSelector::Disabled => state.disabled,
-                        SimpleSelector::Enabled => state.enabled,
-                        _ => unreachable!(),
-                    };
-                    if !matches {
-                        return false;
-                    }
-                }
-                SimpleSelector::Link => {
-                    if !matches!(tag.as_str(), "a" | "area") || node.attr("href").is_none() {
-                        return false;
-                    }
-                }
-                SimpleSelector::Root => {
-                    if node
+            }
+            SimpleSelector::Scope => {
+                let is_scope = match scope {
+                    Some(scope) => scope == node_key,
+                    None => node
                         .parent()
                         .and_then(|p| doc.node(p))
-                        .is_none_or(|p| p.kind() != NodeKind::Document)
-                    {
-                        return false;
-                    }
+                        .is_some_and(|p| p.kind() == NodeKind::Document),
+                };
+                if !is_scope {
+                    return false;
                 }
-                SimpleSelector::Empty => {
-                    // Comments and processing instructions do not count (Selectors 4 §14.2).
-                    if node.children().filter_map(|c| doc.node(c)).any(|c| {
-                        c.kind() == NodeKind::Element
-                            || (c.kind() == NodeKind::Text
-                                && c.text().is_some_and(|t| !t.is_empty()))
-                    }) {
-                        return false;
-                    }
+            }
+            SimpleSelector::Never | SimpleSelector::PseudoElement(_) => return false,
+            SimpleSelector::Has(list) => {
+                if !list
+                    .iter()
+                    .any(|(combinator, s)| has_relative(doc, node_key, *combinator, s, scope))
+                {
+                    return false;
                 }
-                structural => {
-                    // An element without a parent is its own only sibling (Selectors 4 §14.3).
-                    let Some(parent) = node.parent().and_then(|p| doc.node(p)) else {
-                        let only = match structural {
-                            SimpleSelector::NthChild(a, b, _)
-                            | SimpleSelector::NthChildOf(a, b, _, _)
-                            | SimpleSelector::NthOfType(a, b, _) => {
-                                let n = 1 - *b as i64;
-                                if *a == 0 {
-                                    n == 0
-                                } else {
-                                    n % *a as i64 == 0 && n / *a as i64 >= 0
-                                }
-                            }
-                            _ => true,
-                        };
-                        let of = match structural {
-                            SimpleSelector::NthChildOf(_, _, _, list) => {
-                                list.iter().any(|s| s.matches_scoped(doc, node_key, scope))
-                            }
-                            _ => true,
-                        };
-                        if !(only && of) {
-                            return false;
-                        }
-                        continue;
-                    };
-                    let of_type = matches!(structural, SimpleSelector::NthOfType(..));
-                    let of = match structural {
-                        SimpleSelector::NthChildOf(_, _, _, list) => Some(list),
-                        _ => None,
-                    };
-                    if of.is_some_and(|list| {
-                        !list.iter().any(|s| s.matches_scoped(doc, node_key, scope))
-                    }) {
-                        return false;
+            }
+            SimpleSelector::Lang(range) => {
+                let mut current = Some(node_key);
+                let mut lang = None;
+                while let Some(k) = current {
+                    let Some(n) = doc.node(k) else { break };
+                    if let Some(l) = n.attr("lang") {
+                        lang = Some(l.to_ascii_lowercase());
+                        break;
                     }
-                    let siblings: Vec<_> = parent
-                        .children()
-                        .filter(|k| {
-                            doc.node(*k).is_some_and(|n| {
-                                n.kind() == NodeKind::Element
-                                    && (!of_type
-                                        || n.element_name().is_some_and(|e| {
-                                            e.local == raw_tag
-                                                && node
-                                                    .element_name()
-                                                    .is_some_and(|me| me.namespace == e.namespace)
-                                        }))
-                                    && of.is_none_or(|list| {
-                                        list.iter().any(|s| s.matches_scoped(doc, *k, scope))
-                                    })
-                            })
-                        })
-                        .collect();
-                    let Some(index) = siblings.iter().position(|k| *k == node_key) else {
-                        return false;
-                    };
-                    let index = index as i64 + 1;
-                    let count = siblings.len() as i64;
-                    let matches = match structural {
-                        SimpleSelector::FirstChild => index == 1,
-                        SimpleSelector::LastChild => index == count,
-                        SimpleSelector::OnlyChild => count == 1,
-                        SimpleSelector::NthChild(a, b, reverse)
-                        | SimpleSelector::NthChildOf(a, b, reverse, _)
-                        | SimpleSelector::NthOfType(a, b, reverse) => {
-                            let n = if *reverse { count - index + 1 } else { index } - *b as i64;
+                    current = n.parent();
+                }
+                if !lang.is_some_and(|l| l == *range || l.starts_with(&format!("{range}-"))) {
+                    return false;
+                }
+            }
+            SimpleSelector::Optional | SimpleSelector::ReadOnly(_) => {
+                let form = matches!(tag().as_str(), "input" | "select" | "textarea");
+                let matched = match comp {
+                    SimpleSelector::Optional => form && node.attr("required").is_none(),
+                    SimpleSelector::ReadOnly(read_only) => {
+                        let editable = matches!(tag().as_str(), "input" | "textarea")
+                            && node.attr("readonly").is_none()
+                            && node.attr("disabled").is_none()
+                            || node
+                                .attr("contenteditable")
+                                .is_some_and(|v| !v.eq_ignore_ascii_case("false"));
+                        editable != *read_only
+                    }
+                    _ => unreachable!(),
+                };
+                if !matched {
+                    return false;
+                }
+            }
+            SimpleSelector::PlaceholderShown => {
+                if !matches!(tag().as_str(), "input" | "textarea")
+                    || node.attr("placeholder").is_none()
+                    || node.attr("value").is_some_and(|v| !v.is_empty())
+                {
+                    return false;
+                }
+            }
+            SimpleSelector::Hover
+            | SimpleSelector::Focus
+            | SimpleSelector::FocusWithin
+            | SimpleSelector::Active
+            | SimpleSelector::Checked
+            | SimpleSelector::Disabled
+            | SimpleSelector::Enabled => {
+                let state = doc.element_state(node_key);
+                let matches = match comp {
+                    SimpleSelector::Hover => state.hovered,
+                    SimpleSelector::Focus => state.focused,
+                    SimpleSelector::FocusWithin => state.focus_within,
+                    SimpleSelector::Active => state.active,
+                    SimpleSelector::Checked => state.checked,
+                    SimpleSelector::Disabled => state.disabled,
+                    SimpleSelector::Enabled => state.enabled,
+                    _ => unreachable!(),
+                };
+                if !matches {
+                    return false;
+                }
+            }
+            SimpleSelector::Link => {
+                if !matches!(tag().as_str(), "a" | "area") || node.attr("href").is_none() {
+                    return false;
+                }
+            }
+            SimpleSelector::Root => {
+                if node
+                    .parent()
+                    .and_then(|p| doc.node(p))
+                    .is_none_or(|p| p.kind() != NodeKind::Document)
+                {
+                    return false;
+                }
+            }
+            SimpleSelector::Empty => {
+                // Comments and processing instructions do not count (Selectors 4 §14.2).
+                if node.children().filter_map(|c| doc.node(c)).any(|c| {
+                    c.kind() == NodeKind::Element
+                        || (c.kind() == NodeKind::Text && c.text().is_some_and(|t| !t.is_empty()))
+                }) {
+                    return false;
+                }
+            }
+            structural => {
+                // An element without a parent is its own only sibling (Selectors 4 §14.3).
+                let Some(parent) = node.parent().and_then(|p| doc.node(p)) else {
+                    let only = match structural {
+                        SimpleSelector::NthChild(a, b, _)
+                        | SimpleSelector::NthChildOf(a, b, _, _)
+                        | SimpleSelector::NthOfType(a, b, _) => {
+                            let n = 1 - *b as i64;
                             if *a == 0 {
                                 n == 0
                             } else {
                                 n % *a as i64 == 0 && n / *a as i64 >= 0
                             }
                         }
-                        _ => false,
+                        _ => true,
                     };
-                    if !matches {
+                    let of = match structural {
+                        SimpleSelector::NthChildOf(_, _, _, list) => {
+                            list.iter().any(|s| s.matches_scoped(doc, node_key, scope))
+                        }
+                        _ => true,
+                    };
+                    if !(only && of) {
                         return false;
                     }
+                    continue;
+                };
+                let of_type = matches!(structural, SimpleSelector::NthOfType(..));
+                let of = match structural {
+                    SimpleSelector::NthChildOf(_, _, _, list) => Some(list),
+                    _ => None,
+                };
+                if of.is_some_and(|list| {
+                    !list.iter().any(|s| s.matches_scoped(doc, node_key, scope))
+                }) {
+                    return false;
+                }
+                let siblings: Vec<_> = parent
+                    .children()
+                    .filter(|k| {
+                        doc.node(*k).is_some_and(|n| {
+                            n.kind() == NodeKind::Element
+                                && (!of_type
+                                    || n.element_name().is_some_and(|e| {
+                                        e.local == raw_tag
+                                            && node
+                                                .element_name()
+                                                .is_some_and(|me| me.namespace == e.namespace)
+                                    }))
+                                && of.is_none_or(|list| {
+                                    list.iter().any(|s| s.matches_scoped(doc, *k, scope))
+                                })
+                        })
+                    })
+                    .collect();
+                let Some(index) = siblings.iter().position(|k| *k == node_key) else {
+                    return false;
+                };
+                let index = index as i64 + 1;
+                let count = siblings.len() as i64;
+                let matches = match structural {
+                    SimpleSelector::FirstChild => index == 1,
+                    SimpleSelector::LastChild => index == count,
+                    SimpleSelector::OnlyChild => count == 1,
+                    SimpleSelector::NthChild(a, b, reverse)
+                    | SimpleSelector::NthChildOf(a, b, reverse, _)
+                    | SimpleSelector::NthOfType(a, b, reverse) => {
+                        let n = if *reverse { count - index + 1 } else { index } - *b as i64;
+                        if *a == 0 {
+                            n == 0
+                        } else {
+                            n % *a as i64 == 0 && n / *a as i64 >= 0
+                        }
+                    }
+                    _ => false,
+                };
+                if !matches {
+                    return false;
                 }
             }
         }
-        true
     }
+    true
 }
 
 /// Bounded `:has()` evaluation; large subtrees are cut off rather than
@@ -425,11 +430,12 @@ impl ComplexSelector {
         if self.pseudo_element() != Some(name) {
             return false;
         }
-        let mut originating = self.clone();
-        if let Some((subject, _)) = originating.items.last_mut() {
-            subject.components.pop();
-        }
-        originating.matches(doc, node_key)
+        let Some(((subject, _), before)) = self.items.split_last() else {
+            return false;
+        };
+        let originating = &subject.components[..subject.components.len() - 1];
+        matches_components(originating, doc, node_key, None)
+            && self.matches_before(doc, node_key, before.len(), None)
     }
 
     pub fn specificity(&self) -> (usize, usize, usize) {
@@ -466,9 +472,18 @@ impl ComplexSelector {
         index: usize,
         scope: Option<NodeKey>,
     ) -> bool {
-        if !self.items[index].0.matches_scoped(doc, key, scope) {
-            return false;
-        }
+        self.items[index].0.matches_scoped(doc, key, scope)
+            && self.matches_before(doc, key, index, scope)
+    }
+
+    /// Whether the compounds before `index` match around `key`, which matches that one.
+    fn matches_before<D: DocumentView>(
+        &self,
+        doc: &D,
+        key: NodeKey,
+        index: usize,
+        scope: Option<NodeKey>,
+    ) -> bool {
         if index == 0 {
             return true;
         }

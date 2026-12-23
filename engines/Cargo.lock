@@ -7256,6 +7256,7 @@ name = "wega-style"
 version = "0.1.0"
 dependencies = [
  "kurbo",
+ "wega-css-cache",
  "wega-css-parser",
  "wega-css-selectors",
  "wega-css-values",
