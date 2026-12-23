@@ -9,14 +9,15 @@
 use crate::*;
 use std::cell::Cell;
 
+/// Kept small: boxes move over the stack while trees are built, one frame per level.
 #[derive(Debug, Clone, Default)]
 pub struct LayoutCache {
     /// The max-content and min-content width of the contents.
     widths: Cell<[Option<f64>; 2]>,
     /// The size of the box when a flex container first measured it.
-    pub measured: Option<Measured>,
+    pub measured: Option<Box<Measured>>,
     /// The layout the contents have now.
-    pub layout: Option<Measured>,
+    pub layout: Option<Box<Measured>>,
     /// Percentage heights in the contents are hidden (see [`with_indefinite_contents`]).
     pub indefinite: bool,
 }

@@ -18,14 +18,15 @@ pub fn measure_item(
         indefinite: true,
         ..inputs(b, cb, ctx, width, None)
     };
-    if let Some(known) = b.cache.measured.filter(|m| m.inputs == inputs) {
+    if let Some(known) = b.cache.measured.as_deref().filter(|m| m.inputs == inputs) {
         b.border_box.width = known.border_box.width;
         b.border_box.height = known.border_box.height;
         (b.padding, b.border, b.margin) = (known.padding, known.border, known.margin);
         return;
     }
     with_indefinite_contents(b, |b| forced_size(b, cb, positioned, ctx, width, None));
-    b.cache.measured = b.cache.layout.map(|l| Measured { inputs, ..l });
+    let layout = b.cache.layout.as_deref();
+    b.cache.measured = layout.map(|l| Box::new(Measured { inputs, ..*l }));
 }
 
 fn inputs(
@@ -53,7 +54,7 @@ fn inputs(
 
 /// Move the contents of `b` into place if they were laid out as `inputs` ask.
 fn reuse(b: &mut LayoutBox, cb: Rect, inputs: &LayoutInputs) -> bool {
-    let Some(last) = b.cache.layout else {
+    let Some(last) = b.cache.layout.as_deref().copied() else {
         return false;
     };
     let height = if is_same(&last, inputs) {
@@ -91,7 +92,7 @@ fn reuse(b: &mut LayoutBox, cb: Rect, inputs: &LayoutInputs) -> bool {
     if height != last.border_box.height {
         update_overflow(b);
     }
-    b.cache.layout = Some(Measured {
+    b.cache.layout = Some(Box::new(Measured {
         inputs: *inputs,
         border_box: Rect {
             height,
@@ -99,7 +100,7 @@ fn reuse(b: &mut LayoutBox, cb: Rect, inputs: &LayoutInputs) -> bool {
         },
         shift: 0.0,
         ..last
-    });
+    }));
     true
 }
 
@@ -237,13 +238,14 @@ pub fn forced_size(
     let known = b
         .cache
         .layout
+        .as_deref()
         .filter(|l| same_but_height(l, &inputs) && ignores_height(b))
         .and_then(|l| l.natural_height);
     b.cache.layout = None;
     lay_out(b, cb, positioned, ctx, width, height);
     let natural =
         (height.is_none() && b.style.height == Length::Auto).then_some(b.border_box.height);
-    b.cache.layout = Some(Measured {
+    b.cache.layout = Some(Box::new(Measured {
         inputs,
         border_box: Rect {
             x: b.border_box.x - cb.x,
@@ -255,7 +257,7 @@ pub fn forced_size(
         margin: b.margin,
         natural_height: natural.or(known),
         shift: 0.0,
-    });
+    }));
 }
 
 fn lay_out(

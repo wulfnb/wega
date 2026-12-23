@@ -12,6 +12,15 @@ pub struct ControlView<'a> {
     pub placeholder: Option<&'a str>,
 }
 pub fn sync<'a>(b: &mut LayoutBox, control: &impl Fn(NodeKey) -> Option<ControlView<'a>>) {
+    sync_box(b, control);
+    for child in &mut b.children {
+        sync(child, control);
+    }
+}
+
+/// Apart from the walk, whose frames then stay small on deep trees.
+#[inline(never)]
+fn sync_box<'a>(b: &mut LayoutBox, control: &impl Fn(NodeKey) -> Option<ControlView<'a>>) {
     use crate::FormControlKind;
     if let Some(node_key) = b.node
         && let Some(input) = control(node_key)
@@ -61,9 +70,6 @@ pub fn sync<'a>(b: &mut LayoutBox, control: &impl Fn(NodeKey) -> Option<ControlV
                 }
             }
         }
-    }
-    for child in &mut b.children {
-        sync(child, control);
     }
 }
 
