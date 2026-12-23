@@ -38,6 +38,6 @@ pub use geometry::*;
 pub use indefinite::*;
 pub use ratio::*;
 pub use shared_style::SharedStyle;
-pub use style_cache::StyleCache;
 use style_cache::Styles;
+pub use style_cache::{State, StyleCache};
 pub use table_grid::*;

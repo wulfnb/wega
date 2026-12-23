@@ -90,6 +90,8 @@ pub struct NativeDocument<D: NativeResources = WegaDocument> {
     seen_viewport: Option<(u32, u32, u32, u32, bool)>,
     /// The styles of the last flush, and the epochs they belong to.
     styles: StyleCache,
+    /// Shaped text from the last flush.
+    shapes: super::text::ShapeCache,
     styled_epochs: (u64, u64),
     pub layout_generation: u64,
     pub timings: NativeTimings,
@@ -167,6 +169,7 @@ impl<D: NativeResources> NativeDocument<D> {
             seen_state: 0,
             seen_viewport: None,
             styles: StyleCache::default(),
+            shapes: Default::default(),
             styled_epochs: (0, 0),
             layout_generation: 0,
             timings: NativeTimings::default(),
@@ -234,22 +237,21 @@ impl<D: NativeResources> NativeDocument<D> {
         if self.seen_viewport != Some(self.viewport_key()) {
             self.styles.clear();
         }
-        let focus = wega_dom::input::FocusState::focused(&*d);
-        if self.seen_state != d.native_state_generation() || self.seen_focus != focus {
-            self.styles.states_changed();
-        }
         if self.styled_epochs.1 != epochs.1 {
             self.styles.controls_changed();
         }
-        if self.styled_epochs.0 != epochs.0 {
-            d.invalidate_styles(self.styled_epochs.0, &mut self.styles);
-        }
+        d.invalidate_styles(self.styled_epochs.0, &mut self.styles);
         self.styled_epochs = epochs;
     }
 
     /// How many elements the last flush styled; the others kept their style.
     pub fn styled_elements(&self) -> usize {
         self.styles.styled
+    }
+
+    /// How many paragraphs the last flush shaped; the others kept their text.
+    pub fn shaped_paragraphs(&self) -> usize {
+        self.shapes.shaped
     }
 
     fn viewport_key(&self) -> (u32, u32, u32, u32, bool) {
@@ -289,7 +291,10 @@ impl<D: NativeResources> NativeDocument<D> {
     pub fn flush_layout(&mut self) {
         self.geometry_cache.borrow_mut().take();
         super::text::configure_fonts(self.font_source.clone());
-        super::text::sync_font_context(self.doc.borrow().native_fonts());
+        super::text::start_shaping(
+            self.doc.borrow().native_fonts(),
+            std::mem::take(&mut self.shapes),
+        );
         let mut offsets = std::collections::HashMap::new();
         fn save(b: &LayoutBox, out: &mut std::collections::HashMap<NodeKey, Point>) {
             if let Some(k) = b.node {
@@ -362,6 +367,7 @@ impl<D: NativeResources> NativeDocument<D> {
             self.layout_tree = None;
             self.layout_refused = true;
         }
+        self.shapes = super::text::finish_shaping();
         self.seen_focus = wega_dom::input::FocusState::focused(&*d);
         self.seen_resources = d.native_generations().1;
         self.seen_state = d.native_state_generation();

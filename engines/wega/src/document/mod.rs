@@ -438,6 +438,17 @@ impl NativeResources for WegaDocument {
             Some(changes) => cache.document_changed(&self.tree, changes),
             None => cache.clear(),
         }
+        // As in `element_state`.
+        use wega_layout::State;
+        let chain = |state: State, from: Option<NodeKey>| {
+            std::iter::successors(from, |key| self.node(*key)?.parent())
+                .map(move |key| (state, key))
+        };
+        let states = chain(State::Hover, self.hovered())
+            .chain(chain(State::FocusWithin, self.focused()))
+            .chain(chain(State::Active, self.active))
+            .chain(self.focused().map(|key| (State::Focus, key)));
+        cache.set_states(&self.tree, states.collect());
     }
     fn native_fonts(&self) -> Arc<Mutex<parley::FontContext>> {
         self.fonts.clone()

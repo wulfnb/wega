@@ -41,10 +41,24 @@ fn same(a: &LayoutBox, b: &LayoutBox, what: &str) {
     assert_eq!((a.node, a.box_type), (b.node, b.box_type), "{what}");
     assert!(a.style == b.style, "{what}: another style for {:?}", a.node);
     assert_eq!(a.border_box, b.border_box, "{what}: {:?}", a.node);
+    assert_eq!(lines(a), lines(b), "{what}: {:?}", a.node);
     assert_eq!(a.children.len(), b.children.len(), "{what}: {:?}", a.node);
     for (a, b) in a.children.iter().zip(&b.children) {
         same(a, b, what);
     }
+}
+
+/// All that is painted of the text of a box.
+fn lines(b: &LayoutBox) -> String {
+    let mut out = String::new();
+    for line in &b.lines {
+        out += &format!("{:?} {} {:?}", line.rect, line.baseline, line.inline_boxes);
+        for r in &line.text_runs {
+            let glyphs: Vec<_> = r.glyphs.iter().map(|g| (g.id, g.x, g.y)).collect();
+            out += &format!("{:?} {:?} {:?} {:?}", r.node, r.rect, r.color, glyphs);
+        }
+    }
+    out
 }
 
 const LIST: &str = "<!doctype html><style>
@@ -76,6 +90,30 @@ fn only_what_a_change_can_reach_is_styled() {
 }
 
 #[test]
+fn text_is_shaped_again_only_where_it_changed() {
+    let mut p = page(
+        "<!doctype html><body><p id=a>one</p><p id=b>two <b>three</b></p>\
+         <div style='display:flex'><p>four</p></div>",
+    );
+    assert_eq!(p.shaped_paragraphs(), 3);
+    p.invalidate();
+    flush(&mut p, "nothing");
+    assert_eq!(p.shaped_paragraphs(), 0);
+    set(&p, "a", "style", "color:red");
+    flush(&mut p, "color");
+    assert_eq!(p.shaped_paragraphs(), 1);
+    p.viewport.width_px = 300;
+    p.flush_layout();
+    assert_eq!(p.shaped_paragraphs(), 0);
+    p.viewport.width_px = 1280;
+    // Any new font may be one the text asks for.
+    p.register_font_bytes("other", &[], None, None);
+    p.invalidate();
+    flush(&mut p, "font");
+    assert_eq!(p.shaped_paragraphs(), 3);
+}
+
+#[test]
 fn generated_boxes_and_hidden_contents_follow() {
     let mut p = page(LIST);
     set(&p, "d", "class", "q");
@@ -104,6 +142,26 @@ fn moved_nodes_inherit_from_their_new_parent() {
         doc.mutate().append_children(a, &[moved.unwrap()]).unwrap();
     }
     assert_eq!(flush(&mut p, "moved"), 2);
+}
+
+#[test]
+fn the_pointer_restyles_only_what_reacts_to_it() {
+    let mut p = page(
+        "<!doctype html><style>a:hover{color:red} .menu:hover ul{display:block} ul{display:none}
+         </style><body><div class=menu id=m><p id=t>x</p><ul><li>y</li></ul></div>
+         <div><p><a id=a>1</a> <a id=b>2</a> <i id=i>3</i></p></div>",
+    );
+    let mut hover = |id: &str| {
+        let key = p.doc.borrow().element_by_id(id);
+        p.doc.borrow_mut().set_hover(key);
+        flush(&mut p, id)
+    };
+    assert_eq!(hover("i"), 0);
+    assert_eq!(hover("a"), 1);
+    assert_eq!(hover("b"), 2);
+    // The link, and the menu with its contents.
+    assert_eq!(hover("t"), 5);
+    assert_eq!(hover("m"), 0);
 }
 
 #[test]
@@ -176,6 +234,15 @@ fn shake(html: &str, seed: u64, rounds: usize) {
             let any = |random: &mut Random| elements[random.below(elements.len())];
             let key = any(&mut random);
             let mut doc = p.doc.borrow_mut();
+            if random.below(4) == 0 {
+                match random.below(3) {
+                    0 => drop(doc.set_hover(Some(key))),
+                    1 => doc.set_active(Some(key)),
+                    _ => drop(doc.set_focus(key)),
+                }
+                what += " state";
+                continue;
+            }
             let mut m = doc.mutate();
             let kind = random.below(8);
             what += &format!(" {kind}");
@@ -228,6 +295,15 @@ fn random_changes_give_the_same_page_as_a_full_restyle() {
         ".b:has(.a){margin:3px}",
         ".b:has(+ .a) .c{margin:3px}",
         "body:has(.c:empty) .a{color:red}",
+        ".a:hover{color:red} p:hover > .c{margin:1px}",
+        ".a:hover ~ .c{color:red}",
+        ".b:not(:hover){color:red}",
+        "i:not(.a:hover){color:red} p:not(:hover .b){margin:1px}",
+        ".b:is(:where(.a):hover *){color:red} .c:where(.b, .b *):hover{margin:1px}",
+        "p:is(.a:hover .b, .c:active){color:red}",
+        ".c:nth-child(1 of :hover){color:red}",
+        "body:has(.a:hover) .c{color:red}",
+        ":focus{color:red} .b:focus-within .c{margin:1px}",
     ];
     for (seed, sheet) in sheets.iter().enumerate() {
         let html = format!("<!doctype html><style>{sheet}</style>{body}");

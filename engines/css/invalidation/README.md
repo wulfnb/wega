@@ -27,7 +27,9 @@ nothing, the element, the contents of its parent, or the document, always with a
 The scope may be too large, never too small; `wega/tests/native_restyle.rs` compares random
 changes with pages styled from scratch, one kind of selector at a time.
 
-Not yet: finer scopes than the parent's contents, single elements for `:hover` and `:focus`
-(they restyle the document if a sheet uses them), changes of style sheets (they restyle the
-document). See
+`State` covers `:hover`, `:focus`, `:focus-within` and `:active`. An element that gains or loses
+one restyles only if a compound selector with it could match the element by tag, id and classes.
+
+Not yet: finer scopes than the parent's contents; changes of style sheets, which restyle the
+document. See
 [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).

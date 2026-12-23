@@ -7,6 +7,7 @@
 //! Reference (concepts, not code): Stylo `traversal.rs` and `data.rs` (`RestyleData`).
 use crate::*;
 use std::collections::{HashMap, HashSet};
+pub use wega_css_invalidation::State;
 use wega_css_invalidation::{Dependencies, Scope};
 use wega_dom::{
     DocumentView, NodeKey, NodeView,
@@ -23,6 +24,8 @@ pub struct StyleCache {
     /// The elements to style anew, with their descendants.
     stale: HashSet<NodeKey>,
     dependencies: Dependencies,
+    /// The elements with a state in the last box tree.
+    states: HashSet<(State, NodeKey)>,
     /// Elements styled for the last box tree.
     pub styled: usize,
 }
@@ -46,10 +49,20 @@ impl StyleCache {
         }
     }
 
-    /// Hover, focus or activation moved.
-    pub fn states_changed(&mut self) {
-        if self.dependencies.states {
-            self.clear();
+    /// The elements that have a state now: under the pointer, focused or active.
+    pub fn set_states<D: DocumentView>(&mut self, doc: &D, states: HashSet<(State, NodeKey)>) {
+        let old = std::mem::replace(&mut self.states, states);
+        let changed: Vec<_> = old.symmetric_difference(&self.states).copied().collect();
+        for (state, key) in changed {
+            let Some(node) = doc.node(key) else {
+                continue;
+            };
+            let Some(name) = node.element_name() else {
+                continue;
+            };
+            let (id, class) = (node.attr("id"), node.attr("class"));
+            let scope = self.dependencies.state(state, name.local, id, class);
+            self.mark(doc, scope, Some(key));
         }
     }
 
@@ -81,14 +94,19 @@ impl StyleCache {
                 }
                 ChangeKind::Attributes => (Scope::Document, None),
             };
-            let stale = match scope {
-                Scope::Nothing => continue,
-                Scope::Element => at,
-                Scope::Parent => at.and_then(|key| doc.node(key)?.parent().or(Some(key))),
-                Scope::Document => return self.clear(),
-            };
-            self.stale.extend(stale);
+            self.mark(doc, scope, at);
         }
+    }
+
+    /// Make the styles stale that a change at the node `at` affects.
+    fn mark<D: DocumentView>(&mut self, doc: &D, scope: Scope, at: Option<NodeKey>) {
+        let stale = match scope {
+            Scope::Nothing => None,
+            Scope::Element => at,
+            Scope::Parent => at.and_then(|key| doc.node(key)?.parent().or(Some(key))),
+            Scope::Document => return self.clear(),
+        };
+        self.stale.extend(stale);
     }
 }
 

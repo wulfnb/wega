@@ -2,8 +2,9 @@
 //!
 //!     cargo test --release -p wega-engine --test native_restyle_bench -- --ignored --nocapture
 //!
-//! `WEGA_BENCH_SITE=<name>` measures one page only. For each page, the median time of each stage of a full flush, and of the flush after one
-//! attribute change deep in the page.
+//! `WEGA_BENCH_SITE=<name>` measures one page only. For each page, the median time of each stage
+//! of the first flush, of a full flush that finds its text shaped, and of the flushes after the
+//! pointer moved and after one attribute changed deep in the page.
 use std::{cell::RefCell, rc::Rc};
 use wega_dom::{DocumentMutation, DocumentView, Mutator, NodeView};
 use wega_engine::{
@@ -65,7 +66,14 @@ fn restyle_costs() {
                 median(layout)
             );
         };
+        report("first", &mut |_, native| {
+            *native = NativeDocument::new(doc.clone())
+        });
         report("full", &mut |_, native| native.invalidate());
+        // Onto a link and off it again.
+        report("pointer", &mut |i, _| {
+            let _ = doc.borrow_mut().set_hover((i % 2 == 0).then_some(target));
+        });
         report("one attribute", &mut |i, _| {
             let mut doc = doc.borrow_mut();
             let name = html5ever::QualName::new(None, html5ever::ns!(), "data-bench".into());

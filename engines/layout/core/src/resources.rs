@@ -14,7 +14,8 @@ pub trait NativeResources: DocumentView + MutationClock + FocusState {
     fn native_epochs(&self) -> (u64, u64) {
         (self.mutation_epoch().as_u64(), 0)
     }
-    /// Mark the styles in `cache` that changes of the DOM tree since `epoch` affect.
+    /// Mark the styles in `cache` that changes of the DOM tree since `epoch`, and of the hovered,
+    /// focused and active elements, affect.
     fn invalidate_styles(&self, _epoch: u64, cache: &mut StyleCache) {
         cache.clear();
     }

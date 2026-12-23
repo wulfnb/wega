@@ -669,22 +669,30 @@ Progress (2026-12-23):
     elements a change can affect; all others keep their style from the last flush.
   - Boxes share the style of their element and copy it only when layout changes something in
     it. Viewport units and font metrics are resolved once, when an element is styled.
-  - Medians for one changed attribute, same setup as above. A full flush takes 2–12 % less
-    style time than before, except on Google, where it is the same within 2 %.
+  - `:hover`, `:focus` and `:active` restyle only elements that a selector with them could
+    match. Before, any such selector restyled the document when the pointer moved.
+- **Done: shaped text is kept** (`layout/text` `shaped`). A paragraph is shaped once and then
+  broken at its minimum, maximum and final width. It is shaped again only if its text, styles
+  or fonts change, also in later flushes.
+- Medians, same setup as above, before and after both. One change is an attribute that no
+  selector looks at; moving the pointer onto a link costs the same.
 
-    | Page | Style before → after |
-    |---|---|
-    | Hacker News | 4.0 → 0.8 ms |
-    | Google | 2.5 → 0.4 ms |
-    | Wikipedia | 79 → 6.7 ms |
-    | Edudia | 7.2 → 0.7 ms |
+  | Page | First flush: style | First flush: layout | One change: style | One change: layout |
+  |---|---|---|---|---|
+  | Hacker News | 4.0 → 3.4 ms | 10.6 → 6.4 ms | 4.0 → 0.8 ms | 10.6 → 3.2 ms |
+  | Google | 2.5 → 2.5 ms | 2.5 → 2.0 ms | 2.5 → 0.4 ms | 2.5 → 0.7 ms |
+  | Wikipedia | 79 → 73 ms | 65 → 39 ms | 79 → 6.8 ms | 66 → 26 ms |
+  | Edudia | 7.2 → 7.0 ms | 3.9 → 2.6 ms | 7.3 → 0.7 ms | 3.9 → 0.8 ms |
+
+- Gate: `hot_path_bench`, against the build before Phase 4's `aspect-ratio`: geometry reads
+  after a style write, class toggles and computed styles after a write take a quarter of the
+  time or less. `querySelectorAll`/`matches` are 12 % slower (70 → 78 µs), although their code
+  is the same. Creating a styled document is 2 % slower. `render_bench` is unchanged.
 
 - **Not done:**
   - style sharing between siblings with the same id, classes and attributes
   - partial layout: every change still lays out the whole document
-  - finer restyles for `:hover` and `:focus`, and for images that arrive; both still restyle
-    the whole document (for the first, if a style sheet uses such a selector)
-  - min-content and max-content widths from one shaping; text is still shaped for each
+  - images that arrive and changed style sheets still restyle the whole document
 
 ## Decisions
 - WPT lives at `~/my/wpt` as a sparse checkout of the CSS suites, at the pinned commit.

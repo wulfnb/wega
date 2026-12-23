@@ -5,7 +5,10 @@ mod balance;
 mod families;
 mod floats;
 mod fonts;
+mod shaped;
 pub use fonts::{font_context, font_scale, normal_line_height};
+use shaped::Paragraph;
+pub use shaped::{ShapeCache, finish_shaping, fonts_changed, start_shaping};
 
 use balance::break_lines;
 pub use floats::*;
@@ -53,15 +56,6 @@ pub fn configure_fonts(source: FontSource) {
     });
 }
 
-pub fn sync_font_context(doc_fonts: std::sync::Arc<std::sync::Mutex<FontContext>>) {
-    if let Ok(guard) = doc_fonts.lock() {
-        TEXT.with(|cx| {
-            cx.borrow_mut().0 = guard.clone();
-        });
-        families::reset();
-    }
-}
-
 pub fn register_font_bytes(
     family_name: &str,
     bytes: &[u8],
@@ -81,6 +75,7 @@ pub fn register_font_bytes(
         text.0.collection.register_fonts(font, Some(info));
     });
     families::reset();
+    fonts_changed();
 }
 
 pub(crate) fn text_style(
@@ -178,7 +173,7 @@ pub fn last_baseline(b: &LayoutBox) -> Option<f64> {
 }
 
 pub(crate) fn append_inline(
-    builder: &mut parley::TreeBuilder<'_, TextBrush>,
+    builder: &mut Paragraph,
     b: &LayoutBox,
     owner: Option<NodeKey>,
     alpha: f32,
@@ -262,7 +257,7 @@ pub(crate) fn append_inline(
     } else {
         (0.0, 0.0)
     };
-    let spacer = |builder: &mut parley::TreeBuilder<'_, TextBrush>, width: f32| {
+    let spacer = |builder: &mut Paragraph, width: f32| {
         if width.is_finite() && width.abs() > 0.01 {
             builder.push_inline_box(parley::InlineBox {
                 id: INLINE_SPACER,
@@ -309,11 +304,7 @@ fn vertical_align(style: &ComputedStyle) -> parley::VerticalAlign {
 
 /// Mark the place of a float, an out-of-flow box, or a `<br>` with `clear`, without taking up
 /// space.
-fn push_marker(
-    builder: &mut parley::TreeBuilder<'_, TextBrush>,
-    b: &LayoutBox,
-    kind: parley::InlineBoxKind,
-) {
+fn push_marker(builder: &mut Paragraph, b: &LayoutBox, kind: parley::InlineBoxKind) {
     builder.push_inline_box(parley::InlineBox {
         id: b.node.map(|k| k.as_u64()).unwrap_or(0),
         index: 0,
@@ -351,6 +342,73 @@ pub fn shape_inline_with_style(
 ) -> Vec<LineBox> {
     shape_inline_beside_floats(children, width, align, style, None).lines
 }
+/// The style of the lines themselves: the strut uses the owning block's font and line height,
+/// also on lines with images only. A library default gives different descent metrics.
+fn root_style(style: Option<&ComputedStyle>) -> shaped::Style {
+    let mut root = TextStyle::default();
+    if let Some(s) = style {
+        root.font_family = families::family_list(&s.font_family, "");
+        root.font_size = (s.font_size * s.font_scale) as f32;
+        root.font_weight = parley::FontWeight::new(s.font_weight);
+        root.font_style = if s.font_italic {
+            parley::FontStyle::Italic
+        } else {
+            parley::FontStyle::Normal
+        };
+        root.line_height = parley::LineHeight::Absolute(s.line_height as f32);
+    }
+    root
+}
+
+/// `read` the shaped text of `children`, inline content of a block with this `style`.
+fn with_text<R>(
+    children: &[LayoutBox],
+    style: Option<&ComputedStyle>,
+    read: impl FnOnce(&mut shaped::Shaped) -> R,
+) -> R {
+    let start = std::time::Instant::now();
+    if FONT_SOURCE.with(|s| s.borrow().is_none()) {
+        configure_fonts(None);
+    }
+    let result = TEXT.with(|cx| {
+        let (fonts, layouts) = &mut *cx.borrow_mut();
+        families::prepare(fonts);
+        let mut paragraph = Paragraph::new(root_style(style));
+        for child in children {
+            append_inline(&mut paragraph, child, None, 1.0);
+        }
+        shaped::with_shaped(paragraph, fonts, layouts, read)
+    });
+    SHAPING_NANOS.with(|n| n.set(n.get() + start.elapsed().as_nanos()));
+    result
+}
+
+/// The width of the longest line of `children` with (`min`) or without all possible breaks.
+pub fn content_width(children: &[LayoutBox], min: bool, style: &ComputedStyle) -> f64 {
+    with_text(children, Some(style), |shaped| {
+        if shaped.empty && !children.iter().any(has_atomic) {
+            return 0.0;
+        }
+        let available = if min { 0.0 } else { 1e7 };
+        shaped.layout.break_all_lines(Some(available + 0.5));
+        let width = |line: parley::Line<'_, TextBrush>| {
+            let m = line.metrics();
+            f64::from(m.advance - m.hanging_advance)
+        };
+        shaped.layout.lines().map(width).fold(0.0, f64::max)
+    })
+}
+
+fn has_atomic(b: &LayoutBox) -> bool {
+    !b.is_floating()
+        && !b.is_out_of_flow()
+        && (b.is_atomic_inline()
+            || b.form_state.is_some()
+            || b.image.is_some()
+            || b.svg.is_some()
+            || b.children.iter().any(has_atomic))
+}
+
 /// Shape and break `children` into lines, beside the floats of `area`.
 pub fn shape_inline_beside_floats(
     children: &[LayoutBox],
@@ -360,43 +418,8 @@ pub fn shape_inline_beside_floats(
     area: Option<&FloatArea<'_>>,
 ) -> InlineLayout {
     let area = area.filter(|a| !a.is_clear());
-    let start = std::time::Instant::now();
-    if FONT_SOURCE.with(|s| s.borrow().is_none()) {
-        configure_fonts(None);
-    }
-    let result = TEXT.with(|cx| {
-        let (fonts, layouts) = &mut *cx.borrow_mut();
-        families::prepare(fonts);
-        // The line strut uses the owning block's font/line-height, including
-        // image-only lines. A library default gives different descent metrics.
-        let mut root = TextStyle::<TextBrush>::default();
-        if let Some(s) = style {
-            root.font_family = families::family_list(&s.font_family, "");
-            root.font_size = (s.font_size * s.font_scale) as f32;
-            root.font_weight = parley::FontWeight::new(s.font_weight);
-            root.font_style = if s.font_italic {
-                parley::FontStyle::Italic
-            } else {
-                parley::FontStyle::Normal
-            };
-            root.line_height = parley::LineHeight::Absolute(s.line_height as f32);
-        }
-        let root_line_height = style.map_or(0.0, |s| s.line_height as f32);
-        let mut builder = layouts.tree_builder(fonts, 1.0, true, &root);
-        for child in children {
-            append_inline(&mut builder, child, None, 1.0);
-        }
-        let (mut shaped, text) = builder.build();
-        fn has_atomic(b: &LayoutBox) -> bool {
-            !b.is_floating()
-                && !b.is_out_of_flow()
-                && (b.is_atomic_inline()
-                    || b.form_state.is_some()
-                    || b.image.is_some()
-                    || b.svg.is_some()
-                    || b.children.iter().any(has_atomic))
-        }
-        if text.is_empty() && !children.iter().any(has_atomic) {
+    with_text(children, style, |shaped| {
+        if shaped.empty && !children.iter().any(has_atomic) {
             let mut empty = InlineLayout::default();
             if let Some(area) = area {
                 let mut keys = Vec::new();
@@ -407,17 +430,19 @@ pub fn shape_inline_beside_floats(
             }
             return empty;
         }
+        let ends_with_break = shaped.ends_with_break;
+        let shaped = &mut shaped.layout;
         // Half a pixel of slack: content measured at its max-content width must
         // not wrap from float rounding when laid out at exactly that width.
         let mut placed = Default::default();
         let mut height = 0.0;
         match area {
             Some(area) => {
-                let strut = f64::from(root_line_height);
+                let strut = f64::from(style.map_or(0.0, |s| s.line_height as f32));
                 height = break_beside_floats(shaped.break_lines(), area, strut, &mut placed);
             }
             None => break_lines(
-                &mut shaped,
+                shaped,
                 (width.max(0.0) + 0.5) as f32,
                 align,
                 style.is_some_and(|s| s.text_balance),
@@ -529,7 +554,7 @@ pub fn shape_inline_beside_floats(
             .collect();
         // A final forced break (`<br>` or a preserved newline) ends the last
         // line; it does not open an empty line box after it.
-        if text.ends_with('\n')
+        if ends_with_break
             && lines.len() > 1
             && lines
                 .last()
@@ -548,7 +573,5 @@ pub fn shape_inline_beside_floats(
             placed,
             static_points,
         }
-    });
-    SHAPING_NANOS.with(|n| n.set(n.get() + start.elapsed().as_nanos()));
-    result
+    })
 }

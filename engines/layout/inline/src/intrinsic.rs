@@ -12,15 +12,7 @@ pub fn intrinsic_width(b: &LayoutBox, min: bool) -> f64 {
 /// Shape as layout will: with the owning block's style as the root, so the
 /// measured width matches the width the line breaker later sees.
 pub fn shaped_width(children: &[LayoutBox], min: bool, owner: &ComputedStyle) -> f64 {
-    wega_layout_text::shape_inline_with_style(
-        children,
-        if min { 0.0 } else { 1e7 },
-        TextAlign::Left,
-        Some(owner),
-    )
-    .iter()
-    .map(|l| l.rect.width)
-    .fold(0.0, f64::max)
+    wega_layout_text::content_width(children, min, owner)
 }
 
 /// The content width of a box with `width: min-content` and the like, or `None` for others.

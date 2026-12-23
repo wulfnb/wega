@@ -340,6 +340,7 @@ impl WegaDocument {
                         parley::fontique::Blob::new(Arc::new(bytes)),
                         Some(override_info),
                     );
+                    wega_layout::text::fonts_changed();
                 }
             }
         }
