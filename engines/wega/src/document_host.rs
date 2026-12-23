@@ -458,7 +458,8 @@ impl View {
         {
             self.host.ready_event_sent = true;
             self.host.ready_at = Some(Instant::now());
-            self.run("document._readyState='interactive';document.dispatchEvent(new Event('readystatechange'));__wega_dispatch('DOMContentLoaded',document._id)", "wega:ready");
+            // Reading `body` sets the window handlers in its attributes.
+            self.run("void document.body;document._readyState='interactive';document.dispatchEvent(new Event('readystatechange'));__wega_dispatch('DOMContentLoaded',document._id)", "wega:ready");
         }
         // The parent's load event waits for its child frames, including iframes the parser
         // has just inserted (discovered here rather than a poll later).

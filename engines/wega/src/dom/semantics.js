@@ -357,9 +357,8 @@
       }
       for (const attr of host("attributes", id)) {
         if (attr.name.startsWith("on")) {
-          ensureHandler(attr.name.slice(2));
           try {
-            result[attr.name] = new Function("event", attr.value);
+            setInlineHandler(result, attr.name, attr.value);
           } catch (error) {
             report(error);
           }
@@ -1317,8 +1316,7 @@
       if (name === "src" && isScript(this) && this.isConnected)
         prepareScript(this);
       if (name.startsWith("on")) {
-        ensureHandler(name.slice(2));
-        this[name] = new Function("event", String(value));
+        setInlineHandler(this, name, String(value));
       }
       notify(this, "attributes", { attributeName: name, oldValue: old });
       flushComponents();
@@ -4832,6 +4830,38 @@
     if (!Object.getOwnPropertyDescriptor(Element.prototype, "on" + name))
       defineHandler(Element.prototype, name);
   }
+  /** Set the handler that the content attribute `attribute` ("onclick") holds as source. */
+  function setInlineHandler(element, attribute, source) {
+    ensureHandler(attribute.slice(2));
+    const onWindow = attribute === "onerror" && /^(body|frameset)$/.test(element._info.localName);
+    element[attribute] = onWindow
+      ? new Function("event", "source", "lineno", "colno", "error", source)
+      : new Function("event", source);
+  }
+  /** The handlers `body` and `frameset` share with the window (HTML: "Window-reflecting body
+   *  element event handler set" and `WindowEventHandlers`). */
+  const windowHandlers = [
+    "blur", "error", "focus", "load", "resize", "scroll",
+    "afterprint", "beforeprint", "beforeunload", "hashchange", "languagechange", "message",
+    "messageerror", "offline", "online", "pagehide", "pageshow", "popstate",
+    "rejectionhandled", "storage", "unhandledrejection", "unload",
+  ];
+  function reflectWindowHandlers(prototype) {
+    for (const name of windowHandlers) {
+      const property = "on" + name;
+      Object.defineProperty(prototype, property, {
+        configurable: true,
+        enumerable: true,
+        // A document without a window has nowhere to send them.
+        get() {
+          return this.ownerDocument === document ? globalThis[property] : null;
+        },
+        set(handler) {
+          if (this.ownerDocument === document) globalThis[property] = handler;
+        },
+      });
+    }
+  }
   // Native input resolves its target by id. A node that no longer exists (dropped between the
   // hit-test and the dispatch, e.g. by an earlier handler) is not an error: the event is ignored.
   Object.defineProperty(globalThis, "__wega_node", {
@@ -5065,6 +5095,10 @@
     "message",
   ])
     defineHandler(globalThis, name);
+  for (const name of windowHandlers)
+    if (!("on" + name in globalThis)) defineHandler(globalThis, name);
+  for (const name of ["HTMLBodyElement", "HTMLFrameSetElement"])
+    if (plainHtmlInterfaces[name]) reflectWindowHandlers(plainHtmlInterfaces[name].prototype);
   Object.assign(globalThis, plainHtmlInterfaces);
   Object.assign(globalThis, {
     Node,
@@ -5378,6 +5412,8 @@ return {
     },
     __wega_current_script: {
       value: (id) => {
+        // The handlers in the attributes of `body` are on the window before scripts in it run.
+        void document.body;
         currentScript = id === null ? null : wrap(id);
       },
     },

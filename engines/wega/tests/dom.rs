@@ -648,3 +648,25 @@ fn fragment_parsing_covers_contexts_foreign_content_and_budgets() {
         "{value}"
     );
 }
+
+#[test]
+fn body_handler_attributes_are_on_the_window() {
+    let mut view = page("<body onload=\"window.log='load '+(this===window)\" onresize=\"1\">text");
+    assert_eq!(view.evaluate_json("log").unwrap(), "\"load true\"");
+    assert_eq!(
+        view.evaluate_json("(()=>{const f=()=>{};const same=document.body.onload===window.onload;document.body.onhashchange=f;return [same,typeof window.onresize,window.onhashchange===f]})()").unwrap(),
+        "[true,\"function\",true]"
+    );
+    // A document without a window leaves this one alone.
+    assert_eq!(
+        view.evaluate_json("(()=>{const before=window.onload,body=document.implementation.createHTMLDocument('x').body;body.setAttribute('onload','1');body.onload=()=>{};return window.onload===before})()").unwrap(),
+        "true"
+    );
+}
+#[test]
+fn a_script_in_the_body_replaces_its_onload_attribute() {
+    let mut view = page(
+        "<body onload=\"window.log='attribute'\"><script>onload=()=>{window.log='script'}</script>",
+    );
+    assert_eq!(view.evaluate_json("log").unwrap(), "\"script\"");
+}
