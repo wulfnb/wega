@@ -22,6 +22,9 @@ pub struct Worker {
     pub events: mpsc::Receiver<Event>,
     pub identity: SessionIdentity,
     pub context: Arc<Mutex<DocumentContext>>,
+    /// Frames received and not yet given back. The worker has two slots and stops painting
+    /// (and laying out) once both are taken.
+    pub frames: Arc<Mutex<Vec<(u8, u64)>>>,
     pub next_request: u64,
     pub issuer: SessionIssuer,
     /// Inspector events seen while waiting for something else (never dropped silently).
@@ -67,6 +70,8 @@ impl Worker {
             revision: DocumentRevision(0),
         }));
         let committed = context.clone();
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let received = frames.clone();
         std::thread::spawn(move || {
             while let Ok(Some(event)) = protocol::read::<Event>(&mut output) {
                 let event = identity.receive_event(event).expect("worker event session");
@@ -79,6 +84,9 @@ impl Worker {
                         revision: *revision,
                     };
                 }
+                if let Event::SharedFrame { slot, sequence, .. } = &event {
+                    received.lock().unwrap().push((*slot, *sequence));
+                }
                 if tx.send(event).is_err() {
                     break;
                 }
@@ -90,6 +98,7 @@ impl Worker {
             events,
             identity,
             context,
+            frames,
             next_request: 0,
             issuer: SessionIssuer::new(),
             seen: Default::default(),
@@ -117,7 +126,15 @@ impl Worker {
     pub fn target(&self) -> TargetId {
         TargetId::of(&self.identity)
     }
+    /// Send a command, after giving back the frames received so far as the browser does.
     pub fn send(&mut self, command: Command) {
+        let frames = std::mem::take(&mut *self.frames.lock().unwrap());
+        for (slot, sequence) in frames {
+            self.write(Command::FrameConsumed { slot, sequence });
+        }
+        self.write(command);
+    }
+    fn write(&mut self, command: Command) {
         let packet = if matches!(command, Command::Init { .. }) {
             command
         } else {
