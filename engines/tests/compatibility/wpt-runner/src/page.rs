@@ -1,13 +1,20 @@
 //! Loading one WPT page into a Wega `View` and waiting until it is ready, the
 //! way `examples/render_url.rs` drives the engine.
 use std::time::{Duration, Instant};
-use wega_engine::{Engine, Url, View};
+use wega_engine::{Engine, Url, View, ViewportConfig};
 
 pub const WIDTH: u32 = 800;
 pub const HEIGHT: u32 = 600;
 
 pub fn load(engine: &Engine, url: &Url, deadline: Instant) -> Result<View, String> {
     let mut view = engine.create_view(url.clone())?;
+    view.set_viewport(ViewportConfig {
+        width_px: WIDTH,
+        height_px: HEIGHT,
+        scale: 1.0,
+        zoom: 1.0,
+        dark: false,
+    });
     view.poll();
     while view.loading {
         if Instant::now() > deadline {

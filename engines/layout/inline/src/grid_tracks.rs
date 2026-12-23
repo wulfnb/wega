@@ -430,6 +430,7 @@ pub fn column_contributions(
         } else {
             let mut empty = LayoutBox::new(None, BoxType::Block, s.clone());
             empty.style.width = Length::Auto;
+            empty.style.aspect_ratio = None;
             let least = outer_intrinsic(&empty, true, depth);
             let automatic = s.min_width == Length::Auto && !clips(s.overflow_x);
             automatic_minimum(tracks, basis, automatic, least, min_content)

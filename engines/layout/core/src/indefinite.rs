@@ -51,9 +51,14 @@ fn restore(c: &mut LayoutBox, old: Heights) {
     }
 }
 
+/// Whether percentages of the height of `c` do not depend on its contents or container.
+fn knows_height(c: &LayoutBox) -> bool {
+    c.style.height != Length::Auto || c.has_preferred_ratio()
+}
+
 /// Marks the boxes with hidden percentages below them, and returns whether `c` is one.
 fn hide_contents(c: &mut LayoutBox, hidden: &mut Vec<Hidden>) -> bool {
-    if c.style.height != Length::Auto {
+    if knows_height(c) {
         return false;
     }
     let mut any = false;
@@ -69,7 +74,7 @@ fn hide_contents(c: &mut LayoutBox, hidden: &mut Vec<Hidden>) -> bool {
 
 /// Visits the same boxes as [`hide_contents`]: the heights it replaced are still `auto`.
 fn restore_contents(c: &mut LayoutBox, hidden: &mut impl Iterator<Item = Hidden>) {
-    if c.style.height != Length::Auto {
+    if knows_height(c) {
         return;
     }
     for child in c.children.iter_mut().filter(|c| !c.is_out_of_flow()) {

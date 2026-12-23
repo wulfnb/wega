@@ -2,6 +2,7 @@
 //!
 //! Reference (concepts, not code): Stylo `values/*`.
 #![forbid(unsafe_code)]
+mod aspect_ratio;
 mod background;
 mod box_values;
 mod calc;
@@ -16,6 +17,7 @@ mod split;
 mod text;
 mod transform;
 
+pub use aspect_ratio::*;
 pub use background::*;
 pub use box_values::*;
 pub use calc::*;

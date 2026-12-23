@@ -34,6 +34,7 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::Display(v) => style.display = v,
         P::Position(v) => style.position = v,
         P::BoxSizing(v) => style.box_sizing = v,
+        P::AspectRatio(v) => style.aspect_ratio = v,
         P::Visibility(visible, collapse) => {
             (style.visible, style.visibility_collapse) = (visible, collapse);
         }

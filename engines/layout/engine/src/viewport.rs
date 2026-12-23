@@ -128,7 +128,8 @@ pub(crate) fn indefinite_percent_heights(b: &mut LayoutBox, definite: bool, ctx:
         let s = &c.style;
         let child_definite = match s.height {
             Length::Auto => {
-                absolute && s.top != Length::Auto && s.bottom != Length::Auto
+                c.has_preferred_ratio()
+                    || absolute && s.top != Length::Auto && s.bottom != Length::Auto
                     || matches!(c.box_type, BoxType::TableCell)
                     // Anonymous wrappers are transparent for percentage resolution.
                     || (c.node.is_none() && definite && !c.is_root)
@@ -155,7 +156,7 @@ fn is_column(b: &LayoutBox) -> bool {
 /// Whether an item of automatic height is as high as its line or area.
 fn is_stretched(b: &LayoutBox, all: AlignItems) -> bool {
     let s = &b.style;
-    s.align_self.unwrap_or(all) == AlignItems::Stretch
+    s.align_self.unwrap_or(all).stretches()
         && s.margin.top != Length::Auto
         && s.margin.bottom != Length::Auto
 }

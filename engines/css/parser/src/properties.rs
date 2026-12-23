@@ -8,6 +8,7 @@ pub fn supported_property(property: &str) -> bool {
         || matches!(
             property,
             "align-items"
+                | "aspect-ratio"
                 | "align-self"
                 | "justify-items"
                 | "justify-self"

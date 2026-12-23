@@ -15,21 +15,19 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
     } else {
         b.inline_level || b.is_floating() || table
     };
-    if (shrinks || b.style.width_of_content.is_some()) && width == Length::Auto {
+    let from_height = b.style.height != Length::Auto && b.has_preferred_ratio();
+    if (shrinks || from_height || b.style.width_of_content.is_some())
+        && width == Length::Auto
+        && !(b.height_from_insets() && b.has_preferred_ratio())
+    {
         let space = if absolute {
             let containing = positioned_containing_block(b, positioned, ctx);
             available_width(b, cb, containing, ctx.font_size_root)
         } else {
             cb.width
         };
-        let padding = resolve_insets(
-            &b.style.padding,
-            cb.width,
-            b.style.font_size,
-            ctx.font_size_root,
-        );
-        let frame =
-            padding.left + padding.right + b.style.borders.left.width + b.style.borders.right.width;
+        let size = b.frame_size(cb.width);
+        let frame = size.width;
         let margin = resolve_insets(
             &b.style.margin,
             cb.width,
@@ -37,10 +35,12 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
             ctx.font_size_root,
         );
         let available = (space - frame - margin.left - margin.right).max(0.0);
-        let fit = width_of_content(b, available).unwrap_or_else(|| {
-            intrinsic_width(b, false)
-                .min(available)
-                .max(intrinsic_width(b, true))
+        let fit = ratio_width(b, size, Some(cb.height), None, || {
+            width_of_content(b, available).unwrap_or_else(|| {
+                intrinsic_width(b, false)
+                    .min(available)
+                    .max(intrinsic_width(b, true))
+            })
         });
         let extra = if b.style.box_sizing == BoxSizing::BorderBox {
             frame
@@ -58,14 +58,35 @@ pub fn init_container(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &Layou
 
 /// Whether the height of a container does not depend on its contents.
 pub fn has_definite_height(b: &LayoutBox) -> bool {
-    let s = &b.style;
-    let absolute = matches!(s.position, Position::Absolute | Position::Fixed);
-    s.height != Length::Auto || (absolute && s.top != Length::Auto && s.bottom != Length::Auto)
+    b.style.height != Length::Auto || b.height_from_insets()
 }
 
-/// `height`, the content height of a container of automatic height, within its `min-height`
-/// and `max-height`.
+/// The content height of a container of automatic height with contents of this `height`: as its
+/// aspect ratio asks, within its `min-height` and `max-height`.
 pub fn constrained_height(b: &LayoutBox, height: f64, cb: Rect, ctx: &LayoutContext) -> f64 {
+    let frame = b.border.left + b.border.right + b.padding.left + b.padding.right;
+    let height = ratio_height(b, b.border_box.width - frame, height);
+    limited_height(b, height, cb, ctx)
+}
+
+/// The automatic height of a box with contents of this `height` in a content box of this
+/// `width`: what its aspect ratio asks, or more to hold the contents (CSS Sizing 4 §5.1.1).
+pub(crate) fn ratio_height(b: &LayoutBox, width: f64, height: f64) -> f64 {
+    let frame = Size {
+        width: b.border.left + b.border.right + b.padding.left + b.padding.right,
+        height: b.border.top + b.border.bottom + b.padding.top + b.padding.bottom,
+    };
+    match b.preferred_ratio(frame) {
+        Some(ratio) if b.grows_with_contents(b.style.min_height, b.style.overflow_y) => {
+            ratio.height(width).max(height)
+        }
+        Some(ratio) => ratio.height(width),
+        None => height,
+    }
+}
+
+/// A content `height` within `min-height` and `max-height`.
+pub(crate) fn limited_height(b: &LayoutBox, height: f64, cb: Rect, ctx: &LayoutContext) -> f64 {
     let s = &b.style;
     let (fs, rfs) = (s.font_size, ctx.font_size_root);
     let frame = b.border.top + b.border.bottom + b.padding.top + b.padding.bottom;
@@ -79,6 +100,7 @@ pub(crate) fn collapses_bottom(b: &LayoutBox, width: f64, ctx: &LayoutContext) -
     let (fs, rfs) = (b.style.font_size, ctx.font_size_root);
     !b.establishes_bfc()
         && b.style.height == Length::Auto
+        && !b.has_preferred_ratio()
         && b.style.min_height.resolve(0.0, fs, rfs) == 0.0
         && b.style.borders.bottom.width == 0.0
         && b.style.padding.bottom.resolve(width, fs, rfs) == 0.0

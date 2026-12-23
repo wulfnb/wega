@@ -519,6 +519,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     write(&Event::Ready { version })?;
     let mut viewport = (1000, 700, 1.0, 1.0, false);
+    let config = |(width_px, height_px, scale, zoom, dark)| wega_engine::ViewportConfig {
+        width_px,
+        height_px,
+        scale,
+        zoom,
+        dark,
+    };
+    view.set_viewport(config(viewport));
     let mut state = String::new();
     let frame_interval = std::time::Duration::from_millis(33);
     let mut last_frame = std::time::Instant::now() - std::time::Duration::from_secs(1);
@@ -818,17 +826,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 wega_engine::FrameTarget::Owned
             };
-            match view.begin_paint(
-                wega_engine::ViewportConfig {
-                    width_px: viewport.0,
-                    height_px: viewport.1,
-                    scale: viewport.2,
-                    zoom: viewport.3,
-                    dark: viewport.4,
-                },
-                serial,
-                target,
-            ) {
+            match view.begin_paint(config(viewport), serial, target) {
                 Ok(()) => {
                     pending_target = match target {
                         wega_engine::FrameTarget::Shared { slot, sequence } => {
@@ -1293,7 +1291,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     } => {
                         protocol::frame_bytes(width, height)?;
                         viewport = (width, height, scale, zoom, dark);
-                        view.request_redraw();
+                        view.set_viewport(config(viewport));
                     }
                     Command::Click { x, y } => view.click(x, y),
                     Command::Pointer {

@@ -63,6 +63,8 @@ pub struct LayoutBox {
     pub fragments: Vec<Rect>,
     pub image: Option<peniko::ImageData>,
     pub svg: Option<SvgGraphic>,
+    /// The size of a `canvas`, from its attributes.
+    pub bitmap: Option<(f32, f32)>,
     pub background_image: Option<peniko::ImageData>,
     pub background_svg: Option<SvgGraphic>,
     /// On the document box: the `overflow` of the viewport.
@@ -127,6 +129,7 @@ impl LayoutBox {
                     .as_ref()
                     .map(|t| (t.tree.size().width() as f64, t.tree.size().height() as f64))
             })
+            .or_else(|| self.bitmap.map(|(w, h)| (f64::from(w), f64::from(h))))
     }
     pub fn new(node: Option<NodeKey>, box_type: BoxType, style: ComputedStyle) -> Self {
         Self {
@@ -143,6 +146,7 @@ impl LayoutBox {
             fragments: Vec::new(),
             image: None,
             svg: None,
+            bitmap: None,
             background_image: None,
             background_svg: None,
             viewport_overflow: Default::default(),

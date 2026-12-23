@@ -7,7 +7,9 @@ use wega_layout_core::*;
 use wega_layout_inline::*;
 
 mod flex;
+mod items;
 mod lines;
 
 pub use flex::*;
+pub(crate) use items::*;
 use lines::*;

@@ -126,15 +126,24 @@ pub fn layout_block_or_flow(
         }
     };
 
-    if box_node.style.width == Length::Auto
-        && let Some((iw, ih)) = box_node.replaced_size()
-    {
-        if box_node.style.height != Length::Auto {
-            content_w =
-                box_node.style.height.resolve(effective_cb.height, fs, rfs) * iw / ih.max(1.0);
-        } else {
-            content_w = iw;
-        }
+    let from_insets = box_node.height_from_insets().then(|| {
+        let top = box_node.style.top.resolve(effective_cb.height, fs, rfs);
+        let bottom = box_node.style.bottom.resolve(effective_cb.height, fs, rfs);
+        let margins = box_node.margin.top + box_node.margin.bottom;
+        (effective_cb.height - top - bottom - margins - total_border_h - total_padding_h).max(0.0)
+    });
+    if box_node.style.width == Length::Auto {
+        let frame = Size {
+            width: total_border_w + total_padding_w,
+            height: total_border_h + total_padding_h,
+        };
+        content_w = ratio_width(
+            box_node,
+            frame,
+            Some(effective_cb.height),
+            from_insets,
+            || box_node.replaced_size().map_or(content_w, |size| size.0),
+        );
     }
     if let Some(ref form) = box_node.form_state
         && matches!(
@@ -259,15 +268,20 @@ pub fn layout_block_or_flow(
     box_node.border_box.x = x;
     box_node.border_box.y = y;
     box_node.border_box.width = border_box_w;
-    box_node.border_box.height = if box_node.style.height == Length::Auto {
-        0.0
-    } else {
+    let frame_h = total_border_h + total_padding_h;
+    let known_h = if box_node.style.height != Length::Auto {
         let h = box_node.style.height.resolve(effective_cb.height, fs, rfs);
-        let frame = total_border_h + total_padding_h;
         let outer = box_node.style.box_sizing == BoxSizing::BorderBox;
-        let content = if outer { (h - frame).max(0.0) } else { h };
-        constrained_height(box_node, content, effective_cb, ctx) + frame
+        Some(if outer { (h - frame_h).max(0.0) } else { h })
+    } else if from_insets.is_none() && box_node.has_preferred_ratio() {
+        Some(ratio_height(box_node, content_w, 0.0))
+    } else {
+        from_insets
     };
+    // What percentages of the contents refer to.
+    box_node.border_box.height = known_h.map_or(0.0, |h| {
+        limited_height(box_node, h, effective_cb, ctx) + frame_h
+    });
 
     // Determine positioned containing block for children
     let this_is_pos = box_node.style.contains_positioned();
@@ -295,15 +309,7 @@ pub fn layout_block_or_flow(
     let collapse_bottom = ctx.floats.is_some() && collapses_bottom(box_node, cb_w, ctx);
     let ctx = &ctx.isolated();
 
-    let mut content_h = if let Some((iw, ih)) = box_node.replaced_size() {
-        if box_node.style.height != Length::Auto {
-            box_node.style.height.resolve(effective_cb.height, fs, rfs)
-        } else {
-            content_w * ih / iw.max(1.0)
-        }
-    } else {
-        0.0
-    };
+    let mut content_h = box_node.replaced_size().map_or(0.0, |size| size.1);
 
     if is_ifc {
         let inner_x = x + box_node.border.left + box_node.padding.left;
@@ -400,10 +406,13 @@ pub fn layout_block_or_flow(
             first = false;
         }
         // Margins that collapsed with those of a box with clearance stay inside (§8.3.1).
-        if collapse_bottom && !first && !after_clearance {
+        let holds = box_node.has_preferred_ratio();
+        if (collapse_bottom || holds) && !first && !after_clearance {
             content_h -= previous_bottom;
-            box_node.flow_margin_bottom =
-                collapse_margins(box_node.flow_margin_bottom, previous_bottom);
+            if !holds {
+                box_node.flow_margin_bottom =
+                    collapse_margins(box_node.flow_margin_bottom, previous_bottom);
+            }
         }
     }
     // A formatting context root grows to contain its floats (CSS 2.1 §10.6.7).
@@ -413,113 +422,35 @@ pub fn layout_block_or_flow(
     }
 
     // 4. Resolve content height
-    let mut final_content_h = match box_node.style.height {
-        Length::Px(px) => {
-            if box_node.style.box_sizing == BoxSizing::BorderBox {
-                (px - total_border_h - total_padding_h).max(0.0)
-            } else {
-                px
-            }
+    let final_content_h = match (&box_node.form_state, known_h) {
+        (_, Some(h)) if box_node.style.height != Length::Auto => h,
+        (Some(form), _)
+            if matches!(
+                form.kind,
+                Some(FormControlKind::Checkbox | FormControlKind::Radio)
+            ) =>
+        {
+            13.0
         }
-        Length::Percent(pct) => {
-            let total = effective_cb.height * (pct / 100.0);
-            if box_node.style.box_sizing == BoxSizing::BorderBox {
-                (total - total_border_h - total_padding_h).max(0.0)
-            } else {
-                total
-            }
-        }
-        Length::Auto => {
-            if let Some(ref form) = box_node.form_state {
-                if matches!(
-                    form.kind,
-                    Some(FormControlKind::Checkbox | FormControlKind::Radio)
-                ) {
-                    13.0
-                } else if !matches!(
+        (_, Some(h)) if from_insets.is_some() => h,
+        (form, _) => {
+            // Empty single-line controls keep one line of height.
+            let line = form.as_ref().is_some_and(|form| {
+                !matches!(
                     form.kind,
                     Some(FormControlKind::TextInput {
                         is_textarea: true,
                         ..
                     })
-                ) && content_h < box_node.style.line_height
-                    && !is_absolute
-                {
-                    // Empty single-line controls keep one line of height.
-                    box_node.style.line_height
-                } else if is_absolute
-                    && box_node.style.top != Length::Auto
-                    && box_node.style.bottom != Length::Auto
-                {
-                    let top_v = box_node.style.top.resolve(effective_cb.height, fs, rfs);
-                    let bottom_v = box_node.style.bottom.resolve(effective_cb.height, fs, rfs);
-                    (effective_cb.height
-                        - top_v
-                        - bottom_v
-                        - box_node.margin.top
-                        - box_node.margin.bottom
-                        - total_border_h
-                        - total_padding_h)
-                        .max(0.0)
-                } else {
-                    content_h
-                }
-            } else if is_absolute
-                && box_node.style.top != Length::Auto
-                && box_node.style.bottom != Length::Auto
-            {
-                let top_v = box_node.style.top.resolve(effective_cb.height, fs, rfs);
-                let bottom_v = box_node.style.bottom.resolve(effective_cb.height, fs, rfs);
-                (effective_cb.height
-                    - top_v
-                    - bottom_v
-                    - box_node.margin.top
-                    - box_node.margin.bottom
-                    - total_border_h
-                    - total_padding_h)
-                    .max(0.0)
-            } else {
-                content_h
+                )
+            });
+            if line && !is_absolute {
+                content_h = content_h.max(box_node.style.line_height);
             }
-        }
-        Length::Em(_)
-        | Length::Rem(_)
-        | Length::Calc(_)
-        | Length::Clamp(_)
-        | Length::Vw(_)
-        | Length::Vh(_) => {
-            let height = box_node.style.height.resolve(cb_h, fs, rfs);
-            if box_node.style.box_sizing == BoxSizing::BorderBox {
-                (height - total_border_h - total_padding_h).max(0.0)
-            } else {
-                height
-            }
+            ratio_height(box_node, content_w, content_h)
         }
     };
-
-    // Apply min-height and max-height constraints
-    final_content_h = clamp_dimension(
-        final_content_h,
-        content_constraint(
-            box_node.style.min_height,
-            total_border_h + total_padding_h,
-            box_node.style.box_sizing,
-            effective_cb.height,
-            fs,
-            rfs,
-        ),
-        content_constraint(
-            box_node.style.max_height,
-            total_border_h + total_padding_h,
-            box_node.style.box_sizing,
-            effective_cb.height,
-            fs,
-            rfs,
-        ),
-        effective_cb.height,
-        fs,
-        rfs,
-    );
+    let final_content_h = limited_height(box_node, final_content_h, effective_cb, ctx);
 
     let border_box_h = final_content_h + total_border_h + total_padding_h;
     box_node.collapses_through = collapse_bottom

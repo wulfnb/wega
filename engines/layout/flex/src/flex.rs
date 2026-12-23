@@ -17,56 +17,6 @@ struct FlexLine {
     ascent: f64,
 }
 
-/// How many margins of an item along one axis are `auto`.
-fn auto_margins(c: &LayoutBox, horizontal: bool) -> usize {
-    let m = &c.style.margin;
-    let sides = if horizontal {
-        [m.left, m.right]
-    } else {
-        [m.top, m.bottom]
-    };
-    sides.iter().filter(|l| **l == Length::Auto).count()
-}
-
-/// The border box width of an item of automatic width in a row, as wide as its contents.
-fn max_content_width(c: &LayoutBox, available: f64, ctx: &LayoutContext) -> Option<f64> {
-    if c.style.width != Length::Auto || c.replaced_size().is_some() {
-        return None;
-    }
-    let content = width_of_content(c, available).unwrap_or_else(|| intrinsic_width(c, false));
-    Some(content + horizontal_frame(c, available, ctx))
-}
-
-fn horizontal_frame(c: &LayoutBox, available: f64, ctx: &LayoutContext) -> f64 {
-    let s = &c.style;
-    let padding = resolve_insets(&s.padding, available, s.font_size, ctx.font_size_root);
-    padding.left + padding.right + s.borders.left.width + s.borders.right.width
-}
-
-/// The border box width of an item in a column that does not stretch: it fits the contents
-/// (CSS Flexbox 1 §9.4). `None` leaves it to the block layout of the item.
-fn column_item_width(
-    c: &LayoutBox,
-    align_items: AlignItems,
-    available: f64,
-    ctx: &LayoutContext,
-) -> Option<f64> {
-    let s = &c.style;
-    let align = s.align_self.unwrap_or(align_items);
-    let stretches = align == AlignItems::Stretch && auto_margins(c, true) == 0;
-    if s.width != Length::Auto || c.replaced_size().is_some() || stretches {
-        return None;
-    }
-    let margin = resolve_insets(&s.margin, available, s.font_size, ctx.font_size_root);
-    let frame = horizontal_frame(c, available, ctx);
-    let room = (available - margin.left - margin.right - frame).max(0.0);
-    let content = width_of_content(c, room).unwrap_or_else(|| {
-        let fit = intrinsic_width(c, false).min(room);
-        fit.max(intrinsic_width(c, true))
-    });
-    Some(content + frame)
-}
-
 pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutContext) {
     let inner = init_container(b, cb, positioned, ctx);
     // `row` follows the inline axis and `column` the block axis (CSS Flexbox 1 §5.1). In a
@@ -114,7 +64,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     let content_width = wm.is_vertical() && !is_row && b.style.width == Length::Auto;
     let main_available = if is_row {
         inner.width
-    } else if definite_height {
+    } else if definite_height || (b.style.flex_wrap && b.has_preferred_ratio()) {
         inner.height
     } else {
         f64::INFINITY
@@ -134,6 +84,16 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
     } else {
         positioned
     };
+    // The height of an item with an aspect ratio in a single line of known height.
+    let (single, align_items) = (
+        is_row && definite_height && !b.style.flex_wrap,
+        b.style.align_items,
+    );
+    let stretched = |c: &LayoutBox| {
+        single
+            .then(|| stretched_height(c, align_items, inner))
+            .flatten()
+    };
     let mut bases = vec![0.0; b.children.len()];
     let mut outers: Vec<(usize, f64)> = Vec::new();
     for (i, c) in b.children.iter_mut().enumerate() {
@@ -141,9 +101,9 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             continue;
         }
         let natural = if is_row {
-            max_content_width(c, inner.width, ctx)
+            max_content_width(c, inner, stretched(c))
         } else {
-            column_item_width(c, b.style.align_items, inner.width, ctx)
+            column_item_width(c, b.style.align_items, inner.width, !content_width, ctx)
         };
         measure_item(c, inner, positioned, ctx, natural);
         // Percentage bases resolve to content when the container main size
@@ -225,7 +185,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             // The content height within `min-height` and `max-height`.
             let hypothetical = |i: &usize| {
                 let c = &b.children[*i];
-                let limit = |min| border_main_limit(c, 0.0, is_row, min, ctx);
+                let limit = |min| border_main_limit(c, 0.0, inner, is_row, min, stretched(c));
                 bases[*i].min(limit(false)).max(limit(true))
             };
             let content = line.iter().map(hypothetical).sum::<f64>()
@@ -276,8 +236,9 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
                     } else {
                         0.0
                     };
-                let min = border_main_limit(c, available, is_row, true, ctx);
-                let max = border_main_limit(c, available, is_row, false, ctx).max(min);
+                let given = stretched(c);
+                let min = border_main_limit(c, available, inner, is_row, true, given);
+                let max = border_main_limit(c, available, inner, is_row, false, given).max(min);
                 sizes[*i] = proposed.clamp(min, max);
                 if (sizes[*i] - proposed).abs() > 0.001 {
                     frozen[*i] = true;
@@ -313,18 +274,14 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             JustifyContent::SpaceEvenly => (room / (n + 1.0), room / (n + 1.0)),
             _ => (0.0, 0.0),
         };
-        // A single-line container's line is as large as the container's cross size.
-        let mut cross: f64 = if !b.style.flex_wrap {
-            if is_row && definite_height {
-                inner.height
-            } else if !is_row && !content_width {
-                inner.width
-            } else {
-                0.0
-            }
-        } else {
-            0.0
+        // A single-line container's line is as large as the container's cross size, whatever
+        // the items ask for (§9.4).
+        let known = match is_row {
+            _ if b.style.flex_wrap => None,
+            true => definite_height.then_some(inner.height),
+            false => (!content_width).then_some(inner.width),
         };
+        let mut cross = 0.0_f64;
         // Baseline-aligned items share a baseline, which can make the line taller (§9.4).
         let (mut ascent, mut descent) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         for i in &line {
@@ -335,7 +292,8 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
                     forced_size(c, inner, positioned, ctx, width, None)
                 });
             } else {
-                let width = column_item_width(c, b.style.align_items, inner.width, ctx);
+                let width =
+                    column_item_width(c, b.style.align_items, inner.width, !content_width, ctx);
                 forced_size(c, inner, positioned, ctx, width, Some(sizes[*i]));
             }
             cross = cross.max(if is_row {
@@ -350,7 +308,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
                 descent = descent.max(c.border_box.height + c.margin.top + c.margin.bottom - above);
             }
         }
-        cross = cross.max(ascent + descent);
+        cross = known.unwrap_or(cross.max(ascent + descent));
         if is_row && !definite_height && !b.style.flex_wrap {
             cross = constrained_height(b, cross, cb, ctx);
         }
@@ -434,7 +392,7 @@ pub fn layout_flex(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutCo
             } else {
                 c.style.width == Length::Auto && c.style.width_of_content.is_none()
             };
-            if align == AlignItems::Stretch && auto_cross && cross_autos == 0 {
+            if align.stretches() && auto_cross && cross_autos == 0 {
                 let size = if is_row {
                     (cross - c.margin.top - c.margin.bottom).max(0.0)
                 } else {

@@ -115,6 +115,9 @@ pub fn scalar(style: &ComputedStyle, property: &str) -> Option<String> {
             "content-box"
         }
         .into(),
+        "aspect-ratio" => style
+            .aspect_ratio
+            .map_or_else(|| "auto".into(), |r| r.to_string()),
         "color" => color(style.color),
         "background-color" => color(style.background_color),
         "-webkit-text-fill-color" => color(style.text_paint_color()),

@@ -36,6 +36,7 @@ pub enum PropertyDeclaration {
     Display(Display),
     Position(Position),
     BoxSizing(BoxSizing),
+    AspectRatio(Option<AspectRatio>),
     /// `(visible, collapse)`.
     Visibility(bool, bool),
     PointerEvents(bool),
@@ -399,6 +400,7 @@ impl PropertyDeclaration {
             "display" => Display::parse(value).map(P::Display),
             "position" => Position::parse(value).map(P::Position),
             "box-sizing" => BoxSizing::parse(value).map(P::BoxSizing),
+            "aspect-ratio" => AspectRatio::parse(value).map(P::AspectRatio),
             "visibility" => matches!(value, "visible" | "hidden" | "collapse")
                 .then(|| P::Visibility(value == "visible", value == "collapse")),
             "pointer-events" => {

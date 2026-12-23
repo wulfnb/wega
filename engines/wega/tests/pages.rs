@@ -433,3 +433,26 @@ fn user_script_runs_on_document_creation() {
         "42"
     );
 }
+#[test]
+fn scripts_see_the_window_size_before_the_first_frame_and_after_navigating() {
+    let mut view = page(Limits::default());
+    view.set_viewport(wega_engine::ViewportConfig {
+        width_px: 1000,
+        height_px: 600,
+        scale: 2.0,
+        zoom: 1.0,
+        dark: false,
+    });
+    for _ in 0..2 {
+        view.set_html(
+            "<body style='margin:0'><script>\
+             var early=[innerWidth,innerHeight,document.body.offsetWidth,'flex' in document.body.style,'nope' in document.body.style]\
+             </script>",
+        )
+        .unwrap();
+        assert_eq!(
+            view.evaluate_json("early").unwrap(),
+            "[500,300,500,true,false]"
+        );
+    }
+}

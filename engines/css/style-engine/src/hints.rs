@@ -44,7 +44,6 @@ pub(crate) fn presentational_hints<D: DocumentView>(
         "img"
             | "iframe"
             | "video"
-            | "canvas"
             | "svg"
             | "embed"
             | "object"
@@ -61,9 +60,26 @@ pub(crate) fn presentational_hints<D: DocumentView>(
             {
                 continue;
             }
-            if let Some(v) = attr(property).and_then(html_dimension) {
+            // In SVG these are lengths with any unit, such as `1em`.
+            let length = |v: &str| {
+                let svg = tag == "svg" && Length::parse(v).is_some();
+                html_dimension(v).or_else(|| svg.then(|| v.trim().to_owned()))
+            };
+            if let Some(v) = attr(property).and_then(length) {
                 out.push((property, v));
             }
+        }
+    }
+    // Images keep room for themselves before they load (HTML §15.4.3).
+    if matches!(tag, "img" | "video" | "input") {
+        let pixels = |name| {
+            attr(name)
+                .and_then(html_dimension)
+                .and_then(|v| v.strip_suffix("px").map(str::to_owned))
+        };
+        let input = tag == "input" && !out.iter().any(|(name, _)| *name == "width");
+        if let (Some(w), Some(h), false) = (pixels("width"), pixels("height"), input) {
+            out.push(("aspect-ratio", format!("auto {w} / {h}")));
         }
     }
     if matches!(

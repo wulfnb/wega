@@ -5,8 +5,8 @@
     "pixels": 0.976
   },
   "google": {
-    "geometry": 0.939,
-    "sizes": 0.955,
+    "geometry": 0.955,
+    "sizes": 0.962,
     "pixels": 0.966
   },
   "hackernews": {
@@ -15,8 +15,8 @@
     "pixels": 0.961
   },
   "wikipedia": {
-    "geometry": 0.812,
-    "sizes": 0.972,
+    "geometry": 0.897,
+    "sizes": 0.981,
     "pixels": 0.916
   },
   "edudia": {

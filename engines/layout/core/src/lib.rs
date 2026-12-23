@@ -21,6 +21,7 @@ mod floats;
 mod generated;
 mod geometry;
 mod indefinite;
+mod ratio;
 pub mod resources;
 mod table_grid;
 
@@ -33,4 +34,5 @@ pub use floats::*;
 use generated::*;
 pub use geometry::*;
 pub use indefinite::*;
+pub use ratio::*;
 pub use table_grid::*;

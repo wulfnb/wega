@@ -154,6 +154,7 @@ fn ignores_height(b: &LayoutBox) -> bool {
     };
     container
         && b.form_state.is_none()
+        && !b.has_preferred_ratio()
         && b.replaced_size().is_none()
         && matches!(s.min_height, Length::Auto | Length::Px(0.0))
         && s.max_height == Length::Auto

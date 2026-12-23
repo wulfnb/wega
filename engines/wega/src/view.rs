@@ -331,10 +331,21 @@ use crate::html_report::{HtmlReport, Parser};
 use document_host::script_kind;
 use wega_html::Step;
 
+/// The viewport of a view that has not been given a size yet.
+const UNSIZED: ViewportConfig = ViewportConfig {
+    width_px: 0,
+    height_px: 0,
+    scale: 1.0,
+    zoom: 1.0,
+    dark: false,
+};
+
 pub struct View {
     host: document_host::DocumentHost,
     scheduler: crate::event_loop::Scheduler,
     document: Rc<RefCell<WegaDocument>>,
+    /// The latest window size, for the documents to come.
+    viewport: ViewportConfig,
     document_revision: u64,
     navigation_generation: u64,
     document_generation: Rc<Cell<u64>>,
@@ -437,9 +448,7 @@ impl View {
             ),
         )));
         if let Some(native) = &native_document {
-            let mut native = native.borrow_mut();
-            native.viewport.width_px = 0;
-            native.viewport.height_px = 0;
+            native.borrow_mut().viewport = UNSIZED;
         }
         let (_tx, navigation_rx) = mpsc::channel();
         let raster = if role.is_none() {
@@ -453,6 +462,7 @@ impl View {
             scheduler: crate::event_loop::Scheduler::default(),
             document,
             document_revision: 0,
+            viewport: UNSIZED,
             navigation_generation: 0,
             document_generation: Rc::new(Cell::new(0)),
             script: None,
@@ -802,8 +812,7 @@ impl View {
             if self.transparent {
                 native.canvas_background = None;
             }
-            native.viewport.width_px = 0;
-            native.viewport.height_px = 0;
+            native.viewport = self.viewport;
         }
         self.script_failure = None;
         self.document_revision = document_revision;
@@ -1719,6 +1728,15 @@ impl View {
     pub fn needs_paint(&self) -> bool {
         self.frame.needs_paint(self.frozen) || self.frames_need_paint()
     }
+    /// The size of the window, which scripts and layout see before the first frame, also in the
+    /// documents loaded later.
+    pub fn set_viewport(&mut self, viewport: ViewportConfig) {
+        self.viewport = viewport;
+        if let Some(native) = &self.native_document {
+            native.borrow_mut().viewport = viewport;
+        }
+        self.frame.invalidate();
+    }
     pub fn request_redraw(&mut self) {
         self.frame.invalidate();
     }
@@ -2478,6 +2496,7 @@ impl View {
             .ok_or("Native layout is unavailable")?
             .borrow_mut()
             .viewport = viewport;
+        self.viewport = viewport;
         let another_frame = if let Some(script) = &mut self.script
             && self.scheduler.script_allowed()
         {

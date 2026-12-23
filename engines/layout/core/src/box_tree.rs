@@ -263,6 +263,13 @@ pub fn build_box_node<D: DocumentView>(
                 .unwrap_or(1)
                 // 0 spans the rest of the row group.
                 .min(65534);
+            if node.element_name().is_some_and(|n| n.local == "canvas") {
+                let side = |name, default: u32| {
+                    let value = node.attr(name).and_then(|v| v.trim().parse::<u32>().ok());
+                    value.unwrap_or(default) as f32
+                };
+                layout_box.bitmap = Some((side("width", 300), side("height", 150)));
+            }
             if node.element_name().is_some_and(|n| n.local == "svg") {
                 return Some(layout_box);
             }

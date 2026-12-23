@@ -80,8 +80,7 @@ pub(crate) fn candidate_rules<'a, 'n>(
 }
 
 /// The cascade for an element, or for its `pseudo` element with the element's own style as
-/// `parent_style`. Presentational hints, the `style` attribute and size attributes apply
-/// to elements only.
+/// `parent_style`. Presentational hints and the `style` attribute apply to elements only.
 pub(crate) fn cascade<D: DocumentView>(
     doc: &D,
     node_key: NodeKey,
@@ -494,36 +493,6 @@ pub(crate) fn cascade<D: DocumentView>(
             .mask_position
             .unwrap_or((Length::Percent(0.0), Length::Percent(0.0)));
         style.background_repeat = style.mask_repeat.unwrap_or((true, true));
-    }
-    if pseudo.is_some() {
-        return style;
-    }
-    if let Some(el_name) = node.element_name() {
-        let tag = el_name.local;
-        if matches!(tag, "img" | "iframe" | "canvas" | "video" | "embed" | "svg") {
-            if style.width == Length::Auto
-                && let Some(w_attr) = node.attr("width")
-                && let Some(l) =
-                    Length::parse(w_attr).or_else(|| w_attr.parse::<f64>().ok().map(Length::Px))
-            {
-                style.width = l;
-            }
-            if style.height == Length::Auto
-                && let Some(h_attr) = node.attr("height")
-                && let Some(l) =
-                    Length::parse(h_attr).or_else(|| h_attr.parse::<f64>().ok().map(Length::Px))
-            {
-                style.height = l;
-            }
-        }
-    }
-    if node.element_name().is_some_and(|n| n.local == "canvas") {
-        if style.width == Length::Auto {
-            style.width = Length::Px(300.0);
-        }
-        if style.height == Length::Auto {
-            style.height = Length::Px(150.0);
-        }
     }
     style
 }

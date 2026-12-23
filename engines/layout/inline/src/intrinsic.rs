@@ -203,10 +203,9 @@ pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
     }
     let fs = c.style.font_size;
     let rfs = c.style.root_font_size;
-    let padding = resolve_insets(&c.style.padding, 0.0, fs, rfs);
     let margin = resolve_insets(&c.style.margin, 0.0, fs, rfs);
-    let frame =
-        padding.left + padding.right + c.style.borders.left.width + c.style.borders.right.width;
+    let size = c.frame_size(0.0);
+    let frame = size.width;
     let content = match definite(c.style.width, c) {
         Some(w) if c.style.box_sizing == BoxSizing::BorderBox => (w - frame).max(0.0),
         Some(w) => w,
@@ -216,7 +215,7 @@ pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
                 Some(ContentSize::Max) => false,
                 _ => min,
             };
-            let mut w = intrinsic_content(c, min, depth + 1);
+            let mut w = ratio_width(c, size, None, None, || intrinsic_content(c, min, depth + 1));
             let border_box = c.style.box_sizing == BoxSizing::BorderBox;
             if let Some(max) = definite(c.style.max_width, c) {
                 w = w.min(if border_box {
@@ -242,69 +241,4 @@ pub fn outer_intrinsic(c: &LayoutBox, min: bool, depth: usize) -> f64 {
 pub fn baseline_offset(c: &LayoutBox) -> f64 {
     let baseline = wega_layout_text::first_baseline(c).unwrap_or(c.border_box.bottom());
     c.margin.top + baseline - c.border_box.y
-}
-
-pub fn border_main_limit(
-    b: &LayoutBox,
-    main: f64,
-    is_row: bool,
-    min: bool,
-    ctx: &LayoutContext,
-) -> f64 {
-    let length = match (is_row, min) {
-        (true, true) => b.style.min_width,
-        (true, false) => b.style.max_width,
-        (false, true) => b.style.min_height,
-        (false, false) => b.style.max_height,
-    };
-    if length == Length::Auto {
-        return if min {
-            // Flexbox 4.5: scrollable computed overflow has a zero auto
-            // minimum. A definite preferred size also caps the content minimum.
-            // Otherwise a sidebar's unbreakable text can displace the main page.
-            if matches!(
-                b.style.overflow_x,
-                Overflow::Hidden | Overflow::Auto | Overflow::Scroll
-            ) || matches!(
-                b.style.overflow_y,
-                Overflow::Hidden | Overflow::Auto | Overflow::Scroll
-            ) {
-                0.0
-            } else if is_row {
-                let content = intrinsic_width(b, true)
-                    + b.padding.left
-                    + b.padding.right
-                    + b.border.left
-                    + b.border.right;
-                if b.style.width != Length::Auto {
-                    let extra = if b.style.box_sizing == BoxSizing::BorderBox {
-                        0.0
-                    } else {
-                        b.padding.left + b.padding.right + b.border.left + b.border.right
-                    };
-                    content.min(
-                        b.style
-                            .width
-                            .resolve(main, b.style.font_size, ctx.font_size_root)
-                            + extra,
-                    )
-                } else {
-                    content
-                }
-            } else {
-                b.border_box.height
-            }
-        } else {
-            f64::INFINITY
-        };
-    }
-    let value = length.resolve(main, b.style.font_size, ctx.font_size_root);
-    let extra = if b.style.box_sizing == BoxSizing::BorderBox {
-        0.0
-    } else if is_row {
-        b.padding.left + b.padding.right + b.border.left + b.border.right
-    } else {
-        b.padding.top + b.padding.bottom + b.border.top + b.border.bottom
-    };
-    (value + extra).max(0.0)
 }

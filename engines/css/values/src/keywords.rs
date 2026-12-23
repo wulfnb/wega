@@ -338,7 +338,9 @@ fn alignment_keyword(s: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AlignItems {
+    /// Like `stretch`, except for boxes with a natural size or an aspect ratio in a grid.
     #[default]
+    Normal,
     Stretch,
     FlexStart,
     FlexEnd,
@@ -349,7 +351,8 @@ pub enum AlignItems {
 impl AlignItems {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match alignment_keyword(s).as_str() {
-            "stretch" | "normal" => Self::Stretch,
+            "normal" => Self::Normal,
+            "stretch" => Self::Stretch,
             "flex-start" | "start" | "self-start" | "flow-start" => Self::FlexStart,
             "flex-end" | "end" | "self-end" | "flow-end" => Self::FlexEnd,
             "center" => Self::Center,
@@ -368,9 +371,12 @@ impl AlignItems {
         {
             "left" => Some(Self::FlexStart),
             "right" => Some(Self::FlexEnd),
-            "" => Some(Self::Stretch),
+            "" => Some(Self::Normal),
             other => Self::parse(other),
         }
+    }
+    pub fn stretches(self) -> bool {
+        matches!(self, Self::Normal | Self::Stretch)
     }
 }
 

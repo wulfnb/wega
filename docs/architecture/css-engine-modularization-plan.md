@@ -604,7 +604,21 @@ Progress (2026-11-22):
 - WPT, 11 layout suites (7,203 tests, this machine): 2,439 → 2,842 passing between the table
   work and the first Phase 5 round. Most of the 69 lost tests need subgrid or
   grid-lanes and passed by luck.
-- **Open:** `aspect-ratio`; `safe` alignment; subgrid; vertical writing modes in block, inline
+- **Done: `aspect-ratio` (2026-12-23).**
+  - `layout/core/ratio.rs` turns a content size on one axis into one on the other;
+    `layout/inline/ratio.rs` gives automatic widths, with transferred minimum and maximum
+    heights. Block, positioned, flex and grid layout and intrinsic sizes use them.
+  - Replaced elements go the same way with their natural ratio. Their `width` and `height`
+    attributes are hints now: they no longer override `auto` from a style sheet, which
+    distorted images with `max-width: 100%; height: auto`. They also reserve room for images
+    that have not loaded. A `canvas` has a natural size.
+  - `normal` alignment is distinct from `stretch`. A single flex line of known size is no
+    larger than its container.
+  - Scripts see the window size before the first frame; it was 0 × 0. `in` works on style
+    declarations.
+  - Open: ratios of tables; percentage heights in intrinsic widths; `flex-basis: content`;
+    natural sizes of `iframe` and `object`.
+- **Open:** `safe` alignment; subgrid; vertical writing modes in block, inline
   and grid layout; fieldset as a flex or grid container; `box-decoration-break`.
 
 ### Phase 5: Performance

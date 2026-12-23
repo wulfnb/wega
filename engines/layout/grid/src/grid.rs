@@ -182,7 +182,7 @@ impl Lines {
     }
 }
 
-/// Boxes with a size of their own, which `normal` alignment does not stretch (§6.2).
+/// Boxes with a size or ratio of their own, which `normal` alignment does not stretch (§6.2).
 fn has_natural_size(c: &LayoutBox) -> bool {
     let checkable = c.form_state.as_ref().is_some_and(|form| {
         matches!(
@@ -190,14 +190,14 @@ fn has_natural_size(c: &LayoutBox) -> bool {
             Some(FormControlKind::Checkbox | FormControlKind::Radio)
         )
     });
-    c.replaced_size().is_some() || checkable
+    c.replaced_size().is_some() || c.has_preferred_ratio() || checkable
 }
 
 fn alignment(c: &LayoutBox, own: Option<AlignItems>, all: AlignItems) -> AlignItems {
-    match own {
-        Some(own) => own,
-        None if all == AlignItems::Stretch && has_natural_size(c) => AlignItems::FlexStart,
-        None => all,
+    match own.unwrap_or(all) {
+        AlignItems::Normal if has_natural_size(c) => AlignItems::FlexStart,
+        AlignItems::Normal => AlignItems::Stretch,
+        align => align,
     }
 }
 
@@ -214,21 +214,30 @@ fn item_width(
     let s = &c.style;
     let margin = resolve_insets(&s.margin, width, s.font_size, ctx.font_size_root);
     let room = (width - margin.left - margin.right).max(0.0);
-    let padding = resolve_insets(&s.padding, width, s.font_size, ctx.font_size_root);
-    let frame = padding.left + padding.right + s.borders.left.width + s.borders.right.width;
+    let size = c.frame_size(width);
+    let frame = size.width;
     if let Some(content) = width_of_content(c, (room - frame).max(0.0)) {
         return Some(content + frame);
     }
     let auto_margin = s.margin.left == Length::Auto || s.margin.right == Length::Auto;
+    let replaced = c.replaced_size().is_some();
+    // Block layout makes the width of a box with a ratio follow its height, if it has one.
+    let normal = s.justify_self.unwrap_or(container.justify_items) == AlignItems::Normal;
+    if normal && !auto_margin && !replaced && c.has_preferred_ratio() {
+        return None;
+    }
     let align = alignment(c, s.justify_self, container.justify_items);
     if align == AlignItems::Stretch && !auto_margin {
         return Some(room);
     }
-    if has_natural_size(c) {
+    if replaced || !c.has_preferred_ratio() && has_natural_size(c) {
         return None;
     }
-    let fit = intrinsic_width(c, false).min((room - frame).max(0.0));
-    Some(fit.max(intrinsic_width(c, true)) + frame)
+    let fit = ratio_width(c, size, None, None, || {
+        let fit = intrinsic_width(c, false).min((room - frame).max(0.0));
+        fit.max(intrinsic_width(c, true))
+    });
+    Some(fit + frame)
 }
 
 /// How far down each baseline-aligned item moves to share the baseline of its row (§10.6).
@@ -313,7 +322,18 @@ fn place_item(
     // The first layout stands unless the height is different now.
     let mut from = inner;
     if percentages || changes {
-        let width = item_width(c, container, area.width, ctx);
+        let mut width = item_width(c, container, area.width, ctx);
+        // The width follows a height that was asked for, unless it was asked for as well.
+        if let Some(height) = stretched
+            && c.style.width == Length::Auto
+            && alignment(c, c.style.justify_self, container.justify_items) != AlignItems::Stretch
+            && c.has_preferred_ratio()
+        {
+            let frame = c.frame_size(area.width);
+            let content = (height - frame.height).max(0.0);
+            let auto = || c.border_box.width - frame.width;
+            width = Some(ratio_width(c, frame, None, Some(content), auto) + frame.width);
+        }
         forced_size(c, area, positioned, ctx, width, stretched);
         from = area;
     }

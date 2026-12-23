@@ -22,7 +22,7 @@ pub(crate) fn copy_property(target: &mut ComputedStyle, source: &ComputedStyle, 
         }
     }
     macro_rules! copy { ($($name:literal => $field:ident),* $(,)?) => { match prop { $( $name => target.$field=source.$field.clone(), )* _=>{} } }; }
-    copy! { "display"=>display,"position"=>position,"box-sizing"=>box_sizing,
+    copy! { "display"=>display,"position"=>position,"box-sizing"=>box_sizing,"aspect-ratio"=>aspect_ratio,
     "color"=>color,"background-color"=>background_color,"background"=>background_color,
     "width"=>width,"height"=>height,"min-width"=>min_width,"max-width"=>max_width,"min-height"=>min_height,"max-height"=>max_height,
     "margin"=>margin,"padding"=>padding,"border"=>borders,"font-size"=>font_size,"font-family"=>font_family,

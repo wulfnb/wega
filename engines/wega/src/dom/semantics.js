@@ -1183,6 +1183,10 @@
           target.setProperty(cssName(key), value);
           return true;
         },
+        has(target, key) {
+          if (key in target || typeof key !== "string") return key in target;
+          return host("supportsProperty", cssName(key), "initial");
+        },
       });
     }
     get cssText() {
