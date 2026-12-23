@@ -67,6 +67,7 @@ pub(crate) fn cascade<D: DocumentView>(
         custom_properties: p.custom_properties.clone(),
         line_height_factor: p.line_height_factor,
         color: p.color,
+        text_fill_color: p.text_fill_color,
         visible: p.visible,
         pointer_events: p.pointer_events,
         cursor: p.cursor.clone(),
@@ -343,6 +344,7 @@ pub(crate) fn cascade<D: DocumentView>(
         let inherited = matches!(
             decl.property.as_str(),
             "color"
+                | "-webkit-text-fill-color"
                 | "visibility"
                 | "pointer-events"
                 | "cursor"
@@ -420,18 +422,6 @@ pub(crate) fn cascade<D: DocumentView>(
     if let Some(factor) = style.line_height_factor {
         style.line_height = style.font_size * factor;
     }
-    // `background-clip: text` shows the background through the glyphs. Glyphs
-    // are painted with a solid color, so use the gradient's middle color and
-    // do not paint the background box itself.
-    if style.background_clip_text {
-        if style.color.a == 0
-            && let Some(g) = &style.background_gradient
-        {
-            style.color = g.midpoint();
-        }
-        style.background_gradient = None;
-        style.background_color = Color::TRANSPARENT;
-    }
     if let Some(mask) = style.mask_image.clone() {
         style.background_image = Some(mask);
         style.background_color = Color::TRANSPARENT;
@@ -498,7 +488,8 @@ pub(crate) fn copy_property(target: &mut ComputedStyle, source: &ComputedStyle, 
     "margin"=>margin,"padding"=>padding,"border"=>borders,"font-size"=>font_size,"font-family"=>font_family,
     "font-weight"=>font_weight,"font-style"=>font_italic,"white-space"=>white_space,"text-align"=>text_align,
     "opacity"=>opacity,"visibility"=>visible,"pointer-events"=>pointer_events,"cursor"=>cursor,"content"=>content,"quotes"=>quotes,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
-    "transform"=>transform,"box-shadow"=>box_shadow,"border-radius"=>border_radii,
+    "transform"=>transform,"box-shadow"=>box_shadow,"filter"=>filter,"background-clip"=>background_clip_text,
+    "-webkit-text-fill-color"=>text_fill_color,"border-radius"=>border_radii,
     "overflow-x"=>overflow_x,"overflow-y"=>overflow_y,"flex-direction"=>flex_direction,
     "flex-grow"=>flex_grow,"flex-shrink"=>flex_shrink,"flex-basis"=>flex_basis,"align-items"=>align_items,"justify-content"=>justify_content,"align-content"=>align_content,"writing-mode"=>writing_mode,"direction"=>direction_rtl,"object-fit"=>object_fit,"object-position"=>object_position,"vertical-align"=>vertical_align }
     if prop == "line-height" {

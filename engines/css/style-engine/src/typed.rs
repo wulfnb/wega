@@ -54,6 +54,7 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::OverflowX(v) => style.overflow_x = v,
         P::OverflowY(v) => style.overflow_y = v,
         P::Color(v) => style.color = v,
+        P::TextFillColor(v) => style.text_fill_color = v,
         P::BackgroundColor(v) => style.background_color = v,
         P::BackgroundPosition(v) => style.background_position = v,
         P::BackgroundSize(v) => style.background_size = v,
@@ -110,6 +111,9 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::TransformOrigin(v) => style.transform_origin = v,
         P::ObjectFit(v) => style.object_fit = v,
         P::ObjectPosition(v) => style.object_position = v,
-        P::BoxShadow(v) => style.box_shadow = v.map(|v| *v),
+        P::BoxShadow(v) => {
+            style.box_shadow = v.iter().map(|v| v.resolve(font, root)).collect();
+        }
+        P::Filter(v) => style.filter = v.iter().map(|v| v.resolve(font, root)).collect(),
     }
 }

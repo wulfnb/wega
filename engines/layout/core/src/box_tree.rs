@@ -264,6 +264,7 @@ pub fn build_box_node<D: DocumentView>(
                                     text_style.white_space = WhiteSpace::PreWrap;
                                 }
                                 if is_ph {
+                                    text_style.text_fill_color = None;
                                     text_style.color = Color {
                                         r: 117,
                                         g: 117,

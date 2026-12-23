@@ -55,6 +55,8 @@ pub enum PropertyDeclaration {
     OverflowY(Overflow),
     // Color and background.
     Color(Color),
+    /// `-webkit-text-fill-color`; `None` is `currentcolor`.
+    TextFillColor(Option<Color>),
     BackgroundColor(Color),
     BackgroundPosition((Length, Length)),
     BackgroundSize(BackgroundSize),
@@ -106,7 +108,8 @@ pub enum PropertyDeclaration {
     TransformOrigin((Length, Length)),
     ObjectFit(ObjectFit),
     ObjectPosition((Length, Length)),
-    BoxShadow(Option<Box<BoxShadow>>),
+    BoxShadow(Vec<BoxShadow<Length>>),
+    Filter(Vec<FilterFunction<Length>>),
 }
 
 /// The outcome of parsing one declaration's value.
@@ -397,6 +400,8 @@ impl PropertyDeclaration {
             "overflow-x" => Overflow::parse(value).map(P::OverflowX),
             "overflow-y" => Overflow::parse(value).map(P::OverflowY),
             "color" => Color::parse(value).map(P::Color),
+            "-webkit-text-fill-color" if lower == "currentcolor" => Some(P::TextFillColor(None)),
+            "-webkit-text-fill-color" => Color::parse(value).map(|c| P::TextFillColor(Some(c))),
             "background-color" => Color::parse(value).map(P::BackgroundColor),
             "background-position" => position(value).map(P::BackgroundPosition),
             "background-size" => BackgroundSize::parse(value).map(P::BackgroundSize),
@@ -492,8 +497,11 @@ impl PropertyDeclaration {
             "object-position" => origin(value).map(P::ObjectPosition),
             "content" => Content::parse(value).map(P::Content),
             "quotes" => Quotes::parse(value).map(P::Quotes),
-            // Inset-only shadows parse to `None` (not painted yet) and still override.
-            "box-shadow" => Some(P::BoxShadow(BoxShadow::parse(value).map(Box::new))),
+            "box-shadow" => BoxShadow::parse_list(value).map(P::BoxShadow),
+            // A list with a `url()` is valid but not painted; it still overrides.
+            "filter" => Some(P::Filter(
+                FilterFunction::parse_list(value).unwrap_or_default(),
+            )),
             "background-image" if !valid_background_image(value) => return Parsed::Invalid,
             _ => return Parsed::Deferred,
         };

@@ -26,7 +26,7 @@ INHERITED_STRUCTS = {
 }
 # Properties Stylo gates behind a preference Wega leaves off, but the native engine
 # implements.
-NATIVE_EXTRAS = {"writing-mode"}
+NATIVE_EXTRAS = {"writing-mode", "-webkit-text-fill-color"}
 # Stylo preferences Wega enables (`engines/wega/src/document/mod.rs`).
 ENABLED_PREFS = {
     "layout.grid.enabled", "layout.flexbox.balance", "layout.unimplemented",

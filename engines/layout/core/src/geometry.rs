@@ -55,6 +55,7 @@ pub fn anonymous_style(parent: &ComputedStyle) -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,
         color: parent.color,
+        text_fill_color: parent.text_fill_color,
         writing_mode: parent.writing_mode,
         direction_rtl: parent.direction_rtl,
         visible: parent.visible,

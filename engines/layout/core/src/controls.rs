@@ -46,6 +46,7 @@ pub fn sync<'a>(b: &mut LayoutBox, control: &impl Fn(NodeKey) -> Option<ControlV
                 if !disp.is_empty() {
                     let mut child_style = b.style.clone();
                     if is_ph {
+                        child_style.text_fill_color = None;
                         child_style.color = crate::Color {
                             r: 117,
                             g: 117,

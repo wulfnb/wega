@@ -40,6 +40,9 @@ pub(crate) fn border_side(style: &mut ComputedStyle, index: usize) -> &mut Borde
 pub(crate) fn background_shorthand(style: &mut ComputedStyle, val: &str) {
     style.background_image = None;
     style.background_gradient = None;
+    style.background_clip_text = components(val)
+        .iter()
+        .any(|c| c.trim_end_matches(',').eq_ignore_ascii_case("text"));
     style.background_position = (Length::Percent(0.0), Length::Percent(0.0));
     style.background_size = BackgroundSize::Auto;
     style.background_repeat = (true, true);

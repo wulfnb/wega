@@ -48,24 +48,4 @@ impl LinearGradient {
             .map(|(p, (c, _))| (p.unwrap_or(0.0), *c))
             .collect()
     }
-    /// The color halfway along the gradient line.
-    pub fn midpoint(&self) -> Color {
-        let stops = self.resolved_stops();
-        let mut previous = stops[0];
-        for &(p, c) in &stops {
-            if p >= 0.5 {
-                let span = (p - previous.0).max(f32::EPSILON);
-                let t = ((0.5 - previous.0) / span).clamp(0.0, 1.0);
-                let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
-                return Color {
-                    r: mix(previous.1.r, c.r),
-                    g: mix(previous.1.g, c.g),
-                    b: mix(previous.1.b, c.b),
-                    a: mix(previous.1.a, c.a),
-                };
-            }
-            previous = (p, c);
-        }
-        previous.1
-    }
 }

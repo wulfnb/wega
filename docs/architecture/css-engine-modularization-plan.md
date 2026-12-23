@@ -572,8 +572,19 @@ Progress (2026-11-22):
     (multicol, `quotes: match-parent`, MathML `display`, `::marker`), and
     `CSS2/floats/float-nowrap-4`.
   - Fixed on the way: assigning deeply nested `innerHTML` took quadratic time.
-- **Open, from the list above:** tables, grid, inset shadows,
-  `filter: blur()`, gradient text, SVG child rects, the
+- **Done: shadows, `filter` and gradient text (2026-12-23).**
+  - `css/values/effects.rs` parses them; `graphics/display-list/effects.rs` paints them.
+  - `box-shadow` paints every layer, outer and inset, with `currentcolor` and corners that
+    follow the spread.
+  - `filter` supports every function except `url()`, and makes a stacking context.
+  - `background-clip: text` masks the real background with the glyphs instead of painting them
+    in the gradient's middle color. `-webkit-text-fill-color` is new.
+  - An inline box now has one fragment per line, not one per text run, so its background and
+    `getClientRects()` no longer split at a nested element.
+  - Not yet: `backdrop-filter`, `text-shadow`, `url()` filters; blurred outer shadows still use
+    the largest corner; a filter does not contain fixed or absolute descendants (nor does a
+    transform).
+- **Open, from the list above:** tables, grid, SVG child rects, the
   Google card width, Verdana fallback width and viewport `overflow:hidden`.
 
 ### Phase 5: Performance

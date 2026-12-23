@@ -93,7 +93,9 @@ pub struct ComputedStyle {
     pub border_radii: [(f64, f64); 4],
     pub transform: Option<Transform>,
     pub transform_origin: (Length, Length),
-    pub box_shadow: Option<BoxShadow>,
+    /// The first layer is painted on top.
+    pub box_shadow: Vec<BoxShadow>,
+    pub filter: Vec<FilterFunction>,
     pub object_fit: ObjectFit,
     pub object_position: (Length, Length),
     pub vertical_align: VerticalAlign,
@@ -104,8 +106,10 @@ pub struct ComputedStyle {
     pub mask_image: Option<String>,
     /// Topmost `linear-gradient()` background layer.
     pub background_gradient: Option<LinearGradient>,
-    /// `background-clip: text`.
+    /// `background-clip: text`: the background shows only through the glyphs.
     pub background_clip_text: bool,
+    /// `-webkit-text-fill-color`; `None` is `currentcolor`.
+    pub text_fill_color: Option<Color>,
     pub mask_size: Option<BackgroundSize>,
     pub mask_position: Option<(Length, Length)>,
     pub mask_repeat: Option<(bool, bool)>,
@@ -191,7 +195,8 @@ impl Default for ComputedStyle {
             border_radii: [(0.0, 0.0); 4],
             transform: None,
             transform_origin: (Length::Percent(50.0), Length::Percent(50.0)),
-            box_shadow: None,
+            box_shadow: Vec::new(),
+            filter: Vec::new(),
             object_fit: ObjectFit::Fill,
             object_position: (Length::Percent(50.0), Length::Percent(50.0)),
             vertical_align: VerticalAlign::Baseline,
@@ -199,6 +204,7 @@ impl Default for ComputedStyle {
             mask_image: None,
             background_gradient: None,
             background_clip_text: false,
+            text_fill_color: None,
             mask_size: None,
             mask_position: None,
             mask_repeat: None,
@@ -219,5 +225,12 @@ impl ComputedStyle {
             (self.row_gap + self.row_gap_percent * height.unwrap_or(0.0)).max(0.0),
             (self.column_gap + self.column_gap_percent * width).max(0.0),
         )
+    }
+}
+
+impl ComputedStyle {
+    /// The color glyphs are painted with.
+    pub fn text_paint_color(&self) -> Color {
+        self.text_fill_color.unwrap_or(self.color)
     }
 }

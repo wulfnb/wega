@@ -106,7 +106,7 @@ pub(crate) fn text_style(
             parley::TextWrapMode::Wrap,
         ),
     };
-    let mut color = style.color;
+    let mut color = style.text_paint_color();
     color.a = if style.visible {
         (color.a as f32 * alpha).round() as u8
     } else {

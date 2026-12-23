@@ -5,6 +5,7 @@ pub(crate) fn context(b: &LayoutBox, parent_flex: bool) -> bool {
     b.style.clip_path.is_some()
         || b.style.transform.is_some()
         || b.style.opacity < 1.0
+        || !b.style.filter.is_empty()
         || (b.style.z_index.is_some() && (b.style.position != Position::Static || parent_flex))
         || b.style.position == Position::Fixed
 }
@@ -17,17 +18,7 @@ pub(crate) fn push_contents(b: &LayoutBox, list: &mut DisplayList, s: f64) {
     if clipped(b) {
         list.items.push(DisplayItem::PushClip {
             rect: scaled(b.padding_box(), s),
-            // The padding box's corners: each outer radius less its adjacent borders.
-            border_radius: {
-                let [tl, tr, br, bl] = b.radii();
-                let (t, r, bo, l) = (b.border.top, b.border.right, b.border.bottom, b.border.left);
-                kurbo::RoundedRectRadii::new(
-                    (tl - l.max(t)).max(0.0) * s,
-                    (tr - r.max(t)).max(0.0) * s,
-                    (br - r.max(bo)).max(0.0) * s,
-                    (bl - l.max(bo)).max(0.0) * s,
-                )
-            },
+            border_radius: padding_radii(b, s),
         });
     }
     list.items.push(DisplayItem::PushTransform {
@@ -42,7 +33,13 @@ pub(crate) fn pop_contents(b: &LayoutBox, list: &mut DisplayList) {
     }
 }
 
-pub(crate) fn decorations(b: &LayoutBox, list: &mut DisplayList, s: f64) {
+/// `text_owner` is the block whose lines hold the text of `b` if `b` is an inline box.
+pub(crate) fn decorations(
+    b: &LayoutBox,
+    text_owner: Option<&LayoutBox>,
+    list: &mut DisplayList,
+    s: f64,
+) {
     if b.box_type == BoxType::Text {
         return;
     }
@@ -65,21 +62,10 @@ pub(crate) fn decorations(b: &LayoutBox, list: &mut DisplayList, s: f64) {
         if !b.style.visible {
             continue;
         }
-        if let Some(shadow) = b.style.box_shadow {
-            list.items.push(DisplayItem::BoxShadow {
-                rect: Rect {
-                    x: rect.x - shadow.spread * s,
-                    y: rect.y - shadow.spread * s,
-                    width: (rect.width + 2.0 * shadow.spread * s).max(0.0),
-                    height: (rect.height + 2.0 * shadow.spread * s).max(0.0),
-                },
-                offset_x: shadow.offset_x * s,
-                offset_y: shadow.offset_y * s,
-                blur_radius: shadow.blur_radius * s,
-                color: shadow.color,
-                border_radius: radius,
-                clip_out: rect,
-            });
+        outer_shadows(b, rect, list, s);
+        let clip_text = b.style.background_clip_text;
+        if clip_text {
+            list.items.push(DisplayItem::PushIsolated { rect });
         }
         if b.style.background_color.a > 0 {
             list.items.push(DisplayItem::FillRect {
@@ -104,6 +90,11 @@ pub(crate) fn decorations(b: &LayoutBox, list: &mut DisplayList, s: f64) {
             });
         }
         background(b, list, s);
+        if clip_text {
+            text_mask(b, text_owner, rect, list, s);
+            list.items.push(DisplayItem::PopLayer);
+        }
+        inset_shadows(b, rect, list, s);
         let border = b.style.borders;
         if border.top == border.right && border.top == border.bottom && border.top == border.left {
             if border.top.width > 0.0 {

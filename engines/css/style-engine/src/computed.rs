@@ -35,6 +35,36 @@ pub fn length(value: Length) -> String {
         }
     }
 }
+/// The items joined by `separator`, or `none`.
+fn list<T>(items: &[T], separator: &str, item: impl Fn(&T) -> String) -> String {
+    if items.is_empty() {
+        return "none".into();
+    }
+    items.iter().map(item).collect::<Vec<_>>().join(separator)
+}
+fn filter(function: &FilterFunction, current: Color) -> String {
+    use FilterFunction as F;
+    match function {
+        F::Blur(v) => format!("blur({v}px)"),
+        F::Brightness(v) => format!("brightness({v})"),
+        F::Contrast(v) => format!("contrast({v})"),
+        F::Grayscale(v) => format!("grayscale({v})"),
+        F::HueRotate(v) => format!("hue-rotate({}deg)", v.to_degrees()),
+        F::Invert(v) => format!("invert({v})"),
+        F::Opacity(v) => format!("opacity({v})"),
+        F::Saturate(v) => format!("saturate({v})"),
+        F::Sepia(v) => format!("sepia({v})"),
+        F::DropShadow {
+            offset_x,
+            offset_y,
+            blur,
+            color: shadow,
+        } => format!(
+            "drop-shadow({} {offset_x}px {offset_y}px {blur}px)",
+            color(shadow.unwrap_or(current))
+        ),
+    }
+}
 pub fn scalar(style: &ComputedStyle, property: &str) -> Option<String> {
     Some(match property {
         "content" => match &style.content {
@@ -87,6 +117,19 @@ pub fn scalar(style: &ComputedStyle, property: &str) -> Option<String> {
         .into(),
         "color" => color(style.color),
         "background-color" => color(style.background_color),
+        "-webkit-text-fill-color" => color(style.text_paint_color()),
+        "box-shadow" => list(&style.box_shadow, ", ", |l| {
+            format!(
+                "{} {}px {}px {}px {}px{}",
+                color(l.color.unwrap_or(style.color)),
+                l.offset_x,
+                l.offset_y,
+                l.blur_radius,
+                l.spread,
+                if l.inset { " inset" } else { "" }
+            )
+        }),
+        "filter" => list(&style.filter, " ", |f| filter(f, style.color)),
         "width" => length(style.width),
         "height" => length(style.height),
         "min-width" => length(style.min_width),

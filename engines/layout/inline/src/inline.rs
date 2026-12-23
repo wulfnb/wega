@@ -22,6 +22,28 @@ pub fn layout_inline_formatting_context(
 // FLEXBOX ENGINE
 // ---------------------------------------------------------------------------
 
+/// The part of an inline box on `line`: one rectangle around all of its text there, as high
+/// as the box's own text if the line has any (a larger descendant does not enlarge it).
+fn line_fragment(
+    line: &LineBox,
+    own: Option<NodeKey>,
+    descendants: &std::collections::HashSet<NodeKey>,
+) -> Option<Rect> {
+    let runs = || {
+        line.text_runs
+            .iter()
+            .filter(|r| r.node.is_some_and(|k| descendants.contains(&k)))
+    };
+    let vertical = runs().find(|r| r.node == own).or_else(|| runs().next())?;
+    let left = runs().map(|r| r.rect.x).fold(f64::INFINITY, f64::min);
+    let right = runs().map(|r| r.rect.right()).fold(left, f64::max);
+    Some(Rect {
+        x: left,
+        width: right - left,
+        ..vertical.rect
+    })
+}
+
 pub fn assign_inline_geometry(children: &mut [LayoutBox], lines: &[LineBox], x: f64, y: f64) {
     fn keys(b: &LayoutBox, out: &mut std::collections::HashSet<NodeKey>) {
         if let Some(k) = b.node {
@@ -54,12 +76,11 @@ pub fn assign_inline_geometry(children: &mut [LayoutBox], lines: &[LineBox], x: 
             keys(child, &mut descendants);
             let mut frags: Vec<Rect> = lines
                 .iter()
-                .flat_map(|l| &l.text_runs)
-                .filter(|r| r.node.is_some_and(|k| descendants.contains(&k)))
+                .filter_map(|line| line_fragment(line, child.node, &descendants))
                 .map(|r| Rect {
-                    x: x + r.rect.x,
-                    y: y + r.rect.y,
-                    ..r.rect
+                    x: x + r.x,
+                    y: y + r.y,
+                    ..r
                 })
                 .collect();
             if child.box_type == BoxType::Inline && !frags.is_empty() {

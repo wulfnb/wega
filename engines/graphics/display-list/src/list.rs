@@ -41,6 +41,16 @@ pub enum DisplayItem {
         /// The casting box's border box: outer shadows are never painted
         /// beneath it, even when its background is transparent.
         clip_out: Rect,
+        clip_out_radius: kurbo::RoundedRectRadii,
+    },
+    /// A shadow cast inwards by the edge of `hole` onto `rect`, the padding box.
+    InsetShadow {
+        rect: Rect,
+        border_radius: kurbo::RoundedRectRadii,
+        hole: Rect,
+        hole_radius: kurbo::RoundedRectRadii,
+        blur_radius: f64,
+        color: Color,
     },
     Image {
         rect: Rect,
@@ -72,6 +82,20 @@ pub enum DisplayItem {
         opacity: f32,
     },
     PopOpacity,
+    /// Everything up to the matching `PopLayer` is painted as one image through `filter`.
+    PushFilter {
+        filter: std::sync::Arc<anyrender::filters::Filter>,
+    },
+    /// An isolated image, so that a mask inside it applies to nothing below it.
+    PushIsolated {
+        rect: Rect,
+    },
+    /// Everything up to the matching `PopLayer` is a mask: it keeps the enclosing layer's
+    /// pixels only where it paints.
+    PushMask {
+        rect: Rect,
+    },
+    PopLayer,
     PushTransform {
         transform: Affine,
     },
@@ -118,7 +142,7 @@ impl DisplayList {
         list.items.push(DisplayItem::PushTransform {
             transform: Affine::translate((-scroll.x * scale, -scroll.y * scale)),
         });
-        paint_context(root, &mut list, embedded, scale, scroll);
+        paint_context(root, None, &mut list, embedded, scale, scroll);
         list.items.push(DisplayItem::PopTransform);
         list
     }
@@ -203,6 +227,7 @@ impl DisplayList {
                     color: c,
                     border_radius,
                     clip_out,
+                    clip_out_radius,
                 } => {
                     // Clip to everything outside the border box (even-odd).
                     let reach = blur_radius.max(0.0) * 2.0 + offset_x.abs() + offset_y.abs() + 1.0;
@@ -214,20 +239,73 @@ impl DisplayList {
                     )
                     .to_path(0.1);
                     clip.extend(
-                        kurbo::RoundedRect::from_rect(kr(*clip_out), *border_radius).to_path(0.1),
+                        kurbo::RoundedRect::from_rect(kr(*clip_out), *clip_out_radius).to_path(0.1),
                     );
                     scene.push_clip_layer(peniko::Fill::EvenOdd, current, &clip);
-                    // CSS blur radius is twice the Gaussian standard deviation.
-                    scene.draw_box_shadow(
-                        current * Affine::translate((*offset_x, *offset_y)),
-                        kr(*rect),
-                        color(*c),
-                        // The blurred shadow primitive takes one radius.
-                        largest(*border_radius),
-                        blur_radius.max(0.0) / 2.0,
-                    );
+                    let transform = current * Affine::translate((*offset_x, *offset_y));
+                    if *blur_radius > 0.0 {
+                        // CSS blur radius is twice the Gaussian standard deviation.
+                        scene.draw_box_shadow(
+                            transform,
+                            kr(*rect),
+                            color(*c),
+                            // The blurred shadow primitive takes one radius.
+                            largest(*border_radius),
+                            blur_radius / 2.0,
+                        );
+                    } else {
+                        scene.fill(
+                            peniko::Fill::NonZero,
+                            transform,
+                            color(*c),
+                            None,
+                            &kurbo::RoundedRect::from_rect(kr(*rect), *border_radius),
+                        );
+                    }
                     scene.pop_layer();
                 }
+                DisplayItem::InsetShadow {
+                    rect,
+                    border_radius,
+                    hole,
+                    hole_radius,
+                    blur_radius,
+                    color: c,
+                } => inset_shadow(
+                    scene,
+                    current,
+                    (kr(*rect), *border_radius),
+                    (kr(*hole), *hole_radius),
+                    *blur_radius,
+                    color(*c),
+                ),
+                DisplayItem::PushFilter { filter } => scene.push_layer(
+                    peniko::Fill::NonZero,
+                    peniko::Mix::Normal,
+                    1.0,
+                    current,
+                    &UNBOUNDED,
+                    Some(filter.clone()),
+                    None,
+                ),
+                DisplayItem::PushIsolated { rect } => scene.push_layer(
+                    peniko::Fill::NonZero,
+                    peniko::Mix::Normal,
+                    1.0,
+                    current,
+                    &kr(*rect),
+                    None,
+                    None,
+                ),
+                DisplayItem::PushMask { rect } => scene.push_layer(
+                    peniko::Fill::NonZero,
+                    peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestIn),
+                    1.0,
+                    current,
+                    &kr(*rect),
+                    None,
+                    None,
+                ),
                 DisplayItem::Image { rect, image } => {
                     let brush = peniko::ImageBrush::new(image.clone());
                     scene.draw_image(
@@ -261,13 +339,15 @@ impl DisplayList {
                     current,
                     &kurbo::RoundedRect::from_rect(kr(*rect), *border_radius),
                 ),
-                DisplayItem::PopClip | DisplayItem::PopOpacity => scene.pop_layer(),
+                DisplayItem::PopClip | DisplayItem::PopOpacity | DisplayItem::PopLayer => {
+                    scene.pop_layer()
+                }
                 DisplayItem::PushOpacity { opacity } => scene.push_layer(
                     peniko::Fill::NonZero,
                     peniko::Mix::Normal,
                     *opacity,
                     Affine::IDENTITY,
-                    &kurbo::Rect::new(-1e9, -1e9, 1e9, 1e9),
+                    &UNBOUNDED,
                     None,
                     None,
                 ),
