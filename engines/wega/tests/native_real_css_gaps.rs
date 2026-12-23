@@ -22,7 +22,7 @@ fn rect(d: &NativeDocument<WegaDocument>, id: &str) -> wega_dom::layout::Rect {
 }
 fn style(d: &NativeDocument<WegaDocument>, id: &str) -> ComputedStyle {
     let key = d.doc.borrow().element_by_id(id).unwrap();
-    d.find_box(key).unwrap().style.clone()
+    (*d.find_box(key).unwrap().style).clone()
 }
 fn rgba(c: Color) -> (u8, u8, u8, u8) {
     (c.r, c.g, c.b, c.a)

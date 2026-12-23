@@ -1,4 +1,5 @@
 //! Wega-owned flat document storage. No layout, VM, network, or alternate tree.
+use crate::changes::{Change, ChangeKind, ChangeLog};
 use crate::{
     DocumentMutation, DocumentView, ElementName, MutationClock, MutationEpoch, MutationError,
     Mutator, NewAttribute, NodeKey, NodeKind, NodeView,
@@ -61,6 +62,7 @@ pub struct Document {
     url: Url,
     epoch: u64,
     dirty: Invalidations,
+    log: ChangeLog,
 }
 impl Document {
     pub fn new(url: Url) -> Self {
@@ -71,6 +73,7 @@ impl Document {
             url,
             epoch: 0,
             dirty: Invalidations::default(),
+            log: ChangeLog::default(),
         }
     }
     /// Update the committed document URL (history policy is enforced by the host).
@@ -106,9 +109,14 @@ impl Document {
     fn get(&self, key: NodeKey) -> Result<&Node, MutationError> {
         self.nodes.get(&key).ok_or(MutationError::Stale(key))
     }
-    fn changed(&mut self, key: NodeKey, structure: bool) {
+    /// The changes since the document had this `epoch`, or `None` if it was too long ago.
+    pub fn changes_since(&self, epoch: u64) -> Option<impl Iterator<Item = &Change>> {
+        self.log.since(epoch)
+    }
+    fn changed(&mut self, key: NodeKey, kind: ChangeKind) {
         self.epoch = self.epoch.wrapping_add(1);
-        self.dirty.structure |= structure;
+        self.dirty.structure |= kind == ChangeKind::Children;
+        self.log.push(self.epoch, Change { key, kind });
         self.dirty.style = true;
         self.dirty.layout = true;
         if self.nodes.contains_key(&key) {
@@ -166,6 +174,9 @@ impl Document {
                 .children
                 .retain(|k| *k != key);
             self.dirty.nodes.insert(parent);
+            // The epoch moves on when the whole operation is done.
+            let kind = ChangeKind::Children;
+            self.log.push(self.epoch + 1, Change { key: parent, kind });
         }
     }
     // Inputs already validated. Repeated children move to their last position.
@@ -361,7 +372,7 @@ impl Mutator for DocumentMutator<'_> {
         let old = self.0.get(parent)?.children.clone();
         self.0.insert(parent, None, children);
         if self.0.get(parent)?.children != old {
-            self.0.changed(parent, true);
+            self.0.changed(parent, ChangeKind::Children);
         }
         Ok(())
     }
@@ -382,7 +393,7 @@ impl Mutator for DocumentMutator<'_> {
         let old = self.0.get(parent)?.children.clone();
         self.0.insert(parent, Some(anchor), children);
         if self.0.get(parent)?.children != old {
-            self.0.changed(parent, true);
+            self.0.changed(parent, ChangeKind::Children);
         }
         Ok(())
     }
@@ -402,14 +413,14 @@ impl Mutator for DocumentMutator<'_> {
         }
         self.0.insert(parent, None, children);
         if self.0.get(parent)?.children != old {
-            self.0.changed(parent, true);
+            self.0.changed(parent, ChangeKind::Children);
         }
         Ok(())
     }
     fn remove(&mut self, key: NodeKey) -> Result<(), MutationError> {
         if self.0.get(key)?.parent.is_some() {
             self.0.detach(key);
-            self.0.changed(key, true);
+            self.0.changed(key, ChangeKind::Children);
         }
         Ok(())
     }
@@ -430,7 +441,7 @@ impl Mutator for DocumentMutator<'_> {
                 self.0.dirty.nodes.remove(&k);
             }
         }
-        self.0.changed(key, true);
+        self.0.changed(key, ChangeKind::Children);
         Ok(())
     }
     fn reparent_children(&mut self, from: NodeKey, to: NodeKey) -> Result<(), MutationError> {
@@ -484,7 +495,7 @@ impl Mutator for DocumentMutator<'_> {
         };
         if current != text {
             *current = text.into();
-            self.0.changed(key, false);
+            self.0.changed(key, ChangeKind::Text);
         }
         Ok(())
     }
@@ -499,7 +510,7 @@ impl Mutator for DocumentMutator<'_> {
         };
         if !text.is_empty() {
             current.push_str(text);
-            self.0.changed(key, false);
+            self.0.changed(key, ChangeKind::Text);
         }
         Ok(())
     }
@@ -509,7 +520,7 @@ impl Mutator for DocumentMutator<'_> {
         };
         if current != text {
             self.0.nodes.get_mut(&key).unwrap().data = Data::Comment(text.into());
-            self.0.changed(key, false);
+            self.0.changed(key, ChangeKind::Text);
         }
         Ok(())
     }
@@ -523,22 +534,25 @@ impl Mutator for DocumentMutator<'_> {
         let Data::Element(_, attrs) = &mut self.0.nodes.get_mut(&key).unwrap().data else {
             unreachable!()
         };
-        if let Some(a) = attrs
+        let change = if let Some(a) = attrs
             .iter_mut()
             .find(|a| a.name.ns == name.ns && a.name.local == name.local)
         {
             if a.value == value && a.name == name {
                 return Ok(());
             }
+            let old = std::mem::replace(&mut a.value, value.into());
             a.name = name;
-            a.value = value.into();
+            ChangeKind::attribute(&a.name, Some(old))
         } else {
+            let change = ChangeKind::attribute(&name, None);
             attrs.push(NewAttribute {
                 name,
                 value: value.into(),
             });
-        }
-        self.0.changed(key, false);
+            change
+        };
+        self.0.changed(key, change);
         Ok(())
     }
     fn clear_attribute(&mut self, key: NodeKey, name: QualName) -> Result<(), MutationError> {
@@ -546,10 +560,11 @@ impl Mutator for DocumentMutator<'_> {
         let Data::Element(_, attrs) = &mut self.0.nodes.get_mut(&key).unwrap().data else {
             unreachable!()
         };
-        let old = attrs.len();
-        attrs.retain(|a| a.name.ns != name.ns || a.name.local != name.local);
-        if old != attrs.len() {
-            self.0.changed(key, false);
+        let same = |a: &NewAttribute| a.name.ns == name.ns && a.name.local == name.local;
+        if let Some(at) = attrs.iter().position(same) {
+            let old = attrs.remove(at);
+            let change = ChangeKind::attribute(&old.name, Some(old.value.to_string()));
+            self.0.changed(key, change);
         }
         Ok(())
     }
@@ -573,7 +588,7 @@ impl Mutator for DocumentMutator<'_> {
             }
         }
         if changed {
-            self.0.changed(key, false);
+            self.0.changed(key, ChangeKind::Attributes);
         }
         Ok(())
     }

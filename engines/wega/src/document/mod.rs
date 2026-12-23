@@ -430,6 +430,15 @@ impl NativeResources for WegaDocument {
     fn native_generations(&self) -> (u64, u64) {
         (self.stylesheet_generation, self.resource_generation)
     }
+    fn native_epochs(&self) -> (u64, u64) {
+        (self.tree.mutation_epoch().as_u64(), self.external_epoch)
+    }
+    fn invalidate_styles(&self, epoch: u64, cache: &mut wega_layout::StyleCache) {
+        match self.tree.changes_since(epoch) {
+            Some(changes) => cache.document_changed(&self.tree, changes),
+            None => cache.clear(),
+        }
+    }
     fn native_fonts(&self) -> Arc<Mutex<parley::FontContext>> {
         self.fonts.clone()
     }

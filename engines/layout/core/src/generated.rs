@@ -27,35 +27,34 @@ impl<'a, D: DocumentView> GeneratedContent<'a, D> {
         }
     }
 
-    /// The boxes for the generated box `key`, whose element has the style `element`: none, one,
-    /// or its bare text for `display: contents`. Call in document order.
-    pub(crate) fn boxes(
-        &mut self,
+    /// The style of the generated box `key`, whose element has the style `element`, or `None` if
+    /// there is no such box.
+    pub(crate) fn style(
+        &self,
         key: NodeKey,
         element: &ComputedStyle,
         ancestors: &AncestorFilter,
-    ) -> Vec<LayoutBox> {
+    ) -> Option<ComputedStyle> {
         let context = StyleContext {
             ancestors: Some(ancestors),
             ..self.context
         };
         let originating = key.originating();
-        let Some(pseudo) = key.pseudo_element() else {
-            return Vec::new();
-        };
-        let Some(node) = self.doc.node(originating) else {
-            return Vec::new();
-        };
+        let pseudo = key.pseudo_element()?;
+        let node = self.doc.node(originating)?;
         if node.kind() != NodeKind::Element {
-            return Vec::new();
+            return None;
         }
         let tag = node.element_name().map(|n| n.local).unwrap_or_default();
         if replaced(tag) || !(self.authored || tag.eq_ignore_ascii_case("q")) {
-            return Vec::new();
+            return None;
         }
-        let Some(style) = generated_style(self.doc, originating, pseudo, element, &context) else {
-            return Vec::new();
-        };
+        generated_style(self.doc, originating, pseudo, element, &context)
+    }
+
+    /// The boxes for the generated box `key` with this `style`: one, or its bare text for
+    /// `display: contents`. Call in document order.
+    pub(crate) fn boxes(&mut self, key: NodeKey, style: SharedStyle) -> Vec<LayoutBox> {
         let text = self.text(&style);
         generated_boxes(key, style, text)
     }
@@ -96,7 +95,7 @@ fn replaced(tag: &str) -> bool {
     .any(|t| tag.eq_ignore_ascii_case(t))
 }
 
-fn generated_boxes(key: NodeKey, style: ComputedStyle, text: String) -> Vec<LayoutBox> {
+fn generated_boxes(key: NodeKey, style: SharedStyle, text: String) -> Vec<LayoutBox> {
     let Some(mut box_type) = display_box_type(style.display) else {
         return Vec::new();
     };
@@ -113,7 +112,9 @@ fn generated_boxes(key: NodeKey, style: ComputedStyle, text: String) -> Vec<Layo
     let mut children = Vec::new();
     if !text.is_empty() && !(needs_item && blank) {
         let mut text_style = style.clone();
-        text_style.position = Position::Static;
+        if style.position != Position::Static {
+            text_style.position = Position::Static;
+        }
         let mut content = LayoutBox::new(Some(key), BoxType::Text, text_style);
         content.text_content = Some(text);
         children.push(content);

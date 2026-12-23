@@ -30,7 +30,9 @@ fn to_box_set(b: BoxModel) -> BoxSet {
 /// Native Engine Backend: Backend selector, NativeDocument, and Wega DOM integration.
 use super::css::{Content, MediaContext, StyleSheet, resolve_computed_style, resolve_pseudo_style};
 use super::display_list::DisplayList;
-use super::layout::{LayoutBox, LayoutContext, build_box_tree, perform_layout};
+use super::layout::{
+    LayoutBox, LayoutContext, StyleCache, perform_layout, rebuild_box_tree, resolve_used_values,
+};
 use crate::document::WegaDocument;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -86,6 +88,9 @@ pub struct NativeDocument<D: NativeResources = WegaDocument> {
     seen_resources: u64,
     seen_state: u64,
     seen_viewport: Option<(u32, u32, u32, u32, bool)>,
+    /// The styles of the last flush, and the epochs they belong to.
+    styles: StyleCache,
+    styled_epochs: (u64, u64),
     pub layout_generation: u64,
     pub timings: NativeTimings,
     pub font_source: Option<std::sync::Arc<Vec<Vec<u8>>>>,
@@ -161,6 +166,8 @@ impl<D: NativeResources> NativeDocument<D> {
             seen_resources: 0,
             seen_state: 0,
             seen_viewport: None,
+            styles: StyleCache::default(),
+            styled_epochs: (0, 0),
             layout_generation: 0,
             timings: NativeTimings::default(),
             font_source,
@@ -173,7 +180,9 @@ impl<D: NativeResources> NativeDocument<D> {
         }
     }
 
+    /// Style and lay out the whole document again at the next flush.
     pub fn invalidate(&mut self) {
+        self.styles.clear();
         self.layout_dirty = true;
     }
 
@@ -214,6 +223,33 @@ impl<D: NativeResources> NativeDocument<D> {
                     .allows_inline("style-src-elem", nonce, css)
             })
         });
+        self.styles
+            .set_sheets(&self.author_sheets.iter().collect::<Vec<_>>());
+    }
+
+    /// Mark the styles that anything since the last flush can have changed.
+    fn invalidate_styles(&mut self) {
+        let d = self.doc.borrow();
+        let epochs = d.native_epochs();
+        if self.seen_viewport != Some(self.viewport_key()) {
+            self.styles.clear();
+        }
+        let focus = wega_dom::input::FocusState::focused(&*d);
+        if self.seen_state != d.native_state_generation() || self.seen_focus != focus {
+            self.styles.states_changed();
+        }
+        if self.styled_epochs.1 != epochs.1 {
+            self.styles.controls_changed();
+        }
+        if self.styled_epochs.0 != epochs.0 {
+            d.invalidate_styles(self.styled_epochs.0, &mut self.styles);
+        }
+        self.styled_epochs = epochs;
+    }
+
+    /// How many elements the last flush styled; the others kept their style.
+    pub fn styled_elements(&self) -> usize {
+        self.styles.styled
     }
 
     fn viewport_key(&self) -> (u32, u32, u32, u32, bool) {
@@ -271,24 +307,32 @@ impl<D: NativeResources> NativeDocument<D> {
         self.sync_author_stylesheets();
         self.timings.stylesheet_parse_ms = start.elapsed().as_secs_f64() * 1000.0;
         let style_start = std::time::Instant::now();
+        self.invalidate_styles();
         let mut d = self.doc.borrow_mut();
         let root_key = d.root();
         let sheets_ref: Vec<&StyleSheet> = self.author_sheets.iter().collect();
 
         let media_ctx = self.media_context();
-        if let Some(mut box_tree) =
-            build_box_tree(&*d, root_key, None, &sheets_ref, Some(&media_ctx))
-        {
+        let scale = f64::from(self.viewport.scale * self.viewport.zoom);
+        let width = f64::from(self.viewport.width_px) / scale;
+        let height = f64::from(self.viewport.height_px) / scale;
+        if let Some(mut box_tree) = rebuild_box_tree(
+            &*d,
+            root_key,
+            None,
+            &sheets_ref,
+            Some(&media_ctx),
+            &mut self.styles,
+            &|style| resolve_used_values(style, width, height),
+        ) {
             d.native_images(&mut box_tree);
             d.sync_controls(&mut box_tree);
             self.timings.style_and_box_tree_ms = style_start.elapsed().as_secs_f64() * 1000.0;
             let layout_start = std::time::Instant::now();
             let shaping_start = super::text::shaping_nanos();
             let ctx = LayoutContext {
-                viewport_width: self.viewport.width_px as f64
-                    / (self.viewport.scale * self.viewport.zoom) as f64,
-                viewport_height: self.viewport.height_px as f64
-                    / (self.viewport.scale * self.viewport.zoom) as f64,
+                viewport_width: width,
+                viewport_height: height,
                 font_size_root: box_tree
                     .children
                     .iter()
@@ -605,7 +649,7 @@ impl<D: NativeResources> NativeDocument<D> {
         }
         let sheets_ref: Vec<&StyleSheet> = self.author_sheets.iter().collect();
         let computed = if let Some(b) = self.find_box(key) {
-            b.style.clone()
+            (*b.style).clone()
         } else {
             let mut ancestors = Vec::new();
             let mut at = Some(element);

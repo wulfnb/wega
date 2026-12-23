@@ -23,6 +23,8 @@ mod geometry;
 mod indefinite;
 mod ratio;
 pub mod resources;
+mod shared_style;
+mod style_cache;
 mod table_grid;
 
 use anonymous::*;
@@ -35,4 +37,7 @@ use generated::*;
 pub use geometry::*;
 pub use indefinite::*;
 pub use ratio::*;
+pub use shared_style::SharedStyle;
+pub use style_cache::StyleCache;
+use style_cache::Styles;
 pub use table_grid::*;

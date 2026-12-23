@@ -8,6 +8,7 @@ publish = false
 description = "Layout box tree, box model, layout context and the formatting-context dispatch hook"
 
 [dependencies]
+wega-css-invalidation = { path = "../../css/invalidation" }
 wega-css-parser = { path = "../../css/parser" }
 wega-image = { path = "../../graphics/image" }
 anyrender = "=0.14.0"

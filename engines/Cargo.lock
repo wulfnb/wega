@@ -6886,6 +6886,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wega-css-invalidation"
+version = "0.1.0"
+dependencies = [
+ "wega-css-selectors",
+]
+
+[[package]]
 name = "wega-css-layout-values"
 version = "0.1.0"
 dependencies = [
@@ -7112,6 +7119,7 @@ dependencies = [
  "kurbo",
  "parley",
  "peniko",
+ "wega-css-invalidation",
  "wega-css-parser",
  "wega-css-values",
  "wega-dom",

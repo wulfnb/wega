@@ -75,7 +75,7 @@ center > table, center > :not(table, tbody, tr, td) > table, :not(td, th, tr, ta
 // ---------------------------------------------------------------------------
 
 /// The user-agent stylesheet, parsed once.
-pub(crate) fn user_agent() -> &'static StyleSheet {
+pub fn user_agent() -> &'static StyleSheet {
     static SHEET: std::sync::OnceLock<StyleSheet> = std::sync::OnceLock::new();
     SHEET.get_or_init(default_user_agent_stylesheet)
 }

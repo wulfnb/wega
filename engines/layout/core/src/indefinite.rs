@@ -24,30 +24,27 @@ pub fn with_indefinite_contents(c: &mut LayoutBox, layout: impl FnOnce(&mut Layo
 pub fn with_indefinite_heights(c: &mut LayoutBox, layout: impl FnOnce(&mut LayoutBox)) {
     let own = hide(c);
     with_indefinite_contents(c, layout);
-    restore(c, own);
-}
-
-fn heights(c: &mut LayoutBox) -> [&mut Length; 3] {
-    let s = &mut c.style;
-    [&mut s.height, &mut s.min_height, &mut s.max_height]
+    set(c, own);
 }
 
 fn hide(c: &mut LayoutBox) -> Heights {
+    let old = [c.style.height, c.style.min_height, c.style.max_height];
     let instead = [Length::Auto, Length::Px(0.0), Length::Auto];
-    let mut index = 0;
-    heights(c).map(|l| {
-        let old = *l;
-        if has_percent(old) {
-            *l = instead[index];
+    let mut new = old;
+    for (new, instead) in new.iter_mut().zip(instead) {
+        if has_percent(*new) {
+            *new = instead;
         }
-        index += 1;
-        old
-    })
+    }
+    set(c, new);
+    old
 }
 
-fn restore(c: &mut LayoutBox, old: Heights) {
-    for (l, old) in heights(c).into_iter().zip(old) {
-        *l = old;
+/// The style stays shared if these are its heights.
+fn set(c: &mut LayoutBox, heights: Heights) {
+    if [c.style.height, c.style.min_height, c.style.max_height] != heights {
+        let s = &mut c.style;
+        [s.height, s.min_height, s.max_height] = heights;
     }
 }
 
@@ -81,7 +78,7 @@ fn restore_contents(c: &mut LayoutBox, hidden: &mut impl Iterator<Item = Hidden>
         let old = hidden.next();
         restore_contents(child, hidden);
         if let Some((old, indefinite)) = old {
-            restore(child, old);
+            set(child, old);
             child.cache.indefinite = indefinite;
         }
     }

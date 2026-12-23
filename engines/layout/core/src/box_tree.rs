@@ -9,17 +9,42 @@ pub fn build_box_tree<D: DocumentView>(
     author_sheets: &[&StyleSheet],
     media_ctx: Option<&MediaContext>,
 ) -> Option<LayoutBox> {
+    let mut cache = StyleCache::default();
+    rebuild_box_tree(
+        doc,
+        node_key,
+        parent_style,
+        author_sheets,
+        media_ctx,
+        &mut cache,
+        &|_| {},
+    )
+}
+
+/// [`build_box_tree`] with the styles in `cache` that are not stale, which then holds those of
+/// the new tree. `finish` prepares each new style for layout.
+pub fn rebuild_box_tree<D: DocumentView>(
+    doc: &D,
+    node_key: NodeKey,
+    parent_style: Option<&ComputedStyle>,
+    author_sheets: &[&StyleSheet],
+    media_ctx: Option<&MediaContext>,
+    cache: &mut StyleCache,
+    finish: &dyn Fn(&mut SharedStyle),
+) -> Option<LayoutBox> {
     let mut pending = vec![(node_key, 0usize)];
     let mut node_count = 0usize;
     let mut text_bytes = 0usize;
     while let Some((key, depth)) = pending.pop() {
         node_count += 1;
         if depth > MAX_NATIVE_LAYOUT_DEPTH || node_count > 30_000 || text_bytes > 4 * 1024 * 1024 {
+            cache.clear();
             return None;
         }
         if let Some(n) = doc.node(key) {
             text_bytes = text_bytes.saturating_add(n.text().map(str::len).unwrap_or(0));
             if text_bytes > 4 * 1024 * 1024 {
+                cache.clear();
                 return None;
             }
             pending.extend(n.children().map(|k| (k, depth + 1)));
@@ -34,58 +59,74 @@ pub fn build_box_tree<D: DocumentView>(
         ancestors: None,
     };
     let filter = Rc::new(ancestors_of(doc, node_key));
-    let mut work = vec![(node_key, parent_style.cloned().map(Rc::new), filter, false)];
+    let mut styles = Styles::new(cache, finish);
+    let mut work = vec![(
+        node_key,
+        parent_style.cloned().map(SharedStyle::from),
+        filter,
+        false,
+        false,
+    )];
     let mut built = std::collections::HashMap::new();
     let mut generated = GeneratedContent::new(doc, context);
-    while let Some((key, parent, filter, exit)) = work.pop() {
+    // `new` is whether the parent, or on exit the node itself, was styled anew.
+    while let Some((key, parent, filter, new, exit)) = work.pop() {
         let Some(node) = doc.node(key) else {
             continue;
         };
         if !exit {
-            let style = match node.kind() {
-                NodeKind::Element => Rc::new(resolve_element_style(
-                    doc,
-                    key,
-                    parent.as_deref(),
-                    &StyleContext {
+            let (style, new) = match node.kind() {
+                NodeKind::Element => styles.element(key, node.parent(), new, || {
+                    let context = StyleContext {
                         ancestors: Some(&filter),
                         ..context
-                    },
-                )),
-                NodeKind::Document => Rc::new(ComputedStyle {
-                    display: Display::Block,
-                    ..Default::default()
+                    };
+                    resolve_element_style(doc, key, parent.as_deref(), &context)
                 }),
-                NodeKind::Text => parent.unwrap_or_else(|| Rc::new(ComputedStyle::default())),
+                NodeKind::Document => {
+                    let style = ComputedStyle {
+                        display: Display::Block,
+                        ..Default::default()
+                    };
+                    (style.into(), styles.is_stale(key))
+                }
+                NodeKind::Text => (parent.unwrap_or_default(), new),
                 _ => continue,
             };
             if style.display == Display::None {
                 continue;
             }
             // Boxes are styled in document order: `::before` on entry, `::after` on exit.
-            let before = generated.boxes(key.before(), &style, &filter);
-            if !before.is_empty() {
-                built.insert(key.before(), before);
+            let before = styles.generated(key.before(), new, || {
+                generated.style(key.before(), &style, &filter)
+            });
+            if let Some(before) = before {
+                let boxes = generated.boxes(key.before(), before);
+                built.insert(key.before(), boxes);
             }
-            work.push((key, Some(style.clone()), filter.clone(), true));
+            work.push((key, Some(style.clone()), filter.clone(), new, true));
             if !node.element_name().is_some_and(|n| n.local == "svg") {
                 let filter = Rc::new(filter_for_children(*filter, &node));
                 work.extend(
                     node.children()
                         .rev()
-                        .map(|child| (child, Some(style.clone()), filter.clone(), false)),
+                        .map(|child| (child, Some(style.clone()), filter.clone(), new, false)),
                 );
             }
         } else {
             let style = parent.unwrap();
-            let after = generated.boxes(key.after(), &style, &filter);
+            let after = styles
+                .generated(key.after(), new, || {
+                    generated.style(key.after(), &style, &filter)
+                })
+                .map(|after| generated.boxes(key.after(), after))
+                .unwrap_or_default();
             let children: Vec<LayoutBox> = std::iter::once(key.before())
                 .chain(node.children())
                 .filter_map(|child| built.remove(&child))
                 .flatten()
                 .chain(after)
                 .collect();
-            let style = Rc::try_unwrap(style).unwrap_or_else(|s| (*s).clone());
             if style.display == Display::Contents
                 && node.kind() == NodeKind::Element
                 && key != node_key
@@ -137,7 +178,7 @@ pub(crate) fn display_box_type(display: Display) -> Option<BoxType> {
 pub fn build_box_node<D: DocumentView>(
     doc: &D,
     node_key: NodeKey,
-    style: ComputedStyle,
+    style: SharedStyle,
     mut raw_children: Vec<LayoutBox>,
 ) -> Option<Box<LayoutBox>> {
     let node = doc.node(node_key)?;
@@ -377,7 +418,10 @@ pub fn build_box_node<D: DocumentView>(
                 return None;
             }
             let mut style = style;
-            style.position = Position::Static;
+            // The style of the parent is shared unless there is something to change.
+            if style.position != Position::Static {
+                style.position = Position::Static;
+            }
             let mut text_box = LayoutBox::new(Some(node_key), BoxType::Text, style);
             text_box.text_content = Some(text.to_string());
             Some(Box::new(text_box))

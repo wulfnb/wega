@@ -34,7 +34,7 @@ candidates when that pseudo-element is styled.
 ancestors. The map drops candidates whose selector names an ancestor part that the filter does
 not hold. The box tree builder passes the filter down with the parent's style.
 
-Not yet: style sharing, invalidation. See
+Not yet: style sharing between elements. See
 [`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).
 
 Dependencies: `wega-css-selectors`.

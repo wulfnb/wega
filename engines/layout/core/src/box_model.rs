@@ -52,7 +52,7 @@ pub struct FormState {
 pub struct LayoutBox {
     pub node: Option<NodeKey>,
     pub box_type: BoxType,
-    pub style: ComputedStyle,
+    pub style: SharedStyle,
     pub border_box: Rect,
     pub padding: Insets,
     pub border: Insets,
@@ -131,11 +131,11 @@ impl LayoutBox {
             })
             .or_else(|| self.bitmap.map(|(w, h)| (f64::from(w), f64::from(h))))
     }
-    pub fn new(node: Option<NodeKey>, box_type: BoxType, style: ComputedStyle) -> Self {
+    pub fn new(node: Option<NodeKey>, box_type: BoxType, style: impl Into<SharedStyle>) -> Self {
         Self {
             node,
             box_type,
-            style,
+            style: style.into(),
             border_box: Rect::default(),
             padding: Insets::default(),
             border: Insets::default(),

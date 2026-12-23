@@ -1,6 +1,6 @@
 # css/invalidation
 
-**Status: PLANNED — NOT IMPLEMENTED**
+**Status: PARTIAL** — crate `wega-css-invalidation`
 
 ## Purpose
 
@@ -13,7 +13,7 @@ Style invalidation from DOM and stylesheet changes.
 
 ## Expected dependencies
 
-`std` only for now (`foundation/*` deferred). Independent contract: no dependency on `dom/*` or `layout/*`; element access goes through an abstract view that an adapter implements. Within this group: `css/selectors`, `css/style-engine`.
+`css/selectors`. No dependency on `dom/*` or `layout/*`: `layout/core` (`style_cache`) applies the answers to the document.
 
 ## Dependencies to avoid
 
@@ -21,4 +21,13 @@ Style invalidation from DOM and stylesheet changes.
 
 ## Current status
 
-PLANNED — NOT IMPLEMENTED. This directory is a placeholder created in migration Phase 1. It contains no code, no `Cargo.toml`, and is not part of any Cargo workspace. See `docs/architecture/module-map.md`.
+`Dependencies` collects the ids, classes, attributes and pseudo-classes that the selectors of
+all style sheets look at. For a changed attribute, child list or text it returns a `Scope`:
+nothing, the element, the contents of its parent, or the document, always with all descendants.
+The scope may be too large, never too small; `wega/tests/native_restyle.rs` compares random
+changes with pages styled from scratch, one kind of selector at a time.
+
+Not yet: finer scopes than the parent's contents, single elements for `:hover` and `:focus`
+(they restyle the document if a sheet uses them), changes of style sheets (they restyle the
+document). See
+[`css-engine-modularization-plan.md`](../../../docs/architecture/css-engine-modularization-plan.md).

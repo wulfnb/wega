@@ -11,7 +11,9 @@ use wega_layout_core::LayoutContext as CoreContext;
 pub use wega_layout_core::*;
 pub use wega_layout_text as text;
 
+mod used;
 mod viewport;
+pub use used::resolve_used_values;
 
 /// The viewport and root font size layout runs against.
 pub struct LayoutContext {

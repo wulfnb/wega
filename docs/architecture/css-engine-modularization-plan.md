@@ -663,10 +663,27 @@ Progress (2026-12-23):
   microseconds are 0.2–0.4 µs (5–10 %) slower: `CSS.supports`/`matchMedia`, and
   `getComputedStyle` after an unchanged inline write. `native_benchmark` cannot run
   headless on this machine, before or after: it paints no glyphs.
+- **Done: partial restyles** (`css/invalidation`, `layout/core` `style_cache`,
+  `dom/core` `changes`).
+  - The DOM keeps a bounded log of changes. The dependencies of all selectors say which
+    elements a change can affect; all others keep their style from the last flush.
+  - Boxes share the style of their element and copy it only when layout changes something in
+    it. Viewport units and font metrics are resolved once, when an element is styled.
+  - Medians for one changed attribute, same setup as above. A full flush takes 2–12 % less
+    style time than before, except on Google, where it is the same within 2 %.
+
+    | Page | Style before → after |
+    |---|---|
+    | Hacker News | 4.0 → 0.8 ms |
+    | Google | 2.5 → 0.4 ms |
+    | Wikipedia | 79 → 6.7 ms |
+    | Edudia | 7.2 → 0.7 ms |
+
 - **Not done:**
   - style sharing between siblings with the same id, classes and attributes
-  - restyle invalidation; every mutation still restyles and lays out the whole document, so
-    one changed attribute costs as much as a full flush
+  - partial layout: every change still lays out the whole document
+  - finer restyles for `:hover` and `:focus`, and for images that arrive; both still restyle
+    the whole document (for the first, if a style sheet uses such a selector)
   - min-content and max-content widths from one shaping; text is still shaped for each
 
 ## Decisions

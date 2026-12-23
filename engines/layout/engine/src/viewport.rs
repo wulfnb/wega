@@ -5,70 +5,7 @@ use crate::*;
 /// then lay out `root` in the initial containing block.
 pub(crate) fn layout_root(root: &mut LayoutBox, ctx: &CoreContext) {
     fn units(b: &mut LayoutBox, ctx: &CoreContext) {
-        let cv = |l: &mut Length| {
-            *l = match *l {
-                Length::Vw(v) => Length::Px(v * ctx.viewport_width / 100.0),
-                Length::Vh(v) => Length::Px(v * ctx.viewport_height / 100.0),
-                Length::Px(v) => Length::Px(v.clamp(-16_777_216.0, 16_777_216.0)),
-                l => l,
-            };
-        };
-        let s = &mut b.style;
-        s.font_scale = wega_layout_text::font_scale(s);
-        if s.line_height_normal {
-            s.line_height = wega_layout_text::normal_line_height(s);
-        }
-        for l in [
-            &mut s.width,
-            &mut s.height,
-            &mut s.min_width,
-            &mut s.max_width,
-            &mut s.min_height,
-            &mut s.max_height,
-            &mut s.top,
-            &mut s.left,
-            &mut s.right,
-            &mut s.bottom,
-            &mut s.flex_basis,
-            &mut s.transform_origin.0,
-            &mut s.transform_origin.1,
-        ] {
-            cv(l);
-        }
-        for r in [&mut s.margin, &mut s.padding] {
-            for l in [&mut r.top, &mut r.right, &mut r.bottom, &mut r.left] {
-                cv(l);
-            }
-        }
-        fn track(t: &mut GridTrack, ctx: &CoreContext) {
-            match t {
-                GridTrack::Length(l) | GridTrack::FitContent(l) => {
-                    *l = match *l {
-                        Length::Vw(v) => Length::Px(v * ctx.viewport_width / 100.0),
-                        Length::Vh(v) => Length::Px(v * ctx.viewport_height / 100.0),
-                        Length::Px(v) => Length::Px(v.clamp(-16_777_216.0, 16_777_216.0)),
-                        l => l,
-                    }
-                }
-                GridTrack::MinMax(min, max) => {
-                    track(min, ctx);
-                    track(max, ctx);
-                }
-                GridTrack::AutoRepeat { tracks, .. } => {
-                    tracks.iter_mut().for_each(|t| track(t, ctx));
-                }
-                _ => {}
-            }
-        }
-        for t in s
-            .grid_template_columns
-            .iter_mut()
-            .chain(&mut s.grid_template_rows)
-            .chain(&mut s.grid_auto_columns)
-            .chain(&mut s.grid_auto_rows)
-        {
-            track(t, ctx);
-        }
+        resolve_used_values(&mut b.style, ctx.viewport_width, ctx.viewport_height);
         for c in &mut b.children {
             units(c, ctx);
         }
@@ -106,15 +43,22 @@ pub(crate) fn indefinite_percent_heights(b: &mut LayoutBox, definite: bool, ctx:
     let (item_align, column) = (b.style.align_items, is_column(b));
     for c in &mut b.children {
         let absolute = matches!(c.style.position, Position::Absolute | Position::Fixed);
-        let s = &mut c.style;
-        if c.is_root {
+        let s = &c.style;
+        let percent = [s.height, s.min_height, s.max_height]
+            .into_iter()
+            .any(has_percent);
+        if !percent {
+            // Nothing to change, so the style stays shared.
+        } else if c.is_root {
             // The html element (a child of the document box).
+            let s = &mut *c.style;
             for l in [&mut s.height, &mut s.min_height, &mut s.max_height] {
                 if let Length::Percent(p) = *l {
                     *l = Length::Px(p * ctx.viewport_height / 100.0);
                 }
             }
         } else if !definite && !absolute {
+            let s = &mut c.style;
             if has_percent(s.height) {
                 s.height = Length::Auto;
             }
