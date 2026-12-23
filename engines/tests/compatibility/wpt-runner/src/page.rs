@@ -23,14 +23,15 @@ pub fn load(engine: &Engine, url: &Url, deadline: Instant) -> Result<View, Strin
 /// `requestAnimationFrame` callbacks and resource wake-ups make progress.
 pub fn pump(view: &mut View) -> Result<(), String> {
     view.poll();
-    if view.paint_pending() {
+    if view.needs_paint() {
         view.paint(WIDTH, HEIGHT, 1.0, 1.0, false)?;
     }
     Ok(())
 }
 
-/// The reftest screenshot: wait for `reftest-wait` to be removed, then paint
-/// twice so late images and fonts land in the frame.
+/// The reftest screenshot: wait for `reftest-wait` to be removed, then keep painting while
+/// resources arrive. A font is only requested by the style pass of a paint that already has
+/// its stylesheet, so polling alone would miss fonts of a late stylesheet.
 pub fn screenshot(engine: &Engine, url: &Url) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut view = load(engine, url, deadline)?;
@@ -50,7 +51,7 @@ pub fn screenshot(engine: &Engine, url: &Url) -> Result<Vec<u8>, String> {
     view.paint(WIDTH, HEIGHT, 1.0, 1.0, false)?;
     let settle = Instant::now() + Duration::from_millis(60);
     while Instant::now() < settle {
-        view.poll();
+        pump(&mut view)?;
         std::thread::sleep(Duration::from_millis(5));
     }
     Ok(view.paint(WIDTH, HEIGHT, 1.0, 1.0, false)?.rgba)

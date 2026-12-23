@@ -1,6 +1,6 @@
 # Wega CSS engine: modularization and Blitz/Stylo-referenced port
 
-Status: IN PROGRESS. Phase 0 is implemented (2026-11-21). Phases 0–2 are done. Phase 3 step 1 (original stylesheet text) is re-landed; steps 2–3 are in progress (part 2: native values, shorthands and `CSS.supports`).
+Status: IN PROGRESS. Phases 0–2 are done. Phase 3 is implemented: Stylo is out of the page worker (2026-12-22); its closing checks are listed at the end of Phase 3. Phase 4 is in progress.
 
 ## Why
 
@@ -508,6 +508,22 @@ they are invalid there as in Stylo: `wega_css_native_values::set_anchor_position
 the preference. `anchor_functions_with_the_preference_on` (ignored: it flips process-wide
 preferences, so it runs alone) turns both on and compares the corpus, with 46 anchor cases;
 they all match. WPT `css-values` and `css-sizing`: 1,281 tests, no change.
+
+Stylo retired from the worker (2026-12-22, `e32c3c3`); it is now a dev-dependency, the oracle of
+the differential tests. WPT comparison with the commit before (`352fee5`), both built and run on
+macOS (2026-12-23), default suites and `css/cssom`: 7,908 tests, 2,234 → 2,230 passing, 9
+results different.
+- **Regression, fixed:** some parsers still answered "unported" for values Stylo had been
+  parsing: math functions in `filter`, `cubic-bezier()`, `steps()`, `matrix()`, `repeat()`,
+  font settings, `oblique`, `font-size-adjust` and `add()`, and `linear()` easing altogether.
+  The differential corpus had no such values; it now does.
+- **Not a regression:** reftests using a web font failed at random. The runner did not repaint
+  while waiting, so a stylesheet arriving after the first paint had its font requested only by
+  the final one. It now paints whenever the view needs it.
+- **Still to do before closing Phase 3:**
+  - [ ] Rerun the WPT comparison with these fixes, and `css/css-fonts` (not in the sparse checkout).
+  - [ ] Look into the 42 tests of `baseline.json` that fail on macOS both before and after.
+  - [ ] Rerun the console flood test on an idle machine, and the macOS CI job.
 
 ### Phase 4: Layout fidelity, ported per formatting context
 Driven by WPT flexbox, grid, floats and tables plus the site corpus. Replace
