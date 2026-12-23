@@ -34,9 +34,10 @@ pub fn definite(length: Length, b: &LayoutBox) -> Option<f64> {
 
 pub fn has_atomic_inline(children: &[LayoutBox]) -> bool {
     children.iter().any(|c| {
-        c.is_atomic_inline()
-            || c.form_state.is_some()
-            || (c.box_type == BoxType::Inline && has_atomic_inline(&c.children))
+        !c.is_floating()
+            && (c.is_atomic_inline()
+                || c.form_state.is_some()
+                || (c.box_type == BoxType::Inline && has_atomic_inline(&c.children)))
     })
 }
 
@@ -99,15 +100,55 @@ pub fn intrinsic_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     let inline_level = |c: &LayoutBox| {
         matches!(c.box_type, BoxType::Inline | BoxType::Text) || c.is_atomic_inline()
     };
-    if b.box_type != BoxType::Flex && b.children.iter().all(inline_level) {
-        if !has_atomic_inline(&b.children) {
-            return shaped_width(&b.children, min, &b.style);
+    let flow = !matches!(b.box_type, BoxType::Flex | BoxType::Grid | BoxType::Table);
+    if flow && in_flow().all(|c| c.is_floating() || inline_level(c)) {
+        let content = if has_atomic_inline(&b.children) {
+            inline_pieces(&b.children, min, depth)
+        } else {
+            shaped_width(&b.children, min, &b.style)
+        };
+        let mut floats = Vec::new();
+        float_widths(&b.children, min, depth, &mut floats);
+        return if min {
+            floats.into_iter().fold(content, f64::max)
+        } else {
+            // Floats and the text beside them share one line.
+            content + floats.into_iter().sum::<f64>()
+        };
+    }
+    if flow && !min {
+        // Consecutive floats share a line, also with a formatting context after them.
+        let (mut widest, mut floating) = (0.0_f64, 0.0_f64);
+        for c in in_flow() {
+            let width = outer_intrinsic(c, min, depth);
+            if c.style.clear != (false, false) {
+                floating = 0.0;
+            }
+            if c.is_floating() {
+                floating += width;
+                widest = widest.max(floating);
+            } else {
+                let beside = c.establishes_bfc() || c.box_type == BoxType::AnonymousBlock;
+                widest = widest.max(if beside { floating + width } else { width });
+                floating = 0.0;
+            }
         }
-        return inline_pieces(&b.children, min, depth);
+        return widest;
     }
     in_flow()
         .map(|c| outer_intrinsic(c, min, depth))
         .fold(0.0, f64::max)
+}
+
+/// Margin box widths of the floats in inline content.
+fn float_widths(children: &[LayoutBox], min: bool, depth: usize, out: &mut Vec<f64>) {
+    for c in children.iter().filter(|c| !c.is_out_of_flow()) {
+        if c.is_floating() {
+            out.push(outer_intrinsic(c, min, depth));
+        } else if c.box_type == BoxType::Inline {
+            float_widths(&c.children, min, depth, out);
+        }
+    }
 }
 
 /// Inline content containing atomic boxes: text runs are shaped on their own
@@ -117,7 +158,7 @@ pub fn inline_pieces(children: &[LayoutBox], min: bool, depth: usize) -> f64 {
     let mut total = 0.0;
     let mut widest: f64 = 0.0;
     for c in children {
-        if matches!(c.style.position, Position::Absolute | Position::Fixed) {
+        if c.is_out_of_flow() || c.is_floating() {
             continue;
         }
         let w = if c.is_atomic_inline() || c.form_state.is_some() || c.replaced_size().is_some() {

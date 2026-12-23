@@ -1,13 +1,21 @@
 //! Inline formatting context.
 use crate::*;
 use wega_dom::NodeKey;
+pub use wega_layout_text::{FloatArea, InlineFloat, InlineLayout};
 
 pub fn layout_inline_formatting_context(
     children: &mut [LayoutBox],
     avail_w: f64,
     style: &ComputedStyle,
-) -> Vec<LineBox> {
-    wega_layout_text::shape_inline_with_style(children, avail_w, style.text_align, Some(style))
+    area: &FloatArea<'_>,
+) -> InlineLayout {
+    wega_layout_text::shape_inline_beside_floats(
+        children,
+        avail_w,
+        style.text_align,
+        Some(style),
+        Some(area),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -24,7 +32,7 @@ pub fn assign_inline_geometry(children: &mut [LayoutBox], lines: &[LineBox], x: 
         }
     }
     for child in children {
-        if matches!(child.style.position, Position::Absolute | Position::Fixed) {
+        if child.is_out_of_flow() || child.is_floating() {
             continue;
         }
         if child.is_atomic_inline() || child.form_state.is_some() || child.replaced_size().is_some()

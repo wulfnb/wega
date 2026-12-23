@@ -330,23 +330,30 @@ pub fn build_box_node<D: DocumentView>(
             // Whitespace-only anonymous items between block/flex/grid/table children
             // do not generate boxes. Keep them inside an inline formatting context.
             let has_block = raw_children.iter().any(LayoutBox::is_block_level);
+            // Without inline content, white space beside floats and positioned boxes makes no line.
+            let blank = |c: &LayoutBox| {
+                c.box_type == BoxType::Text
+                    && matches!(
+                        c.style.white_space,
+                        WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
+                    )
+                    && c.text_content.as_ref().is_some_and(|t| {
+                        t.chars()
+                            .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
+                    })
+            };
+            let detached = |c: &LayoutBox| c.is_out_of_flow() || c.is_floating();
+            let only_detached = box_type != BoxType::Inline
+                && raw_children.iter().any(detached)
+                && raw_children.iter().all(|c| detached(c) || blank(c));
             if has_block
+                || only_detached
                 || matches!(
                     box_type,
                     BoxType::Flex | BoxType::Grid | BoxType::Table | BoxType::TableRow
                 )
             {
-                raw_children.retain(|c| {
-                    !(c.box_type == BoxType::Text
-                        && matches!(
-                            c.style.white_space,
-                            WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-                        )
-                        && c.text_content.as_ref().is_some_and(|t| {
-                            t.chars()
-                                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-                        }))
-                });
+                raw_children.retain(|c| !blank(c));
             }
 
             // Flex and grid items: each contiguous run of text becomes an
@@ -387,12 +394,16 @@ pub fn build_box_node<D: DocumentView>(
             {
                 let is_block_level = LayoutBox::is_block_level;
                 let has_block_child = raw_children.iter().any(is_block_level);
-                let has_inline_child = raw_children.iter().any(|c| !is_block_level(c));
+                let has_inline_child = raw_children
+                    .iter()
+                    .any(|c| !is_block_level(c) && !detached(c));
                 if has_block_child && has_inline_child {
                     let mut clustered = Vec::new();
                     let mut current_inlines = Vec::new();
                     for child in raw_children {
-                        if !is_block_level(&child) {
+                        // Floats and positioned boxes stay in the line they appear in.
+                        let joins = !detached(&child) || !current_inlines.is_empty();
+                        if !is_block_level(&child) && joins {
                             current_inlines.push(child);
                         } else {
                             if !current_inlines.is_empty() {

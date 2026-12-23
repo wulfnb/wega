@@ -172,10 +172,27 @@ impl LayoutBox {
         self.box_type != BoxType::Text
             && matches!(self.style.position, Position::Absolute | Position::Fixed)
     }
-    /// An in-flow (or floating) block-level box.
+    /// Whether the box's contents form their own block formatting context (CSS 2.1 §9.4.1).
+    pub fn establishes_bfc(&self) -> bool {
+        let clips = |o: Overflow| !matches!(o, Overflow::Visible | Overflow::Clip);
+        !matches!(self.box_type, BoxType::Block | BoxType::AnonymousBlock)
+            || self.is_root
+            || self.is_floating()
+            || self.is_out_of_flow()
+            || clips(self.style.overflow_x)
+            || clips(self.style.overflow_y)
+            || matches!(
+                self.style.display,
+                Display::FlowRoot | Display::TableCaption
+            )
+            || self.form_state.is_some()
+            || self.replaced_size().is_some()
+    }
+    /// An in-flow block-level box.
     pub fn is_block_level(&self) -> bool {
         !self.inline_level
             && !self.is_out_of_flow()
+            && !self.is_floating()
             && matches!(
                 self.box_type,
                 BoxType::Block

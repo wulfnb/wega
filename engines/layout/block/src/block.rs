@@ -20,8 +20,13 @@ pub fn layout_block_or_flow(
         left: box_node.style.borders.left.width,
     };
     box_node.margin = resolve_insets(&box_node.style.margin, cb_w, fs, rfs);
-    box_node.flow_margin_top = collapsed_top(box_node, cb_w, ctx);
-    let collapse_children = collapses_top(box_node, cb_w, ctx);
+    // Margins do not collapse out of flex and grid items, which `ctx` isolates.
+    let collapse_children = ctx.floats.is_some() && collapses_top(box_node, cb_w, ctx);
+    box_node.flow_margin_top = if collapse_children {
+        collapsed_top(box_node, cb_w, ctx)
+    } else {
+        box_node.margin.top
+    };
 
     let total_border_w = box_node.border.left + box_node.border.right;
     let total_padding_w = box_node.padding.left + box_node.padding.right;
@@ -245,8 +250,18 @@ pub fn layout_block_or_flow(
         c.box_type == BoxType::Inline || c.box_type == BoxType::Text || c.is_atomic_inline()
     };
     // Out-of-flow children do not decide the kind of formatting context.
-    let mut in_flow = box_node.children.iter().filter(|c| !c.is_out_of_flow());
+    let mut in_flow = box_node
+        .children
+        .iter()
+        .filter(|c| !c.is_out_of_flow() && !c.is_floating());
     let is_ifc = in_flow.clone().next().is_some() && in_flow.all(is_inline_level);
+
+    let own_floats = Floats::default();
+    let floats = ctx
+        .floats
+        .filter(|_| !box_node.establishes_bfc())
+        .unwrap_or(&own_floats);
+    let ctx = &ctx.isolated();
 
     let mut content_h = if let Some((iw, ih)) = box_node.replaced_size() {
         if box_node.style.height != Length::Auto {
@@ -267,26 +282,7 @@ pub fn layout_block_or_flow(
             width: content_w,
             height: 0.0,
         };
-        fn prepare_inline(b: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &LayoutContext) {
-            if b.is_out_of_flow() {
-                return;
-            }
-            if b.is_atomic_inline() || b.form_state.is_some() || b.replaced_size().is_some() {
-                layout_box(b, cb, positioned, ctx);
-            } else {
-                for child in &mut b.children {
-                    prepare_inline(child, cb, positioned, ctx);
-                }
-            }
-        }
-        for child in &mut box_node.children {
-            prepare_inline(child, inner_cb, next_positioned_cb, ctx);
-        }
-        let lines =
-            layout_inline_formatting_context(&mut box_node.children, content_w, &box_node.style);
-        content_h = lines.iter().map(|l| l.rect.height).sum();
-        box_node.lines = lines;
-        assign_inline_geometry(&mut box_node.children, &box_node.lines, inner_x, inner_y);
+        content_h = layout_lines(box_node, inner_cb, next_positioned_cb, floats, ctx);
     } else {
         let mut cursor_y = y + box_node.border.top + box_node.padding.top;
         let inner_cb_x = x + box_node.border.left + box_node.padding.left;
@@ -298,95 +294,17 @@ pub fn layout_block_or_flow(
         };
         let mut previous_bottom: f64 = 0.0;
         let mut first = true;
-        // Margin boxes of floats placed in this block, with their side.
-        let mut floats: Vec<(Rect, bool)> = Vec::new();
-        let edges = |floats: &[(Rect, bool)], top: f64, bottom: f64| {
-            let (mut left, mut right) = (inner_cb.x, inner_cb.x + inner_cb.width);
-            for (f, is_left) in floats {
-                if f.y < bottom && f.bottom() > top {
-                    if *is_left {
-                        left = left.max(f.right());
-                    } else {
-                        right = right.min(f.x);
-                    }
-                }
-            }
-            (left, right)
-        };
-        let clearance = |floats: &[(Rect, bool)], clear: (bool, bool)| {
-            floats
-                .iter()
-                .filter(|(_, is_left)| if *is_left { clear.0 } else { clear.1 })
-                .map(|(f, _)| f.bottom())
-                .fold(f64::NEG_INFINITY, f64::max)
-        };
         for child in &mut box_node.children {
-            let child_is_out_of_flow = child.style.position == Position::Absolute
-                || child.style.position == Position::Fixed;
-
-            if child_is_out_of_flow {
+            if child.is_out_of_flow() {
                 continue;
             }
             if child.is_floating() {
-                let is_left = child.style.float == Float::Left;
-                let probe = Rect {
-                    x: inner_cb.x,
+                let at = Rect {
                     y: cursor_y,
-                    width: inner_cb.width,
-                    height: inner_cb.height,
+                    ..inner_cb
                 };
-                layout_box(child, probe, next_positioned_cb, ctx);
-                let w = child.border_box.width + child.margin.left + child.margin.right;
-                let h = child.border_box.height + child.margin.top + child.margin.bottom;
-                // A float's top is no higher than earlier floats or its clearance.
-                let mut top = floats
-                    .iter()
-                    .map(|(f, _)| f.y)
-                    .fold(cursor_y, f64::max)
-                    .max(clearance(&floats, child.style.clear));
-                let mut x = if is_left {
-                    inner_cb.x
-                } else {
-                    inner_cb.x + inner_cb.width - w
-                };
-                for _ in 0..64 {
-                    let (left, right) = edges(&floats, top, top + h.max(0.01));
-                    let blocked = floats
-                        .iter()
-                        .any(|(f, _)| f.y < top + h.max(0.01) && f.bottom() > top);
-                    if right - left >= w || !blocked {
-                        x = if is_left { left } else { right - w };
-                        break;
-                    }
-                    let next = floats
-                        .iter()
-                        .map(|(f, _)| f.bottom())
-                        .filter(|b| *b > top)
-                        .fold(f64::INFINITY, f64::min);
-                    if !next.is_finite() {
-                        break;
-                    }
-                    top = next;
-                }
-                let dx = x - (child.border_box.x - child.margin.left);
-                let dy = top - (child.border_box.y - child.margin.top);
-                translate_tree(child, dx, dy);
-                floats.push((
-                    Rect {
-                        x,
-                        y: top,
-                        width: w,
-                        height: h,
-                    },
-                    is_left,
-                ));
+                layout_float(child, at, next_positioned_cb, floats, ctx);
                 continue;
-            }
-            let cleared = clearance(&floats, child.style.clear);
-            if cleared > cursor_y {
-                cursor_y = cleared;
-                previous_bottom = 0.0;
-                first = true;
             }
             let top = collapsed_top(child, content_w, ctx);
             if !first {
@@ -394,48 +312,45 @@ pub fn layout_block_or_flow(
                     previous_bottom.max(top).max(0.0) + previous_bottom.min(top).min(0.0);
                 cursor_y += collapsed - previous_bottom - top;
             }
-            // Content beside a float is narrowed by the part of the float that
-            // reaches past the box's own margin (approximating short lines).
-            let (left_edge, right_edge) = edges(&floats, cursor_y, cursor_y + 1.0);
-            let margins = resolve_insets(
-                &child.style.margin,
-                inner_cb.width,
-                child.style.font_size,
-                ctx.font_size_root,
-            );
-            let intrude_left = (left_edge - inner_cb.x - margins.left).max(0.0);
-            let intrude_right = (inner_cb.x + inner_cb.width - right_edge - margins.right).max(0.0);
-            let child_cb = Rect {
-                x: inner_cb.x + intrude_left,
-                y: cursor_y - if first && collapse_children { top } else { 0.0 },
-                width: (inner_cb.width - intrude_left - intrude_right).max(0.0),
-                height: inner_cb.height,
-            };
-            layout_box(child, child_cb, next_positioned_cb, ctx);
-
-            if !child_is_out_of_flow {
-                let child_outer_h =
-                    child.border_box.height + child.flow_margin_top + child.margin.bottom
-                        - if first && collapse_children {
-                            child.flow_margin_top
-                        } else {
-                            0.0
-                        };
-                cursor_y += child_outer_h;
-                content_h = cursor_y - inner_cb.y;
-                previous_bottom = child.margin.bottom;
-                first = false;
+            // The child's border box starts at `child_y + top`, or lower to clear floats.
+            let mut child_y = cursor_y - if first && collapse_children { top } else { 0.0 };
+            let cleared = floats.clearance(child.style.clear);
+            if cleared > child_y + top {
+                cursor_y += cleared - (child_y + top);
+                child_y = cleared - top;
             }
+            let child_cb = Rect {
+                y: child_y,
+                ..inner_cb
+            };
+            if child.establishes_bfc() && !floats.is_empty() {
+                let moved = layout_beside_floats(child, child_cb, next_positioned_cb, floats, ctx);
+                cursor_y += moved;
+            } else {
+                let flow = LayoutContext {
+                    floats: Some(floats),
+                    ..*ctx
+                };
+                layout_box(child, child_cb, next_positioned_cb, &flow);
+            }
+
+            let child_outer_h = child.border_box.height
+                + child.margin.bottom
+                + if first && collapse_children {
+                    0.0
+                } else {
+                    child.flow_margin_top
+                };
+            cursor_y += child_outer_h;
+            content_h = cursor_y - inner_cb.y;
+            previous_bottom = child.margin.bottom;
+            first = false;
         }
-        // Blocks grow to contain their floats. Strictly only formatting-context
-        // roots do.
-        let float_bottom = floats
-            .iter()
-            .map(|(f, _)| f.bottom())
-            .fold(f64::NEG_INFINITY, f64::max);
-        if float_bottom.is_finite() {
-            content_h = content_h.max(float_bottom - inner_cb.y);
-        }
+    }
+    // A formatting context root grows to contain its floats (CSS 2.1 §10.6.7).
+    if !own_floats.is_empty() {
+        let content_y = y + box_node.border.top + box_node.padding.top;
+        content_h = content_h.max(own_floats.bottom().unwrap_or(content_y) - content_y);
     }
 
     // 4. Resolve content height

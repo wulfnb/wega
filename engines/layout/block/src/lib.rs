@@ -8,9 +8,11 @@ use wega_layout_inline::*;
 mod block;
 mod container;
 mod control_text;
+mod floats;
 mod positioned;
 
 pub use block::*;
 pub use container::*;
 use control_text::*;
+use floats::*;
 use positioned::*;

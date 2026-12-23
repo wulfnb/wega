@@ -88,8 +88,12 @@ fn floats_place_beside_and_clear_below() {
     );
     assert_eq!(rect(&d, "r").x, 300.0);
     assert_eq!(rect(&d, "l").x, 0.0);
-    assert_eq!(rect(&d, "text").x, 80.0);
-    assert_eq!(rect(&d, "text").width, 220.0);
+    // The paragraph keeps its box; its lines start beside the float.
+    assert_eq!(rect(&d, "text").x, 0.0);
+    assert_eq!(rect(&d, "text").width, 400.0);
+    let text = d.doc.borrow().element_by_id("text").unwrap();
+    let lines = &d.find_box(text).unwrap().lines;
+    assert_eq!(lines[0].text_runs[0].rect.x, 80.0);
     assert_eq!(rect(&d, "clear").y, 50.0);
 }
 

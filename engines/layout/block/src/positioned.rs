@@ -27,11 +27,14 @@ fn layout_positioned_in_inline(
     ctx: &LayoutContext,
 ) {
     let containing = inline.style.position != Position::Static;
-    // An empty inline box has no fragments, so its position is unknown.
-    if containing && inline.fragments.is_empty() {
-        return;
-    }
-    let positioned = if containing {
+    let positioned = if containing && inline.fragments.is_empty() {
+        // An inline box without text has no fragments: assume the start of the block.
+        Rect {
+            width: 0.0,
+            height: 0.0,
+            ..content
+        }
+    } else if containing {
         inline.padding_box()
     } else {
         positioned

@@ -260,6 +260,9 @@ impl WegaDocument {
         })
     }
     fn after_mutation(&mut self, touched: HashSet<NodeKey>) {
+        // Each ancestor is visited once however many of its descendants changed: a parsed
+        // fragment touches every node, and walking to the root from each is quadratic in depth.
+        let mut visited = HashSet::new();
         for key in touched {
             if self.node(key).is_none() {
                 continue;
@@ -267,17 +270,18 @@ impl WegaDocument {
             self.ensure_control(key);
             self.discover_resources(key);
             let mut at = Some(key);
-            while let Some(key) = at {
-                self.ensure_control(key);
-                if self
-                    .node(key)
-                    .and_then(NodeView::element_name)
-                    .is_some_and(|n| n.local == "style")
-                {
-                    self.refresh_style_element(key);
-                    break;
+            while let Some(key) = at.filter(|key| visited.insert(*key)) {
+                let Some(node) = self.node(key) else { break };
+                at = node.parent();
+                // Only these two elements depend on their content.
+                match node.element_name().map(|n| n.local) {
+                    Some("textarea") => self.ensure_control(key),
+                    Some("style") => {
+                        self.refresh_style_element(key);
+                        break;
+                    }
+                    _ => {}
                 }
-                at = self.node(key).and_then(NodeView::parent);
             }
         }
         self.controls

@@ -560,7 +560,19 @@ Progress (2026-11-22):
     line, and are now laid out inside inline boxes, against the inline box if it is positioned.
   - Not yet: `counter()`/`counters()`, images in `content` (both reported as invalid values),
     `::marker`, and quote marks by language.
-- **Open, from the list above:** tables, grid, float line shortening, inset shadows,
+- **Done: floats (2026-12-23).**
+  - `layout/core/floats.rs` keeps the floats of one block formatting context; every block in it
+    shares them. `layout/text/floats.rs` shortens each line beside them, and
+    `layout/block/floats.rs` places floats, including those that start inside a line.
+  - Block boxes keep their full width beside a float; only their lines are shortened. Boxes that
+    start a formatting context move beside or below it. `clear` and margin collapsing follow
+    CSS 2.1 §8.3.1 and §9.5.
+  - WPT, 15 layout suites (6,378 tests, this machine): 1,485 → 1,615 passing tests, together
+    with generated content. Lost: five tests that passed by luck and need unsupported features
+    (multicol, `quotes: match-parent`, MathML `display`, `::marker`), and
+    `CSS2/floats/float-nowrap-4`.
+  - Fixed on the way: assigning deeply nested `innerHTML` took quadratic time.
+- **Open, from the list above:** tables, grid, inset shadows,
   `filter: blur()`, gradient text, SVG child rects, the
   Google card width, Verdana fallback width and viewport `overflow:hidden`.
 

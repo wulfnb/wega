@@ -10,12 +10,28 @@ use crate::*;
 pub type LayoutBoxFn = fn(&mut LayoutBox, Rect, Rect, &LayoutContext);
 
 #[derive(Clone, Copy)]
-pub struct LayoutContext {
+pub struct LayoutContext<'a> {
     pub viewport_width: f64,
     pub viewport_height: f64,
     pub font_size_root: f64,
     /// Dispatches a box to its formatting context.
     pub dispatch: LayoutBoxFn,
+    /// The floats of the block formatting context the box takes part in. `None` starts a new
+    /// context, whatever the box is: a float, a flex item, a table cell.
+    pub floats: Option<&'a Floats>,
+}
+
+impl LayoutContext<'_> {
+    /// This context for contents that floats outside do not reach.
+    pub fn isolated(&self) -> LayoutContext<'static> {
+        LayoutContext {
+            viewport_width: self.viewport_width,
+            viewport_height: self.viewport_height,
+            font_size_root: self.font_size_root,
+            dispatch: self.dispatch,
+            floats: None,
+        }
+    }
 }
 
 /// Lay out `box_node` by its formatting context.

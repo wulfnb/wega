@@ -26,16 +26,19 @@ pub fn perform_layout(root: &mut LayoutBox, ctx: &LayoutContext) {
         viewport_height: ctx.viewport_height,
         font_size_root: ctx.font_size_root,
         dispatch,
+        floats: None,
     };
     viewport::layout_root(root, &ctx);
 }
 
 /// Lay out one box by its formatting context.
 fn dispatch(box_node: &mut LayoutBox, cb: Rect, positioned: Rect, ctx: &CoreContext) {
+    // Items and cells do not take part in the block formatting context around them.
+    let isolated = &ctx.isolated();
     match box_node.box_type {
-        BoxType::Flex => wega_layout_flex::layout_flex(box_node, cb, positioned, ctx),
-        BoxType::Grid => wega_layout_grid::layout_grid(box_node, cb, positioned, ctx),
-        BoxType::Table => wega_layout_table::layout_table(box_node, cb, positioned, ctx),
+        BoxType::Flex => wega_layout_flex::layout_flex(box_node, cb, positioned, isolated),
+        BoxType::Grid => wega_layout_grid::layout_grid(box_node, cb, positioned, isolated),
+        BoxType::Table => wega_layout_table::layout_table(box_node, cb, positioned, isolated),
         _ => wega_layout_block::layout_block_or_flow(box_node, cb, positioned, ctx),
     }
 }

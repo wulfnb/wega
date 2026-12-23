@@ -48,10 +48,7 @@ pub fn collapse_margins(a: f64, b: f64) -> f64 {
 }
 
 pub fn collapses_top(b: &LayoutBox, width: f64, ctx: &LayoutContext) -> bool {
-    !b.is_root
-        && matches!(b.box_type, BoxType::Block | BoxType::AnonymousBlock)
-        && b.style.overflow_x == Overflow::Visible
-        && b.style.overflow_y == Overflow::Visible
+    !b.establishes_bfc()
         && b.style.borders.top.width == 0.0
         && b.style
             .padding
@@ -60,8 +57,20 @@ pub fn collapses_top(b: &LayoutBox, width: f64, ctx: &LayoutContext) -> bool {
             == 0.0
         && b.children
             .iter()
-            .find(|c| !matches!(c.style.position, Position::Absolute | Position::Fixed))
-            .is_some_and(|c| matches!(c.box_type, BoxType::Block | BoxType::AnonymousBlock))
+            .position(|c| !c.is_out_of_flow() && !c.is_floating())
+            .is_some_and(|i| {
+                let (before, child) = (&b.children[..i], &b.children[i]);
+                // Clearance separates the margins (CSS 2.1 §8.3.1).
+                let clears = before.iter().filter(|c| c.is_floating()).any(|c| {
+                    let (left, right) = child.style.clear;
+                    if c.style.float == Float::Left {
+                        left
+                    } else {
+                        right
+                    }
+                });
+                !clears && matches!(child.box_type, BoxType::Block | BoxType::AnonymousBlock)
+            })
 }
 
 pub fn collapsed_top(b: &LayoutBox, width: f64, ctx: &LayoutContext) -> f64 {
@@ -74,7 +83,7 @@ pub fn collapsed_top(b: &LayoutBox, width: f64, ctx: &LayoutContext) -> f64 {
         let child = b
             .children
             .iter()
-            .find(|c| !matches!(c.style.position, Position::Absolute | Position::Fixed))
+            .find(|c| !c.is_out_of_flow() && !c.is_floating())
             .unwrap();
         collapse_margins(own, collapsed_top(child, width, ctx))
     } else {

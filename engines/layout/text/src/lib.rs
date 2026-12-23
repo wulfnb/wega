@@ -1,6 +1,9 @@
 //! Native typography. Parley provides font selection, Unicode shaping, bidi and
 //! line breaking; neither Blitz styles nor Blitz layout are consulted here.
 #![forbid(unsafe_code)]
+mod floats;
+
+pub use floats::*;
 use parley::{FontContext, LayoutContext, PositionedLayoutItem, TextStyle};
 use std::cell::{Cell, RefCell};
 use wega_css_values::*;
@@ -152,6 +155,10 @@ pub(crate) fn append_inline(
     {
         return;
     }
+    if b.is_floating() {
+        push_marker(builder, b);
+        return;
+    }
     if b.is_atomic_inline() || b.form_state.is_some() || b.image.is_some() || b.svg.is_some() {
         let id = b.node.map(|k| k.as_u64()).unwrap_or(0);
         let vertical_align = match b.style.vertical_align {
@@ -256,14 +263,40 @@ pub(crate) fn append_inline(
     if let Some(text) = &b.text_content {
         builder.push_text(text);
     }
+    if b.box_type == BoxType::Inline && b.text_content.is_some() && b.style.clear != (false, false)
+    {
+        push_marker(builder, b);
+    }
     for child in &b.children {
         append_inline(builder, child, owner, alpha);
     }
     spacer(builder, edges.1);
     builder.pop_style_span();
 }
+/// Mark the place of a float, or of a `<br>` with `clear`, without taking up space.
+fn push_marker(builder: &mut parley::TreeBuilder<'_, TextBrush>, b: &LayoutBox) {
+    builder.push_inline_box(parley::InlineBox {
+        id: b.node.map(|k| k.as_u64()).unwrap_or(0),
+        index: 0,
+        width: 0.0,
+        height: 0.0,
+        kind: parley::InlineBoxKind::CustomOutOfFlow,
+        baseline: None,
+        vertical_align: parley::VerticalAlign::default(),
+    });
+}
 /// Inline-box id reserved for inline edge spacers; never a node key.
 pub const INLINE_SPACER: u64 = u64::MAX;
+
+fn float_keys(children: &[LayoutBox], out: &mut Vec<u64>) {
+    for b in children {
+        if b.is_floating() {
+            out.extend(b.node.map(|k| k.as_u64()));
+        } else if b.box_type == BoxType::Inline {
+            float_keys(&b.children, out);
+        }
+    }
+}
 
 pub fn shaping_nanos() -> u128 {
     SHAPING_NANOS.with(Cell::get)
@@ -277,6 +310,17 @@ pub fn shape_inline_with_style(
     align: TextAlign,
     style: Option<&ComputedStyle>,
 ) -> Vec<LineBox> {
+    shape_inline_beside_floats(children, width, align, style, None).lines
+}
+/// Shape and break `children` into lines, beside the floats of `area`.
+pub fn shape_inline_beside_floats(
+    children: &[LayoutBox],
+    width: f64,
+    align: TextAlign,
+    style: Option<&ComputedStyle>,
+    area: Option<&FloatArea<'_>>,
+) -> InlineLayout {
+    let area = area.filter(|a| !a.is_clear());
     let start = std::time::Instant::now();
     if FONT_SOURCE.with(|s| s.borrow().is_none()) {
         configure_fonts(None);
@@ -298,24 +342,42 @@ pub fn shape_inline_with_style(
             };
             root.line_height = parley::LineHeight::Absolute(s.line_height as f32);
         }
+        let root_line_height = style.map_or(0.0, |s| s.line_height as f32);
         let mut builder = layouts.tree_builder(fonts, 1.0, true, &root);
         for child in children {
             append_inline(&mut builder, child, None, 1.0);
         }
         let (mut shaped, text) = builder.build();
         fn has_atomic(b: &LayoutBox) -> bool {
-            b.is_atomic_inline()
-                || b.form_state.is_some()
-                || b.image.is_some()
-                || b.svg.is_some()
-                || b.children.iter().any(has_atomic)
+            !b.is_floating()
+                && (b.is_atomic_inline()
+                    || b.form_state.is_some()
+                    || b.image.is_some()
+                    || b.svg.is_some()
+                    || b.children.iter().any(has_atomic))
         }
         if text.is_empty() && !children.iter().any(has_atomic) {
-            return Vec::new();
+            let mut empty = InlineLayout::default();
+            if let Some(area) = area {
+                let mut keys = Vec::new();
+                float_keys(children, &mut keys);
+                for key in keys {
+                    area.place(key, area.content.y, &mut empty.placed);
+                }
+            }
+            return empty;
         }
         // Half a pixel of slack: content measured at its max-content width must
         // not wrap from float rounding when laid out at exactly that width.
-        shaped.break_all_lines(Some((width.max(0.0) + 0.5) as f32));
+        let mut placed = Default::default();
+        let mut height = 0.0;
+        match area {
+            Some(area) => {
+                let strut = f64::from(root_line_height);
+                height = break_beside_floats(shaped.break_lines(), area, strut, &mut placed);
+            }
+            None => shaped.break_all_lines(Some((width.max(0.0) + 0.5) as f32)),
+        }
         shaped.align(
             match align {
                 TextAlign::Left => parley::Alignment::Left,
@@ -372,6 +434,8 @@ pub fn shape_inline_with_style(
                                 },
                             });
                         }
+                        PositionedLayoutItem::InlineBox(ibox)
+                            if ibox.kind == parley::InlineBoxKind::CustomOutOfFlow => {}
                         PositionedLayoutItem::InlineBox(ibox) => {
                             inline_boxes.push(PositionedInlineBox {
                                 id: ibox.id,
@@ -388,7 +452,7 @@ pub fn shape_inline_with_style(
                 LineBox {
                     baseline: m.baseline as f64,
                     rect: Rect {
-                        x: m.offset as f64,
+                        x: (m.inline_min_coord + m.offset) as f64,
                         y: m.block_min_coord as f64,
                         width: (m.advance - m.hanging_advance) as f64,
                         height: m.line_height as f64,
@@ -406,9 +470,18 @@ pub fn shape_inline_with_style(
                 .last()
                 .is_some_and(|l| l.text_runs.is_empty() && l.inline_boxes.is_empty())
         {
-            lines.pop();
+            // Clearance after the break still counts, the empty line does not.
+            let empty = lines.pop();
+            height = empty.map_or(height, |l| height.min(l.rect.y));
         }
-        lines
+        if area.is_none() {
+            height = lines.iter().map(|l| l.rect.height).sum();
+        }
+        InlineLayout {
+            lines,
+            height,
+            placed,
+        }
     });
     SHAPING_NANOS.with(|n| n.set(n.get() + start.elapsed().as_nanos()));
     result
