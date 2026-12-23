@@ -4,7 +4,7 @@
 //! shaper copies them all for each span. Its first font is enough for text that font has
 //! glyphs for.
 use parley::{FontContext, FontFamily, FontFamilyName, fontique};
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 const GENERICS: [fontique::GenericFamily; 4] = [
     fontique::GenericFamily::SansSerif,
@@ -17,6 +17,8 @@ thread_local! {
     /// The first font of each generic family that has glyphs for all [`is_simple`] text.
     static FIRST: RefCell<Option<Vec<(fontique::GenericFamily, String)>>> =
         const { RefCell::new(None) };
+    /// Which of the fonts looked at have those glyphs. This outlives [`reset`].
+    static COVERS: RefCell<HashMap<fontique::FamilyId, bool>> = RefCell::default();
 }
 
 /// Latin letters, digits and common punctuation.
@@ -51,14 +53,28 @@ fn first_font(fonts: &mut FontContext, generic: fontique::GenericFamily) -> Opti
     if collection.family_id(&name) != Some(id) {
         return None;
     }
-    let mut query = collection.query(&mut fonts.source_cache);
+    let known = COVERS.with(|c| c.borrow().get(&id).copied());
+    let covers = known.unwrap_or_else(|| {
+        let covers = covers_simple_text(fonts, id);
+        COVERS.with(|c| c.borrow_mut().insert(id, covers));
+        covers
+    });
+    covers.then_some(name)
+}
+
+fn covers_simple_text(fonts: &mut FontContext, id: fontique::FamilyId) -> bool {
+    let mut query = fonts.collection.query(&mut fonts.source_cache);
     query.set_families([id]);
-    let font = query.first_available_font()?;
-    let charmap = font.charmap()?;
-    let mut simple = (' '..='\u{20ac}').filter(|c| is_simple(*c));
-    simple
+    let Some(font) = query.first_available_font() else {
+        return false;
+    };
+    let Some(charmap) = font.charmap() else {
+        return false;
+    };
+    // Control characters have no glyphs in any font.
+    (' '..='\u{20ac}')
+        .filter(|c| is_simple(*c))
         .all(|c| charmap.map(c).is_some_and(|glyph| glyph != 0))
-        .then_some(name)
 }
 
 /// The `font-family` list for `text`, ending with the browser's standard font, `serif`. Without

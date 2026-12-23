@@ -59,6 +59,7 @@ impl CompoundSelector {
     }
 }
 
+#[inline]
 fn matches_components<D: DocumentView>(
     components: &[SimpleSelector],
     doc: &D,
@@ -465,6 +466,7 @@ impl ComplexSelector {
         }
         self.matches_at(doc, node_key, self.items.len() - 1, scope)
     }
+    #[inline]
     fn matches_at<D: DocumentView>(
         &self,
         doc: &D,
@@ -477,6 +479,7 @@ impl ComplexSelector {
     }
 
     /// Whether the compounds before `index` match around `key`, which matches that one.
+    #[inline]
     fn matches_before<D: DocumentView>(
         &self,
         doc: &D,

@@ -601,8 +601,8 @@ Progress (2026-11-22):
   - `css/values/transform.rs`: percentages in `transform`; `translate`, `rotate` and `scale`.
   - SVG child elements have client rects.
   - A viewport with `overflow: hidden` scrolls for scripts only.
-- WPT, 11 layout suites (7,203 tests, this machine): 2,439 → 2,810 passing between the table
-  work and the end of the grid and flex work. Most of the 69 lost tests need subgrid or
+- WPT, 11 layout suites (7,203 tests, this machine): 2,439 → 2,842 passing between the table
+  work and the first Phase 5 round. Most of the 69 lost tests need subgrid or
   grid-lanes and passed by luck.
 - **Open:** `aspect-ratio`; `safe` alignment; subgrid; vertical writing modes in block, inline
   and grid layout; fieldset as a flex or grid container; `box-decoration-break`.
@@ -639,11 +639,16 @@ Progress (2026-12-23):
 
   | Page (elements) | Style before → after | Layout before → after |
   |---|---|---|
-  | Hacker News (813) | STYLE_HN | LAYOUT_HN |
-  | Google (492) | STYLE_GO | LAYOUT_GO |
-  | Wikipedia (4,557) | STYLE_WI | LAYOUT_WI |
-  | Edudia (246) | STYLE_ED | LAYOUT_ED |
+  | Hacker News (813) | 7.3 → 4.3 ms | 199 → 11 ms |
+  | Google (492) | 20 → 2.6 ms | 131 → 2.7 ms |
+  | Wikipedia (4,557) | 1,081 → 80 ms | 1,242 → 67 ms |
+  | Edudia (246) | 63 → 7.3 ms | 18 → 4.0 ms |
 
+- Gate: `hot_path_bench` and `render_bench`, old and new builds, medians of three runs: up
+  to 23 % faster where a flush is included, other paths within 4 %. Two calls of a few
+  microseconds are 0.2–0.4 µs (5–10 %) slower: `CSS.supports`/`matchMedia`, and
+  `getComputedStyle` after an unchanged inline write. `native_benchmark` cannot run
+  headless on this machine, before or after: it paints no glyphs.
 - **Not done:**
   - style sharing between siblings with the same id, classes and attributes
   - restyle invalidation; every mutation still restyles and lays out the whole document, so
