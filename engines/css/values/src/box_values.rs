@@ -71,6 +71,45 @@ impl RectLengths {
     }
 }
 
+/// `border-style`, in the order in which collapsed borders give way to each other
+/// (CSS 2.1 §17.6.2.1): a later style wins at equal width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum BorderStyle {
+    #[default]
+    None,
+    Inset,
+    Groove,
+    Outset,
+    Ridge,
+    Dotted,
+    Dashed,
+    Solid,
+    Double,
+    Hidden,
+}
+
+impl BorderStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Self::None,
+            "hidden" => Self::Hidden,
+            "inset" => Self::Inset,
+            "groove" => Self::Groove,
+            "outset" => Self::Outset,
+            "ridge" => Self::Ridge,
+            "dotted" => Self::Dotted,
+            "dashed" => Self::Dashed,
+            "solid" => Self::Solid,
+            "double" => Self::Double,
+            _ => return None,
+        })
+    }
+    /// Whether the side has no border, whatever its width.
+    pub fn is_none(self) -> bool {
+        matches!(self, Self::None | Self::Hidden)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BorderSide {
     pub width: f64,

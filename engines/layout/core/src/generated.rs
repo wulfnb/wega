@@ -111,34 +111,30 @@ fn generated_boxes(key: NodeKey, style: ComputedStyle, text: String) -> Vec<Layo
     ) && text
         .chars()
         .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'));
-    let wrappers: &[BoxType] = match box_type {
-        BoxType::Flex | BoxType::Grid => &[BoxType::AnonymousBlock],
-        BoxType::Table => &[BoxType::TableCell, BoxType::TableRow],
-        BoxType::TableRow => &[BoxType::TableCell],
-        _ => &[],
-    };
+    let needs_item = matches!(box_type, BoxType::Flex | BoxType::Grid)
+        || is_table_part(style.display)
+        || box_type == BoxType::Table;
     let mut children = Vec::new();
-    if !text.is_empty() && (wrappers.is_empty() || !blank) {
+    if !text.is_empty() && !(needs_item && blank) {
         let mut text_style = style.clone();
         text_style.position = Position::Static;
         let mut content = LayoutBox::new(Some(key), BoxType::Text, text_style);
         content.text_content = Some(text);
-        for wrapper in wrappers {
-            let mut anonymous = LayoutBox::new(None, *wrapper, anonymous_style(&style));
-            anonymous.children.push(content);
-            content = anonymous;
-        }
         children.push(content);
     }
     if style.display == Display::Contents {
         return children;
     }
-    // Floats are blockified (CSS 2.1 §9.7).
-    let floating = style.float != Float::None
-        && !matches!(style.position, Position::Absolute | Position::Fixed);
-    if floating && matches!(box_type, BoxType::Inline | BoxType::InlineBlock) {
+    // Floats and positioned boxes are blockified (CSS 2.1 §9.7).
+    let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
+    let floating = style.float != Float::None && !positioned;
+    if floating && matches!(box_type, BoxType::Inline | BoxType::InlineBlock)
+        || (floating || positioned) && is_table_part(style.display)
+    {
         box_type = BoxType::Block;
     }
+    let children = fix_table_children(box_type, &style, children);
+    let children = arrange_children(box_type, &style, children);
     let inline_level = !floating
         && matches!(
             style.display,
@@ -147,5 +143,8 @@ fn generated_boxes(key: NodeKey, style: ComputedStyle, text: String) -> Vec<Layo
     let mut generated = LayoutBox::new(Some(key), box_type, style);
     generated.inline_level = inline_level;
     generated.children = children;
+    if box_type == BoxType::Table {
+        resolve_table_borders(&mut generated);
+    }
     vec![generated]
 }

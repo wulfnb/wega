@@ -16,6 +16,8 @@ pub enum BoxType {
     Table,
     TableRow,
     TableCell,
+    /// A `table-column` or `table-column-group` box: it only sizes and paints cells.
+    TableColumn,
     AnonymousBlock,
     Text,
 }
@@ -76,6 +78,8 @@ pub struct LayoutBox {
     /// An inline-level flex, grid or table container (`inline-flex` etc.):
     /// laid out by its inner formatting context, placed as an atomic inline.
     pub inline_level: bool,
+    /// What a table, row, row group or column paints besides its own box.
+    pub table: Option<Box<TableBox>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +130,7 @@ impl LayoutBox {
             flow_margin_top: 0.0,
             table_col_span: 1,
             table_row_span: 1,
+            table: None,
             scroll_offset: Point::default(),
             scroll_width: 0.0,
             scroll_height: 0.0,
@@ -162,6 +167,28 @@ impl LayoutBox {
             && !matches!(self.style.position, Position::Absolute | Position::Fixed)
             && !self.is_root
             && self.box_type != BoxType::Text
+    }
+    /// The id of this box in line boxes. An anonymous inline table has no node: it is named
+    /// after the first node inside it, with both pseudo-element bits set.
+    pub fn inline_id(&self) -> u64 {
+        fn first(b: &LayoutBox) -> Option<NodeKey> {
+            b.node.or_else(|| b.children.iter().find_map(first))
+        }
+        match self.node {
+            Some(key) => key.as_u64(),
+            None => first(self).map_or(0, |key| key.as_u64() | 3 << 62),
+        }
+    }
+    /// The box the background and borders are painted on: a table's own box is around its
+    /// captions too, but only the grid is decorated (CSS 2.1 §17.4).
+    pub fn decoration_box(&self) -> Rect {
+        self.table
+            .as_ref()
+            .and_then(|t| t.grid)
+            .unwrap_or(self.border_box)
+    }
+    pub fn is_caption(&self) -> bool {
+        self.style.display == Display::TableCaption && !self.is_out_of_flow() && !self.is_floating()
     }
     /// Atomic inline-level boxes participate in their parent's line boxes.
     pub fn is_atomic_inline(&self) -> bool {

@@ -33,6 +33,45 @@ pub(crate) fn pop_contents(b: &LayoutBox, list: &mut DisplayList) {
     }
 }
 
+/// Rows, row groups and columns show their background only in their cells, not between them
+/// (CSS 2.1 §17.5.1), and have no borders of their own. Returns whether `b` is one of them.
+fn table_part_background(b: &LayoutBox, list: &mut DisplayList, s: f64) -> bool {
+    let column = b.box_type == BoxType::TableColumn;
+    if !column && !b.table.as_ref().is_some_and(|t| !t.areas.is_empty()) {
+        return false;
+    }
+    if let Some(node) = b.node {
+        list.items.push(DisplayItem::HitRegion {
+            node,
+            // A column is never under the pointer; its region only tells its geometry.
+            enabled: !column && b.style.visible && b.style.pointer_events,
+            rect: scaled(b.border_box, s),
+            border_radius: 0.0.into(),
+        });
+    }
+    if !b.style.visible {
+        return true;
+    }
+    for area in b.table.iter().flat_map(|t| &t.areas) {
+        if b.style.background_color.a > 0 {
+            list.items.push(DisplayItem::FillRect {
+                rect: scaled(*area, s),
+                color: b.style.background_color,
+                border_radius: 0.0.into(),
+            });
+        }
+        if b.background_image.is_some() || b.background_svg.is_some() {
+            list.items.push(DisplayItem::PushClip {
+                rect: scaled(*area, s),
+                border_radius: 0.0.into(),
+            });
+            background(b, list, s);
+            list.items.push(DisplayItem::PopClip);
+        }
+    }
+    true
+}
+
 /// `text_owner` is the block whose lines hold the text of `b` if `b` is an inline box.
 pub(crate) fn decorations(
     b: &LayoutBox,
@@ -43,8 +82,12 @@ pub(crate) fn decorations(
     if b.box_type == BoxType::Text {
         return;
     }
-    let rects = if b.fragments.is_empty() {
-        std::slice::from_ref(&b.border_box)
+    if table_part_background(b, list, s) {
+        return;
+    }
+    let own = b.decoration_box();
+    let rects = if b.fragments.is_empty() || own != b.border_box {
+        std::slice::from_ref(&own)
     } else {
         &b.fragments
     };
@@ -168,6 +211,13 @@ pub(crate) fn content(
         list.items.push(DisplayItem::EmbeddedScene {
             rect: scaled(b.content_box(), s),
             scene: scene.clone(),
+        });
+    }
+    for (rect, color) in b.table.iter().flat_map(|t| &t.edges) {
+        list.items.push(DisplayItem::FillRect {
+            rect: scaled(*rect, s),
+            color: *color,
+            border_radius: 0.0.into(),
         });
     }
     let c = b.content_box();

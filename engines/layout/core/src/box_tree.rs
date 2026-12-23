@@ -111,7 +111,8 @@ pub(crate) fn display_box_type(display: Display) -> Option<BoxType> {
         Display::Table | Display::InlineTable => BoxType::Table,
         Display::TableRow => BoxType::TableRow,
         Display::TableCell => BoxType::TableCell,
-        Display::None | Display::TableColumn | Display::TableColumnGroup => return None,
+        Display::TableColumn | Display::TableColumnGroup => BoxType::TableColumn,
+        Display::None => return None,
     })
 }
 
@@ -129,6 +130,7 @@ pub fn build_box_node<D: DocumentView>(
             }
 
             let mut box_type = display_box_type(style.display)?;
+            raw_children = fix_table_children(box_type, &style, raw_children);
             // Block-in-inline: an inline that contains block-level boxes is
             // split around them in CSS 2.1 §9.2.1.1. Approximate the split by
             // making the inline itself block-level, so its block children
@@ -136,10 +138,12 @@ pub fn build_box_node<D: DocumentView>(
             if box_type == BoxType::Inline && raw_children.iter().any(LayoutBox::is_block_level) {
                 box_type = BoxType::Block;
             }
-            // Floats are blockified (CSS 2.1 §9.7).
-            let floating = style.float != Float::None
-                && !matches!(style.position, Position::Absolute | Position::Fixed);
-            if floating && matches!(box_type, BoxType::Inline | BoxType::InlineBlock) {
+            // Floats and positioned boxes are blockified (CSS 2.1 §9.7).
+            let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
+            let floating = style.float != Float::None && !positioned;
+            if floating && matches!(box_type, BoxType::Inline | BoxType::InlineBlock)
+                || (floating || positioned) && is_table_part(style.display)
+            {
                 box_type = BoxType::Block;
             }
 
@@ -225,8 +229,13 @@ pub fn build_box_node<D: DocumentView>(
                     });
                 }
             }
+            let columns = if box_type == BoxType::TableColumn {
+                "span"
+            } else {
+                "colspan"
+            };
             layout_box.table_col_span = node
-                .attr("colspan")
+                .attr(columns)
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(1)
                 .clamp(1, 256);
@@ -234,7 +243,8 @@ pub fn build_box_node<D: DocumentView>(
                 .attr("rowspan")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(1)
-                .clamp(1, 256);
+                // 0 spans the rest of the row group.
+                .min(65534);
             if node.element_name().is_some_and(|n| n.local == "svg") {
                 return Some(layout_box);
             }
@@ -330,109 +340,10 @@ pub fn build_box_node<D: DocumentView>(
 
             // Whitespace-only anonymous items between block/flex/grid/table children
             // do not generate boxes. Keep them inside an inline formatting context.
-            let has_block = raw_children.iter().any(LayoutBox::is_block_level);
-            // Without inline content, white space beside floats and positioned boxes makes no line.
-            let blank = |c: &LayoutBox| {
-                c.box_type == BoxType::Text
-                    && matches!(
-                        c.style.white_space,
-                        WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
-                    )
-                    && c.text_content.as_ref().is_some_and(|t| {
-                        t.chars()
-                            .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-                    })
-            };
-            let detached = |c: &LayoutBox| c.is_out_of_flow() || c.is_floating();
-            let only_detached = box_type != BoxType::Inline
-                && raw_children.iter().any(detached)
-                && raw_children.iter().all(|c| detached(c) || blank(c));
-            if has_block
-                || only_detached
-                || matches!(
-                    box_type,
-                    BoxType::Flex | BoxType::Grid | BoxType::Table | BoxType::TableRow
-                )
-            {
-                raw_children.retain(|c| !blank(c));
+            layout_box.children = arrange_children(box_type, &style, raw_children);
+            if box_type == BoxType::Table {
+                resolve_table_borders(&mut layout_box);
             }
-
-            // Flex and grid items: each contiguous run of text becomes an
-            // anonymous block item, and inline children are blockified.
-            if matches!(box_type, BoxType::Flex | BoxType::Grid) {
-                let mut items = Vec::with_capacity(raw_children.len());
-                let mut run: Vec<LayoutBox> = Vec::new();
-                let flush = |run: &mut Vec<LayoutBox>, items: &mut Vec<LayoutBox>| {
-                    if !run.is_empty() {
-                        let mut anon =
-                            LayoutBox::new(None, BoxType::AnonymousBlock, anonymous_style(&style));
-                        anon.children = std::mem::take(run);
-                        items.push(anon);
-                    }
-                };
-                for mut child in raw_children.drain(..) {
-                    if child.box_type == BoxType::Text {
-                        run.push(child);
-                        continue;
-                    }
-                    flush(&mut run, &mut items);
-                    if !matches!(child.style.position, Position::Absolute | Position::Fixed) {
-                        if child.box_type == BoxType::Inline && child.text_content.is_none() {
-                            child.box_type = BoxType::Block;
-                        }
-                        child.inline_level = false;
-                    }
-                    items.push(child);
-                }
-                flush(&mut run, &mut items);
-                raw_children = items;
-            }
-
-            // Anonymous block box generation for mixed inline and block siblings
-            if box_type == BoxType::Block
-                || box_type == BoxType::TableCell
-                || box_type == BoxType::InlineBlock
-            {
-                let is_block_level = LayoutBox::is_block_level;
-                let has_block_child = raw_children.iter().any(is_block_level);
-                let has_inline_child = raw_children
-                    .iter()
-                    .any(|c| !is_block_level(c) && !detached(c));
-                if has_block_child && has_inline_child {
-                    let mut clustered = Vec::new();
-                    let mut current_inlines = Vec::new();
-                    for child in raw_children {
-                        // Floats and positioned boxes stay in the line they appear in.
-                        let joins = !detached(&child) || !current_inlines.is_empty();
-                        if !is_block_level(&child) && joins {
-                            current_inlines.push(child);
-                        } else {
-                            if !current_inlines.is_empty() {
-                                let mut anon = LayoutBox::new(
-                                    None,
-                                    BoxType::AnonymousBlock,
-                                    anonymous_style(&style),
-                                );
-                                anon.children = std::mem::take(&mut current_inlines);
-                                clustered.push(anon);
-                            }
-                            clustered.push(child);
-                        }
-                    }
-                    if !current_inlines.is_empty() {
-                        let mut anon =
-                            LayoutBox::new(None, BoxType::AnonymousBlock, anonymous_style(&style));
-                        anon.children = current_inlines;
-                        clustered.push(anon);
-                    }
-                    layout_box.children = clustered;
-                } else {
-                    layout_box.children = raw_children;
-                }
-            } else {
-                layout_box.children = raw_children;
-            }
-
             Some(layout_box)
         }
         NodeKind::Text => {

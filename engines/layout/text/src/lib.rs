@@ -133,7 +133,29 @@ pub(crate) fn text_style(
     }
 }
 
+/// The first baseline of a box, in document coordinates: that of its first line, or of its
+/// first row for a table (CSS 2.1 §17.5.3).
+pub fn first_baseline(b: &LayoutBox) -> Option<f64> {
+    if let Some(line) = b.lines.first() {
+        return Some(b.content_box().y + line.baseline);
+    }
+    let cells = b.box_type == BoxType::TableRow;
+    let mut baselines = b
+        .children
+        .iter()
+        .filter(|c| !c.is_out_of_flow() && !c.is_floating() && !c.is_caption())
+        .filter_map(first_baseline);
+    if cells {
+        baselines.reduce(f64::max)
+    } else {
+        baselines.next()
+    }
+}
+
 pub fn last_baseline(b: &LayoutBox) -> Option<f64> {
+    if b.box_type == BoxType::Table {
+        return first_baseline(b);
+    }
     if let Some(line) = b.lines.last() {
         return Some(b.content_box().y + line.baseline);
     }
@@ -160,7 +182,7 @@ pub(crate) fn append_inline(
         return;
     }
     if b.is_atomic_inline() || b.form_state.is_some() || b.image.is_some() || b.svg.is_some() {
-        let id = b.node.map(|k| k.as_u64()).unwrap_or(0);
+        let id = b.inline_id();
         let vertical_align = match b.style.vertical_align {
             crate::VerticalAlign::Baseline => parley::VerticalAlign::default(),
             crate::VerticalAlign::Middle => parley::VerticalAlign::MIDDLE,

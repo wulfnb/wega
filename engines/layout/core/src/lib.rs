@@ -11,6 +11,7 @@ pub use wega_dom::layout::{BoxModel, ClientBox, ContentBox, Insets, Point, Rect,
 use wega_image::SvgGraphic;
 use wega_style::*;
 
+mod anonymous;
 mod box_model;
 mod box_tree;
 mod context;
@@ -19,10 +20,13 @@ mod floats;
 mod generated;
 mod geometry;
 pub mod resources;
+mod table_grid;
 
+use anonymous::*;
 pub use box_model::*;
 pub use box_tree::*;
 pub use context::*;
 pub use floats::*;
 use generated::*;
 pub use geometry::*;
+pub use table_grid::*;

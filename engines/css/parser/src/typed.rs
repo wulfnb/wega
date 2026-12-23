@@ -36,7 +36,8 @@ pub enum PropertyDeclaration {
     Display(Display),
     Position(Position),
     BoxSizing(BoxSizing),
-    Visibility(bool),
+    /// `(visible, collapse)`.
+    Visibility(bool, bool),
     PointerEvents(bool),
     Width(Length),
     Height(Length),
@@ -69,9 +70,17 @@ pub enum PropertyDeclaration {
     /// A border width in px or a length resolved against the font size when applied.
     BorderWidth(Side, Length),
     BorderColor(Side, Color),
-    /// Whether the side's style hides it (`none` or `hidden`).
-    BorderStyleHidden(Side, bool),
-    BorderSpacing(Length),
+    BorderStyle(Side, BorderStyle),
+    // Tables.
+    /// `(horizontal, vertical)`.
+    BorderSpacing(Length, Length),
+    BorderCollapse(bool),
+    /// `caption-side: bottom`.
+    CaptionBottom(bool),
+    /// `empty-cells: hide`.
+    EmptyCellsHide(bool),
+    /// `table-layout: fixed`.
+    TableFixed(bool),
     // Font and text.
     FontFamily(String),
     FontWeight(f32),
@@ -351,7 +360,7 @@ impl PropertyDeclaration {
             "position" => Position::parse(value).map(P::Position),
             "box-sizing" => BoxSizing::parse(value).map(P::BoxSizing),
             "visibility" => matches!(value, "visible" | "hidden" | "collapse")
-                .then(|| P::Visibility(value == "visible")),
+                .then(|| P::Visibility(value == "visible", value == "collapse")),
             "pointer-events" => {
                 matches!(value, "auto" | "none").then(|| P::PointerEvents(value == "auto"))
             }
@@ -420,16 +429,25 @@ impl PropertyDeclaration {
                     .or_else(|| css_number(v))
                     .map(|op| P::Opacity(op.clamp(0.0, 1.0) as f32))
             }
-            "border-spacing" => length(P::BorderSpacing),
+            "border-spacing" => {
+                let lengths: Option<Vec<Length>> =
+                    components(value).into_iter().map(Length::parse).collect();
+                match lengths.as_deref() {
+                    Some([both]) => Some(P::BorderSpacing(*both, *both)),
+                    Some([x, y]) => Some(P::BorderSpacing(*x, *y)),
+                    _ => None,
+                }
+            }
+            "border-collapse" => keyword(&lower, "collapse", "separate").map(P::BorderCollapse),
+            "caption-side" => keyword(&lower, "bottom", "top").map(P::CaptionBottom),
+            "empty-cells" => keyword(&lower, "hide", "show").map(P::EmptyCellsHide),
+            "table-layout" => keyword(&lower, "fixed", "auto").map(P::TableFixed),
             p if border_side(p).is_some() => {
                 let (side, rest) = border_side(p).unwrap();
                 match rest {
                     "width" => border_width(value).map(|w| P::BorderWidth(side, w)),
                     "color" => Color::parse(value).map(|c| P::BorderColor(side, c)),
-                    "style" => Some(P::BorderStyleHidden(
-                        side,
-                        matches!(value, "none" | "hidden"),
-                    )),
+                    "style" => BorderStyle::parse(value).map(|v| P::BorderStyle(side, v)),
                     _ => return Parsed::Deferred,
                 }
             }
@@ -507,6 +525,11 @@ impl PropertyDeclaration {
         };
         typed.map_or(Parsed::Invalid, Parsed::Typed)
     }
+}
+
+/// Whether `value` is `on` rather than `off`, if it is either.
+fn keyword(value: &str, on: &str, off: &str) -> Option<bool> {
+    (value == on || value == off).then_some(value == on)
 }
 
 #[cfg(test)]

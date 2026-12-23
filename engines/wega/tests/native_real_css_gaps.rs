@@ -145,7 +145,7 @@ fn tailwind_v4_layers_supports_property_and_host_variables() {
     let b = style(&d, "b");
     assert_eq!(b.borders.bottom.width, 2.0);
     assert_eq!(rgba(b.borders.bottom.color), (1, 2, 3, 255));
-    assert!(!b.border_hidden[2]);
+    assert!(!b.border_styles[2].is_none());
 }
 
 #[test]

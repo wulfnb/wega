@@ -54,24 +54,14 @@ pub(crate) fn apply_declaration(style: &mut ComputedStyle, prop: &str, val: &str
                 width: 3.0,
                 color: style.color,
             };
-            let mut styled = false;
+            let mut border_style = BorderStyle::None;
             for part in components(val) {
                 if let Some(w) = border_width(style, part) {
                     side.width = w;
                 } else if let Some(c) = color_value(style, part) {
                     side.color = c;
-                } else if matches!(
-                    part.to_ascii_lowercase().as_str(),
-                    "solid"
-                        | "dotted"
-                        | "dashed"
-                        | "double"
-                        | "groove"
-                        | "ridge"
-                        | "inset"
-                        | "outset"
-                ) {
-                    styled = true;
+                } else if let Some(v) = BorderStyle::parse(part) {
+                    border_style = v;
                 }
             }
             let indices: &[usize] = match prop {
@@ -82,7 +72,7 @@ pub(crate) fn apply_declaration(style: &mut ComputedStyle, prop: &str, val: &str
                 _ => &[0, 1, 2, 3],
             };
             for &i in indices {
-                style.border_hidden[i] = !styled;
+                style.border_styles[i] = border_style;
                 *border_side(style, i) = side;
             }
         }
@@ -95,7 +85,7 @@ pub(crate) fn apply_declaration(style: &mut ComputedStyle, prop: &str, val: &str
                     *p.get(2).unwrap_or(&p[0]),
                     *p.get(3).or(p.get(1)).unwrap_or(&p[0]),
                 ];
-                style.border_hidden = values.map(|p| matches!(p, "none" | "hidden"));
+                style.border_styles = values.map(|p| BorderStyle::parse(p).unwrap_or_default());
             }
         }
         "border-width" | "border-color" => {

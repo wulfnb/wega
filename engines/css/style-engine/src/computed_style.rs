@@ -17,7 +17,7 @@ pub struct ComputedStyle {
     pub margin: RectLengths,
     pub padding: RectLengths,
     pub borders: Borders,
-    pub border_hidden: [bool; 4],
+    pub border_styles: [BorderStyle; 4],
     pub top: Length,
     pub right: Length,
     pub bottom: Length,
@@ -86,7 +86,17 @@ pub struct ComputedStyle {
     pub grid_column_name: Option<String>,
     pub grid_row_name: Option<String>,
     pub grid_template_areas: Vec<Vec<String>>,
-    pub border_spacing: f64,
+    /// `(horizontal, vertical)`.
+    pub border_spacing: (f64, f64),
+    pub border_collapse: bool,
+    /// `caption-side: bottom`.
+    pub caption_bottom: bool,
+    /// `empty-cells: hide`.
+    pub empty_cells_hide: bool,
+    /// `table-layout: fixed`.
+    pub table_fixed: bool,
+    /// `visibility: collapse`, which also hides the box.
+    pub visibility_collapse: bool,
     /// Corner radii (top-left, top-right, bottom-right, bottom-left) as `(px, percent)`;
     /// the percentage resolves against the border box. Elliptical radii use their
     /// horizontal value.
@@ -134,7 +144,7 @@ impl Default for ComputedStyle {
             margin: RectLengths::default(),
             padding: RectLengths::default(),
             borders: Borders::default(),
-            border_hidden: [false; 4],
+            border_styles: [BorderStyle::None; 4],
             top: Length::Auto,
             right: Length::Auto,
             bottom: Length::Auto,
@@ -191,7 +201,12 @@ impl Default for ComputedStyle {
             grid_column_name: None,
             grid_row_name: None,
             grid_template_areas: Vec::new(),
-            border_spacing: 2.0,
+            border_spacing: (0.0, 0.0),
+            border_collapse: false,
+            caption_bottom: false,
+            empty_cells_hide: false,
+            table_fixed: false,
+            visibility_collapse: false,
             border_radii: [(0.0, 0.0); 4],
             transform: None,
             transform_origin: (Length::Percent(50.0), Length::Percent(50.0)),

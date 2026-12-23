@@ -34,7 +34,9 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::Display(v) => style.display = v,
         P::Position(v) => style.position = v,
         P::BoxSizing(v) => style.box_sizing = v,
-        P::Visibility(v) => style.visible = v,
+        P::Visibility(visible, collapse) => {
+            (style.visible, style.visibility_collapse) = (visible, collapse);
+        }
         P::PointerEvents(v) => style.pointer_events = v,
         P::Width(v) => style.width = v,
         P::Height(v) => style.height = v,
@@ -64,8 +66,12 @@ pub(crate) fn apply_typed(style: &mut ComputedStyle, declaration: PropertyDeclar
         P::Opacity(v) => style.opacity = v,
         P::BorderWidth(s, v) => border_side(style, index(s)).width = px(v),
         P::BorderColor(s, v) => border_side(style, index(s)).color = v,
-        P::BorderStyleHidden(s, v) => style.border_hidden[index(s)] = v,
-        P::BorderSpacing(v) => style.border_spacing = px(v),
+        P::BorderStyle(s, v) => style.border_styles[index(s)] = v,
+        P::BorderSpacing(x, y) => style.border_spacing = (px(x), px(y)),
+        P::BorderCollapse(v) => style.border_collapse = v,
+        P::CaptionBottom(v) => style.caption_bottom = v,
+        P::EmptyCellsHide(v) => style.empty_cells_hide = v,
+        P::TableFixed(v) => style.table_fixed = v,
         P::FontFamily(v) => style.font_family = v,
         P::FontWeight(v) => style.font_weight = v,
         P::FontItalic(v) => style.font_italic = v,

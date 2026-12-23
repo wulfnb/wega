@@ -24,6 +24,8 @@ thead { display: table-header-group; }
 tbody { display: table-row-group; }
 tfoot { display: table-footer-group; }
 tr { display: table-row; }
+thead, tbody, tfoot, table > tr { vertical-align: middle; }
+tr, td, th { vertical-align: inherit; }
 td, th { display: table-cell; padding: 1px; }
 th { font-weight: bold; text-align: center; }
 img, video, canvas, svg, iframe, embed, object { display: inline-block; }

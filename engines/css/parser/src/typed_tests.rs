@@ -108,7 +108,7 @@ mod parsing {
         );
         assert_eq!(
             typed("border-bottom-style", "hidden"),
-            P::BorderStyleHidden(Side::Bottom, true)
+            P::BorderStyle(Side::Bottom, BorderStyle::None)
         );
         assert_eq!(typed("font-weight", "bold"), P::FontWeight(700.0));
         assert_eq!(

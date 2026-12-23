@@ -7,6 +7,8 @@ use wega_style::*;
 
 mod inline;
 mod intrinsic;
+mod table_columns;
 
 pub use inline::*;
 pub use intrinsic::*;
+pub use table_columns::*;

@@ -62,7 +62,7 @@ pub fn assign_inline_geometry(children: &mut [LayoutBox], lines: &[LineBox], x: 
             if let Some(ibox) = lines
                 .iter()
                 .flat_map(|l| &l.inline_boxes)
-                .find(|ib| child.node.is_some_and(|k| k.as_u64() == ib.id))
+                .find(|ib| ib.id == child.inline_id())
             {
                 let target_x = x + ibox.rect.x + child.margin.left;
                 let target_y = y + ibox.rect.y + child.margin.top;

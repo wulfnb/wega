@@ -51,6 +51,14 @@ pub fn intrinsic_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     if b.children.is_empty() {
         return 0.0;
     }
+    if b.box_type == BoxType::Table {
+        let columns = TableColumns::measure(b, &TableGrid::new(b), 0.0, depth);
+        return if min {
+            columns.min_width().max(columns.caption)
+        } else {
+            columns.max_width().max(columns.caption)
+        };
+    }
     // Controls whose content is generated text (an input's value, a select's
     // label) are measured as that text; a <button> with element content is
     // measured like any other box.
@@ -100,7 +108,7 @@ pub fn intrinsic_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     let inline_level = |c: &LayoutBox| {
         matches!(c.box_type, BoxType::Inline | BoxType::Text) || c.is_atomic_inline()
     };
-    let flow = !matches!(b.box_type, BoxType::Flex | BoxType::Grid | BoxType::Table);
+    let flow = !matches!(b.box_type, BoxType::Flex | BoxType::Grid);
     if flow && in_flow().all(|c| c.is_floating() || inline_level(c)) {
         let content = if has_atomic_inline(&b.children) {
             inline_pieces(&b.children, min, depth)

@@ -234,7 +234,13 @@ pub(crate) fn background(b: &LayoutBox, list: &mut DisplayList, s: f64) {
     let Some((iw, ih)) = size else {
         return;
     };
-    let r = b.padding_box();
+    let outer = b.decoration_box();
+    let r = Rect {
+        x: outer.x + b.border.left,
+        y: outer.y + b.border.top,
+        width: (outer.width - b.border.left - b.border.right).max(0.0),
+        height: (outer.height - b.border.top - b.border.bottom).max(0.0),
+    };
     let (w, h) = b
         .style
         .background_size
@@ -266,7 +272,7 @@ pub(crate) fn background(b: &LayoutBox, list: &mut DisplayList, s: f64) {
         1
     };
     list.items.push(DisplayItem::PushClip {
-        rect: scaled(b.border_box, s),
+        rect: scaled(outer, s),
         border_radius: radii(b, s),
     });
     let mut budget = 4096;

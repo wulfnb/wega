@@ -68,6 +68,11 @@ pub(crate) fn cascade<D: DocumentView>(
         line_height_factor: p.line_height_factor,
         color: p.color,
         text_fill_color: p.text_fill_color,
+        border_spacing: p.border_spacing,
+        border_collapse: p.border_collapse,
+        caption_bottom: p.caption_bottom,
+        empty_cells_hide: p.empty_cells_hide,
+        visibility_collapse: p.visibility_collapse,
         visible: p.visible,
         pointer_events: p.pointer_events,
         cursor: p.cursor.clone(),
@@ -323,9 +328,30 @@ pub(crate) fn cascade<D: DocumentView>(
         "color" => 1,
         _ => 2,
     });
+    // `border-width` starts as `medium` and `border-color` as the element's own color; the
+    // width of a side without a style is dropped at the end.
+    let mut borders_ready = false;
     for decl in matched {
         if decl.property.starts_with("--") {
             continue;
+        }
+        if !borders_ready
+            && !matches!(
+                decl.property.as_str(),
+                "writing-mode" | "direction" | "font-size" | "color"
+            )
+        {
+            borders_ready = true;
+            let side = BorderSide {
+                width: 3.0,
+                color: style.color,
+            };
+            style.borders = Borders {
+                top: side,
+                right: side,
+                bottom: side,
+                left: side,
+            };
         }
         match decl.typed {
             Parsed::Typed(typed) => {
@@ -346,6 +372,10 @@ pub(crate) fn cascade<D: DocumentView>(
             "color"
                 | "-webkit-text-fill-color"
                 | "visibility"
+                | "border-collapse"
+                | "border-spacing"
+                | "caption-side"
+                | "empty-cells"
                 | "pointer-events"
                 | "cursor"
                 | "quotes"
@@ -406,16 +436,16 @@ pub(crate) fn cascade<D: DocumentView>(
             }
         }
     }
-    for (side, hidden) in [
+    for (side, line) in [
         &mut style.borders.top,
         &mut style.borders.right,
         &mut style.borders.bottom,
         &mut style.borders.left,
     ]
     .into_iter()
-    .zip(style.border_hidden)
+    .zip(style.border_styles)
     {
-        if hidden {
+        if line.is_none() {
             side.width = 0.0;
         }
     }
@@ -487,7 +517,7 @@ pub(crate) fn copy_property(target: &mut ComputedStyle, source: &ComputedStyle, 
     "width"=>width,"height"=>height,"min-width"=>min_width,"max-width"=>max_width,"min-height"=>min_height,"max-height"=>max_height,
     "margin"=>margin,"padding"=>padding,"border"=>borders,"font-size"=>font_size,"font-family"=>font_family,
     "font-weight"=>font_weight,"font-style"=>font_italic,"white-space"=>white_space,"text-align"=>text_align,
-    "opacity"=>opacity,"visibility"=>visible,"pointer-events"=>pointer_events,"cursor"=>cursor,"content"=>content,"quotes"=>quotes,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
+    "opacity"=>opacity,"visibility"=>visible,"border-collapse"=>border_collapse,"border-spacing"=>border_spacing,"caption-side"=>caption_bottom,"empty-cells"=>empty_cells_hide,"table-layout"=>table_fixed,"pointer-events"=>pointer_events,"cursor"=>cursor,"content"=>content,"quotes"=>quotes,"top"=>top,"right"=>right,"bottom"=>bottom,"left"=>left,"z-index"=>z_index,
     "transform"=>transform,"box-shadow"=>box_shadow,"filter"=>filter,"background-clip"=>background_clip_text,
     "-webkit-text-fill-color"=>text_fill_color,"border-radius"=>border_radii,
     "overflow-x"=>overflow_x,"overflow-y"=>overflow_y,"flex-direction"=>flex_direction,
