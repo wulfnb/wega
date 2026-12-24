@@ -66,7 +66,7 @@ pub fn style(ctx: &egui::Context) {
         widget.expansion = 0.0;
     }
     style.visuals.faint_bg_color = colors.surface;
-    style.visuals.code_bg_color = colors.inset;
+    style.visuals.code.bg_color = colors.inset;
     style.visuals.hyperlink_color = colors.accent;
     style.visuals.warn_fg_color = colors.amber;
     style.visuals.error_fg_color = colors.danger;
