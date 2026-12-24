@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   packages: read
+  actions: read # the gates look up why a macOS job did not run
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -55,6 +56,29 @@ jobs:
     uses: ./.github/workflows/standalone-engine-validation.yml
     permissions:
       contents: read
+
+  # The desktop suites wait for this, not for engine-validation itself, so a missing
+  # macOS runner there does not also skip the Windows suite.
+  engine-ready:
+    name: Engine validation outcome
+    needs: engine-validation
+    if: ${{ !cancelled() && needs.engine-validation.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-scope.py
+          sparse-checkout-cone-mode: false
+      - name: Engine validation passed wherever it could run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-scope.py check --macos 'engine-validation=Required engine validation / '
 
   lint:
     name: Code Quality & Lints
@@ -199,11 +223,12 @@ jobs:
 
   desktop-macos:
     name: Desktop Native & Engine Suite (macOS)
-    needs: [changes, lint, engine-validation]
+    needs: [changes, lint, engine-validation, engine-ready]
     if: |
-      !failure() && !cancelled() &&
+      !cancelled() &&
+      needs.lint.result == 'success' &&
       needs.changes.outputs.desktop-macos == 'true' &&
-      (needs.engine-validation.result == 'success' || needs.engine-validation.result == 'skipped')
+      (needs.engine-validation.result == 'skipped' || needs.engine-ready.result == 'success')
     runs-on: macos-15
     timeout-minutes: 90
     # No job-level CARGO_* variables: they are part of rust-cache's key, and the
@@ -457,11 +482,12 @@ jobs:
 
   desktop-windows:
     name: Desktop Build & Launch (Windows)
-    needs: [changes, lint, engine-validation]
+    needs: [changes, lint, engine-validation, engine-ready]
     if: |
-      !failure() && !cancelled() &&
+      !cancelled() &&
+      needs.lint.result == 'success' &&
       needs.changes.outputs.desktop-windows == 'true' &&
-      (needs.engine-validation.result == 'success' || needs.engine-validation.result == 'skipped')
+      (needs.engine-validation.result == 'skipped' || needs.engine-ready.result == 'success')
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -562,8 +588,10 @@ jobs:
           sparse-checkout: scripts/ci-scope.py
           sparse-checkout-cone-mode: false
       # A job may be skipped only when the scope did not select it; a skip caused by
-      # a failed dependency of a selected job fails the gate.
+      # a failed dependency of a selected job fails the gate. A macOS job that no
+      # runner picked up is only a warning.
       - name: Verify every selected check passed
         env:
+          GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/ci-scope.py gate

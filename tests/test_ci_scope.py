@@ -1,9 +1,11 @@
 """Pull-request scoping may skip work, but never a check a change can break."""
+import contextlib
 import importlib.util
 import io
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('ci_scope', ROOT / 'scripts/ci-scope.py')
@@ -90,7 +92,79 @@ class GateTests(unittest.TestCase):
         self.assertEqual(scope.gate({}), ['changes: None'])
 
 
+def leg(name, conclusion='success', labels=('ubuntu-24.04',), steps=1, runner='GitHub Actions 1', status='completed'):
+    return {'name': name, 'status': status, 'conclusion': conclusion, 'labels': list(labels),
+            'steps': [{}] * steps, 'runner_name': runner}
+
+
+def no_runner(name, labels=('macos-15',)):
+    return leg(name, 'cancelled', labels, steps=0, runner='')
+
+
+ENGINE = 'Required engine validation / Native ('
+DESKTOP = 'Desktop Native & Engine Suite (macOS)'
+
+
+class MissingRunnerTests(unittest.TestCase):
+    def setUp(self):
+        # Printed for real, these would become warnings on the CI run itself.
+        output = contextlib.redirect_stdout(io.StringIO())
+        output.__enter__()
+        self.addCleanup(output.__exit__, None, None, None)
+
+    def gate(self, job, jobs, result='abandoned'):
+        return scope.gate(needs({job}, {job: result}), lambda: jobs)
+
+    def test_a_macos_job_without_a_runner_only_warns(self):
+        self.assertEqual(self.gate('desktop-macos', [no_runner(DESKTOP)]), [])
+        self.assertEqual(self.gate('engine-validation', [leg(ENGINE + 'ubuntu)'), no_runner(ENGINE + 'macos)')]), [])
+
+    def test_other_legs_must_still_pass(self):
+        for other in (leg(ENGINE + 'ubuntu)', 'failure'), leg(ENGINE + 'ubuntu)', 'cancelled'),
+                      no_runner(ENGINE + 'windows)', ['windows-2022'])):
+            self.assertEqual(len(self.gate('engine-validation', [other, no_runner(ENGINE + 'macos)')])), 1)
+
+    def test_a_macos_job_that_started_must_pass(self):
+        for conclusion in ('failure', 'cancelled', 'timed_out'):
+            self.assertEqual(len(self.gate('desktop-macos', [leg(DESKTOP, conclusion, ['macos-15'])])), 1)
+
+    def test_cancelled_runs_and_other_platforms_fail_without_a_lookup(self):
+        def fetch():
+            raise AssertionError('no lookup expected')
+        self.assertEqual(len(scope.gate(needs({'desktop-macos'}, {'desktop-macos': 'cancelled'}), fetch)), 1)
+        self.assertEqual(len(scope.gate(needs({'desktop-windows'}, {'desktop-windows': 'abandoned'}), fetch)), 1)
+
+    def test_unfinished_or_unknown_jobs_fail(self):
+        waits = []
+        for jobs in ([], [leg(DESKTOP, None, status='in_progress')]):
+            self.assertFalse(scope.only_runner_missing(DESKTOP, lambda: jobs, waits.append))
+        self.assertEqual(len(waits), 10)
+
+    def test_check_requires_every_need(self):
+        legs = {'build': 'Package ('}
+        jobs = [leg('Package (Intel)'), no_runner('Package (Apple)')]
+        value = {'build': {'result': 'abandoned'}, 'linux': {'result': 'success'}}
+        self.assertEqual(scope.check(value, legs, lambda: jobs), [])
+        value['linux']['result'] = 'skipped'
+        self.assertEqual(scope.check(value, legs, lambda: jobs), ['linux: skipped'])
+
+    def test_run_jobs_refuses_an_incomplete_page(self):
+        env = {'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1'}
+        for total, ok in ((1, True), (2, False)):
+            with mock.patch.object(scope.subprocess, 'check_output', return_value=json.dumps({'total_count': total, 'jobs': [{}]})):
+                if ok:
+                    self.assertEqual(scope.run_jobs(env), [{}])
+                else:
+                    self.assertRaises(RuntimeError, scope.run_jobs, env)
+
+
 class CommandTests(unittest.TestCase):
+    def test_check_exit_code_follows_failures(self):
+        for result, expected in (('success', 0), ('failure', 1)):
+            code = scope.main(['check', '--macos', 'a=A ('], {'NEEDS': json.dumps({'a': {'result': result}})},
+                              io.StringIO(), io.StringIO())
+            self.assertEqual(code, expected)
+
     def test_select_reads_paths_and_writes_outputs(self):
         stdout = io.StringIO()
         code = scope.main(['select'], {'GITHUB_EVENT_NAME': 'pull_request'}, io.StringIO('site/a.js\n\n'), stdout)

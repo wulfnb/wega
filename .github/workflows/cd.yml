@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
 
   build-macos:
     name: Package macOS Bundle (${{ matrix.label }})
@@ -62,10 +63,21 @@ jobs:
       # No Rust cache: release caches for macOS and Windows (~2 GB each) do not fit
       # beside CI's in the 10 GB Actions cache, and evicting CI's slows every PR.
       # See docs/ci-release-fixes.md ("Build cache budget").
+      # Homebrew takes 2-3 minutes when it has prebuilt packages. Without them (Intel,
+      # since September 2026) it compiles for hours. Skip this platform instead: the
+      # job stays green and the release notes say the download is missing.
       - name: Native system dependencies
+        id: deps
+        timeout-minutes: 5
+        continue-on-error: true
         run: brew install pkgconf gstreamer libnice-gstreamer
+      - name: Report a skipped platform
+        if: steps.deps.outcome != 'success'
+        env:
+          LABEL: ${{ matrix.label }}
+        run: echo "::warning::macOS ($LABEL) skipped, its dependencies did not install within 5 minutes"
       - name: Install license notice generator
-        if: matrix.arch == 'arm64'
+        if: steps.deps.outcome == 'success' && matrix.arch == 'arm64'
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-about@0.9.2
@@ -73,13 +85,16 @@ jobs:
       # cargo-binstall fallback compiles without the `cli` feature, installs no
       # binary and still succeeds, so the bundle failed an hour later.
       - name: Install license notice generator (Intel, from source)
-        if: matrix.arch == 'x86_64'
+        if: steps.deps.outcome == 'success' && matrix.arch == 'x86_64'
         run: cargo install cargo-about --version 0.9.2 --features cli --locked
       - name: License notice generator is available
+        if: steps.deps.outcome == 'success'
         run: cargo about --version
       - name: Build and bundle Wega.app
+        if: steps.deps.outcome == 'success'
         run: bash scripts/package-macos.sh
       - name: Both executables match the runner architecture
+        if: steps.deps.outcome == 'success'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -90,24 +105,27 @@ jobs:
           done
       # Cargo caches can restore old reports; every workflow attempt needs a fresh output.
       - name: Verify both engines in the packaged app
+        if: steps.deps.outcome == 'success'
         env:
           WEGA_TEST_ALLOW_LOOPBACK: '1'
         run: env -u WEGA_ENGINE_BINARY -u GST_PLUGIN_PATH -u GST_PLUGIN_SYSTEM_PATH python3 scripts/browser-bench.py --binary target/Wega.app/Contents/MacOS/wega --output target/packaged-compatibility/${{ github.run_id }}-${{ github.run_attempt }} --mode compatibility
       - name: Verify container accounts in the packaged app
+        if: steps.deps.outcome == 'success'
         env:
           WEGA_TEST_ALLOW_LOOPBACK: '1'
         run: env -u WEGA_ENGINE_BINARY -u GST_PLUGIN_PATH -u GST_PLUGIN_SYSTEM_PATH python3 tests/containers_smoke.py --binary target/Wega.app/Contents/MacOS/wega --output target/packaged-containers/${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.deps.outcome == 'success'
         with:
           name: packaged-containers-macos-${{ matrix.arch }}
           path: target/packaged-containers/${{ github.run_id }}-${{ github.run_attempt }}/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.deps.outcome == 'success'
         with:
           name: packaged-compatibility-macos-${{ matrix.arch }}
           path: target/packaged-compatibility/${{ github.run_id }}-${{ github.run_attempt }}/
       - name: Create DMG and ZIP distributions
+        if: steps.deps.outcome == 'success'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -144,6 +162,7 @@ jobs:
           # Create standard portable archive (.zip)
           ditto -c -k --sequesterRsrc --keepParent target/Wega.app "dist/Wega-macOS-$ARCH.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.deps.outcome == 'success'
         with:
           name: macos-${{ matrix.arch }}-dist
           path: dist/*
@@ -460,9 +479,36 @@ jobs:
             dist/Wega-Windows-x64.zip
             dist/Wega-Windows-x64-Setup.exe
 
+  # Everything must pass, except that a macOS job no runner picked up is only a warning.
+  release-gate:
+    name: Release gate
+    needs: [ci-validation, build-macos, build-linux-and-docker, build-windows]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-scope.py
+          sparse-checkout-cone-mode: false
+      # CI's own gate has already judged CI's jobs, so only its verdict counts here.
+      - name: Verify CI and every package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: >-
+          python3 scripts/ci-scope.py check
+          --macos 'ci-validation=/ CI Completion Gate'
+          --macos 'build-macos=Package macOS Bundle ('
+
   publish-release:
     name: Publish GitHub Test Release
-    needs: [ci-validation, build-macos, build-linux-and-docker, build-windows]
+    needs: [release-gate, build-linux-and-docker]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -499,10 +545,18 @@ jobs:
           mkdir -p release-files
           cp release-artifacts/* release-files/
           cd release-files
-          # Refuse a release that silently lost a platform.
-          for file in Wega-macOS-arm64.dmg Wega-macOS-arm64.zip Wega-macOS-x86_64.dmg Wega-macOS-x86_64.zip \
-                      Wega-Linux-x86_64.tar.gz Wega-Windows-x64.zip Wega-Windows-x64-Setup.exe; do
+          # Refuse a release that silently lost a platform. A macOS build may be skipped
+          # (see build-macos); the release notes then say so.
+          for file in Wega-Linux-x86_64.tar.gz Wega-Windows-x64.zip Wega-Windows-x64-Setup.exe; do
             test -s "$file" || { echo "Missing distribution: $file"; exit 1; }
+          done
+          for arch in arm64 x86_64; do
+            if [ -s "Wega-macOS-$arch.dmg" ] && [ -s "Wega-macOS-$arch.zip" ]; then
+              continue
+            elif [ -e "Wega-macOS-$arch.dmg" ] || [ -e "Wega-macOS-$arch.zip" ]; then
+              echo "Incomplete distribution: macOS $arch"; exit 1
+            fi
+            echo "::warning::This release has no macOS $arch build"
           done
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\0' | sort -z | xargs -0 sha256sum > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt ./SHA256SUMS.txt
@@ -548,6 +602,15 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          macos_row() { # label, arch, description
+            if [ -s "release-files/Wega-macOS-$2.dmg" ]; then
+              echo "| **macOS ($1)** | \`Wega-macOS-$2.dmg\` / \`.zip\` | $3 |"
+            else
+              echo "| **macOS ($1)** | Not built for this commit | Any \`Wega-macOS-$2\` file attached below is from an earlier commit and is not in \`SHA256SUMS.txt\` |"
+            fi
+          }
+          apple_silicon=$(macos_row 'Apple Silicon' arm64 "Native macOS app bundle (\`Wega.app\`) for M1 and later, with GStreamer media plugins and AppKit vibrancy")
+          intel=$(macos_row Intel x86_64 'The same app bundle for Intel-based Macs')
           cat > release-notes.md <<EOF
           ## Wega Browser — Test / Preview Release
 
@@ -557,8 +620,8 @@ jobs:
 
           | Platform | Distribution Package | Description |
           | :--- | :--- | :--- |
-          | **macOS (Apple Silicon)** | \`Wega-macOS-arm64.dmg\` / \`.zip\` | Native macOS app bundle (\`Wega.app\`) for M1 and later, with GStreamer media plugins and AppKit vibrancy |
-          | **macOS (Intel)** | \`Wega-macOS-x86_64.dmg\` / \`.zip\` | The same app bundle for Intel-based Macs |
+          $apple_silicon
+          $intel
           | **Windows (x64) installer** | \`Wega-Windows-x64-Setup.exe\` | Per-user installer (no admin rights); run a newer one to update in place, settings and profiles are kept |
           | **Windows (x64) portable** | \`Wega-Windows-x64.zip\` | Portable Windows archive with \`wega.exe\` and documentation |
           | **Linux (x86_64)** | \`Wega-Linux-x86_64.tar.gz\` | Portable Linux archive with standalone launcher and desktop entry |
@@ -591,7 +654,7 @@ jobs:
           a GitHub build-provenance attestation:
 
           \`\`\`sh
-          gh attestation verify Wega-macOS-arm64.dmg --repo $REPOSITORY
+          gh attestation verify Wega-Linux-x86_64.tar.gz --repo $REPOSITORY
           gh attestation verify oci://$IMAGE_NAME:$GITHUB_SHA --repo $REPOSITORY
           \`\`\`
           EOF

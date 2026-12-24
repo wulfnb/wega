@@ -115,6 +115,13 @@ Existing third-party warnings are not a claim of zero security risk.
   The pinned V8 prebuilts already include `x86_64-apple-darwin`; the Intel build is
   checked to be a single-architecture `x86_64` binary. `macos-15-intel` is GitHub's
   last Intel image; when it is retired, drop that matrix row or cross-compile.
+- A missing macOS build does not block CI or a release. A macOS job that no hosted
+  runner picks up (GitHub gives up after about 15 minutes) is a warning in every gate
+  (`scripts/ci-scope.py`). CD also skips a macOS package when its Homebrew setup takes
+  over 5 minutes or fails. Release notes name the missing download. A macOS job that
+  started and failed still fails its gate. To add a missing build later, re-run the
+  release's failed jobs. Homebrew has no Intel packages since September 2026, so the
+  Intel package is skipped until GStreamer is installed another way.
 - The Windows installer is versioned from `Cargo.toml` (previews append the commit),
   closes a running Wega, deletes the previous binaries before copying, and
   `windows-installer-check.ps1` verifies an upgrade on top of an existing install.
