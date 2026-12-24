@@ -186,10 +186,19 @@ jobs:
     if: always()
     needs: [vendor-integrity, prebuilt-availability, spike]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-scope.py
+          sparse-checkout-cone-mode: false
+      # A macOS job that no runner picked up is only a warning.
       - name: Verify all V8 checks passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "Results: $RESULTS"
-          for result in $RESULTS; do test "$result" = success; done
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-scope.py check --macos 'spike=V8 + Blitz spike ('
