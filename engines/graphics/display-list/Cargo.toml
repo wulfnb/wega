@@ -14,7 +14,7 @@ wega-image = { path = "../../graphics/image" }
 wega-dom = { path = "../../dom/core" }
 anyrender = "=0.14.0"
 anyrender_svg = "=0.15.0"
-kurbo = "=0.13.1"
+kurbo = "=0.13.2"
 peniko = "=0.6.1"
 
 [dev-dependencies]

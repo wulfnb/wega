@@ -32,7 +32,7 @@ anyrender = "=0.14.0"
 usvg = "=0.48.1"
 cssparser = "=0.38.0"
 parley = { version = "=0.12.0", features = ["system", "complex-scripts"] }
-kurbo = "=0.13.1"
+kurbo = "=0.13.2"
 peniko = "=0.6.1" 
 tokio = {version="1",features=["rt","time","net","sync"]}
 base64 = "0.23"
@@ -48,7 +48,7 @@ encoding_rs = "0.8.35"
 
 sha2 = "0.11"
 
-wuff = "=0.2.9"
+wuff = "=0.2.10"
 
 keyboard-types = "=0.8.3"
 smol_str = "0.3"
