@@ -11,7 +11,7 @@ description = "Layout box tree, box model, layout context and the formatting-con
 wega-css-invalidation = { path = "../../css/invalidation" }
 wega-css-parser = { path = "../../css/parser" }
 wega-image = { path = "../../graphics/image" }
-anyrender = "=0.14.0"
+anyrender = "=0.16.0"
 kurbo = "=0.13.1"
 peniko = "=0.6.1"
 wega-css-values = { path = "../../css/values" }
