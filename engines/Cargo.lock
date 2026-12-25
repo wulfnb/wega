@@ -1494,7 +1494,7 @@ dependencies = [
  "deno_fs",
  "deno_io",
  "deno_path_util",
- "deno_permissions",
+ "deno_permissions 0.119.0",
  "deno_tls",
  "error_reporter",
  "h2",
@@ -1531,7 +1531,7 @@ dependencies = [
  "deno_io",
  "deno_maybe_sync",
  "deno_path_util",
- "deno_permissions",
+ "deno_permissions 0.119.0",
  "filetime",
  "junction 1.2.0",
  "libc",
@@ -1554,7 +1554,7 @@ dependencies = [
  "async-trait",
  "deno_core",
  "deno_error",
- "deno_permissions",
+ "deno_permissions 0.119.0",
  "deno_subprocess_windows",
  "filetime",
  "libc",
@@ -1598,7 +1598,7 @@ dependencies = [
  "deno_core",
  "deno_error",
  "deno_features",
- "deno_permissions",
+ "deno_permissions 0.119.0",
  "deno_signals",
  "deno_tls",
  "deno_tunnel",
@@ -1653,6 +1653,36 @@ name = "deno_permissions"
 version = "0.119.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c90594920e898c112a21f2908e7cb57233c663980f96c27837c0548eb330e065"
+dependencies = [
+ "capacity_builder",
+ "chrono",
+ "deno_error",
+ "deno_path_util",
+ "deno_terminal",
+ "deno_unsync",
+ "dunce",
+ "fqdn",
+ "ipnet",
+ "libc",
+ "log",
+ "nix 0.30.1",
+ "once_cell",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sys_traits",
+ "thiserror 2.0.24",
+ "unicode-normalization",
+ "url",
+ "which 8.0.7",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "deno_permissions"
+version = "0.120.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef537f06b9b7c29c6d6ff0a4fe6bfb62157c7ee4f3625b06e01270af662a7fb1"
 dependencies = [
  "capacity_builder",
  "chrono",
@@ -1809,7 +1839,7 @@ dependencies = [
  "deno_error",
  "deno_fetch",
  "deno_net",
- "deno_permissions",
+ "deno_permissions 0.119.0",
  "deno_tls",
  "fastwebsockets",
  "h2",
@@ -6802,7 +6832,7 @@ dependencies = [
  "deno_error",
  "deno_fetch",
  "deno_net",
- "deno_permissions",
+ "deno_permissions 0.120.0",
  "deno_tls",
  "deno_web",
  "deno_webidl",
