@@ -77,6 +77,25 @@ fn transform_origin_and_opacity_raster_match_picking() {
     );
 }
 #[test]
+fn a_page_without_dark_styles_stays_readable_in_a_dark_theme() {
+    // Google's consent page: dark text, no background, no `prefers-color-scheme` rules.
+    let mut d = document("<body style='margin:0;color:#2c2c2c'><h1>Bevor Sie</h1></body>");
+    let scene = d.record_scene(&ViewportConfig {
+        width_px: 200,
+        height_px: 200,
+        scale: 1.0,
+        zoom: 1.0,
+        dark: true,
+    });
+    let mut renderer = anyrender_skia::SkiaImageRenderer::new(200, 200);
+    let mut p = Vec::new();
+    renderer.render_to_vec(
+        |s| s.append_scene(scene.clone(), kurbo::Affine::IDENTITY),
+        &mut p,
+    );
+    assert_eq!(pixel(&p, 199, 199), [255, 255, 255, 255]);
+}
+#[test]
 fn independent_border_colors_and_shadow_blur() {
     let mut d = document(
         "<body style='margin:0'><div style='position:absolute;left:30px;top:30px;width:60px;height:60px;background:white;border-top:6px solid red;border-left:8px solid blue;border-right:4px solid green;box-shadow:0px 0px 12px black'></div></body>",
