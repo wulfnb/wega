@@ -336,6 +336,20 @@ impl Browser {
                                 self.traverse(delta > 0);
                             }
                         }
+                        ContentEvent::SubmitForm { url: address, form } => {
+                            // Submitting saves the page's edits, so there is no
+                            // unsaved-changes question here.
+                            match url::Url::parse(&address) {
+                                Ok(url) if matches!(url.scheme(), "http" | "https") => {
+                                    self.submit_form(url, form)
+                                }
+                                _ => self.notify(
+                                    crate::ux::Severity::Warning,
+                                    "This navigation is unavailable.",
+                                    None,
+                                ),
+                            }
+                        }
                         ContentEvent::Navigate(address) => {
                             let current = self.current_url();
                             match url::Url::parse(&address) {

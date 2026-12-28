@@ -107,6 +107,8 @@ pub(crate) struct Snapshot {
     pub accessibility: Option<String>,
     pub accessibility_enabled: bool,
     pub pending_file_dialog: Option<(u64, bool, Vec<String>)>,
+    /// The POST form whose answer is the current document.
+    pub form_document: Option<(url::Url, u64)>,
     pub find_result: Option<(u32, u32, String)>,
     pub frame_tree: Option<protocol::browsing::FrameTree>,
     /// Browser-owned inspector authority and bounded inbound queues for this process.
@@ -290,6 +292,12 @@ impl Snapshot {
                     message,
                     default,
                 });
+            }
+            ContentEvent::FormDocument { url, form } => {
+                self.form_document = url::Url::parse(&url)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+                    .map(|url| (url, form));
             }
             ContentEvent::DialogClosed(id) => {
                 if self
@@ -980,7 +988,15 @@ impl Page {
                         continue;
                     }
                 }
-                if let Request::Load { url, .. } = &request
+                if let Request::LoadForm {
+                    url,
+                    resubmit: true,
+                    ..
+                } = &request
+                    && let Ok(url) = url::Url::parse(url)
+                {
+                    writer_broker.begin_resubmission(&url);
+                } else if let Request::Load { url, .. } | Request::LoadForm { url, .. } = &request
                     && let Ok(url) = url::Url::parse(url)
                 {
                     writer_broker.begin_navigation(&url);
@@ -2465,7 +2481,12 @@ impl Page {
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
-    fn request_load_opt(&self, url: &url::Url, bypass_cache: bool) -> Result<(), String> {
+    fn request_load_opt(
+        &self,
+        url: &url::Url,
+        bypass_cache: bool,
+        form: Option<(u64, bool)>,
+    ) -> Result<(), String> {
         let mut state = self
             .state
             .lock()
@@ -2477,12 +2498,21 @@ impl Page {
             .requests
             .next_document()
             .map_err(|error| error.message)?;
-        self.send(Request::Load {
-            url: url.to_string(),
-            serial: document.0,
-            bypass_cache,
+        self.send(match form {
+            Some((form, resubmit)) => Request::LoadForm {
+                url: url.to_string(),
+                serial: document.0,
+                form,
+                resubmit,
+            },
+            None => Request::Load {
+                url: url.to_string(),
+                serial: document.0,
+                bypass_cache,
+            },
         })?;
         state.lifecycle.navigate();
+        state.form_document = None;
         if let Some(authority) = &mut state.authority {
             authority.invalidate();
         }
@@ -2515,11 +2545,11 @@ impl Page {
         Ok(())
     }
     fn request_load(&self, url: &url::Url) -> Result<(), String> {
-        self.request_load_opt(url, false)
+        self.request_load_opt(url, false, None)
     }
     pub fn reload_bypass_cache(&mut self) -> Result<(), String> {
         if let Ok(url) = url::Url::parse(&self.url()) {
-            self.request_load_opt(&url, true)?;
+            self.request_load_opt(&url, true, None)?;
         }
         Ok(())
     }
@@ -2534,6 +2564,37 @@ impl Page {
     }
     pub fn load_url(&mut self, url: url::Url) -> Result<(), String> {
         self.request_load(&url)?;
+        self.record_load(url);
+        Ok(())
+    }
+    /// Approve a POST form the page announced with `ContentEvent::SubmitForm`.
+    pub fn load_form(&mut self, url: url::Url, form: u64) -> Result<(), String> {
+        self.request_load_opt(&url, false, Some((form, false)))?;
+        self.record_load(url);
+        Ok(())
+    }
+    /// Reloading this page would send a POST form again; ask the user first.
+    pub fn reload_resubmits(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .form_document
+            .is_some()
+    }
+    /// Send the form behind the current document again. Not a new history entry.
+    pub fn resubmit(&mut self) -> Result<(), String> {
+        let form = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .form_document
+            .clone();
+        let Some((url, form)) = form else {
+            return Err("This form submission is no longer available".into());
+        };
+        self.request_load_opt(&url, false, Some((form, true)))
+    }
+    fn record_load(&mut self, url: url::Url) {
         self.history.truncate(self.index + 1);
         self.history.push(url.to_string());
         self.index = self.history.len() - 1;
@@ -2547,7 +2608,6 @@ impl Page {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.url = url.to_string();
         state.lifecycle.observe_loading(true);
-        Ok(())
     }
     pub fn resize(
         &mut self,

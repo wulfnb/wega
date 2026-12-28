@@ -12,7 +12,7 @@ pub mod permissions;
 pub mod queue;
 pub mod requests;
 pub mod storage;
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 pub const MAX_PIXELS: usize = 4096 * 2160;
 pub const MAX_RESULT_BYTES: usize = 128 * 1024;
@@ -44,6 +44,18 @@ pub struct DialogId(pub u64);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ContentEvent {
     Navigate(String),
+    /// A top-level POST form. The worker keeps the body; the browser approves the
+    /// address and answers with `Command::LoadForm`.
+    SubmitForm {
+        url: String,
+        form: u64,
+    },
+    /// The document that just committed is the answer to this POST form, so reloading it
+    /// means sending the form again.
+    FormDocument {
+        url: String,
+        form: u64,
+    },
     Notice(String),
     Compatibility(String),
     ScriptStopped(String),
@@ -139,6 +151,10 @@ pub fn content_event(version: u32, context: DocumentContext, event: ContentEvent
     }
     match event {
         ContentEvent::Navigate(url) => Event::Navigate(url),
+        ContentEvent::SubmitForm { url, .. } => Event::Notice(format!("Form submission to {url}")),
+        ContentEvent::FormDocument { url, .. } => {
+            Event::Notice(format!("Form response from {url}"))
+        }
         ContentEvent::Notice(message) | ContentEvent::ScriptStopped(message) => {
             Event::Notice(message)
         }
@@ -422,6 +438,14 @@ pub enum Command {
         serial: u64,
         #[serde(default)]
         bypass_cache: bool,
+    },
+    /// Load the POST form the worker announced with `ContentEvent::SubmitForm`, or with
+    /// `resubmit` the one it announced with `ContentEvent::FormDocument`.
+    LoadForm {
+        url: String,
+        serial: u64,
+        form: u64,
+        resubmit: bool,
     },
     FrameConsumed {
         slot: u8,
@@ -1090,7 +1114,7 @@ mod tests {
     }
     #[test]
     fn authoritative_storage_capability_and_version() {
-        assert_eq!(VERSION, 26);
+        assert_eq!(VERSION, 27);
         assert!(capabilities(25).contains(&Capability::InspectorStyles));
         assert!(!capabilities(24).contains(&Capability::InspectorStyles));
         assert!(capabilities(26).contains(&Capability::InspectorGeometry));

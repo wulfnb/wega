@@ -165,7 +165,7 @@ fn unsupported_inspector_versions_are_refused() {
 
 #[test]
 fn the_capability_and_version_are_negotiated() {
-    assert_eq!(crate::VERSION, 26);
+    assert_eq!(crate::VERSION, 27);
     assert!(!crate::capabilities(21).contains(&crate::Capability::Inspector));
     assert!(crate::capabilities(22).contains(&crate::Capability::Inspector));
     assert!(
@@ -174,7 +174,7 @@ fn the_capability_and_version_are_negotiated() {
     assert!(crate::supports_version(24));
     assert!(crate::supports_version(25));
     assert!(crate::supports_version(26));
-    assert!(!crate::supports_version(27));
+    assert!(!crate::supports_version(28));
     assert_eq!(INSPECTOR_VERSION, 5);
     assert!(supports_inspector_version(1) && supports_inspector_version(2));
     assert!(supports_inspector_version(3) && supports_inspector_version(5));

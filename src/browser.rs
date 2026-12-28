@@ -944,6 +944,23 @@ impl Browser {
     ) -> Result<bool, String> {
         if matches!(
             command,
+            wega::navigation::Command::Reload | wega::navigation::Command::ReloadBypassCache
+        ) && self
+            .tab()
+            .wega
+            .as_ref()
+            .is_some_and(crate::wega_page::Page::reload_resubmits)
+        {
+            // This question also covers leaving the page, so unsaved edits are not asked about.
+            if self.destructive_action.is_none() && self.page_check.is_none() {
+                self.destructive_action =
+                    Some(crate::page_safety::Action::Resubmit(self.tab().key));
+                self.window.request_redraw();
+            }
+            return Ok(false);
+        }
+        if matches!(
+            command,
             wega::navigation::Command::Load(_)
                 | wega::navigation::Command::Reload
                 | wega::navigation::Command::ReloadBypassCache
@@ -1059,6 +1076,25 @@ impl Browser {
             }
             Err(error) => self.status = Some(error),
         }
+    }
+
+    pub(crate) fn submit_form(&mut self, url: url::Url, form: u64) {
+        let active = self.session.active();
+        let tab = &mut self.session.tabs_mut()[active];
+        let Some(page) = &mut tab.wega else {
+            return;
+        };
+        if let Err(error) = page.load_form(url.clone(), form) {
+            self.status = Some(error);
+            return;
+        }
+        tab.crash = None;
+        self.chrome.address = url.to_string();
+        self.chrome.last_url = self.chrome.address.clone();
+        self.chrome.page_focused = true;
+        self.status = None;
+        self.window.request_redraw();
+        self.changed();
     }
 
     pub(crate) fn toggle_layout(&mut self) {

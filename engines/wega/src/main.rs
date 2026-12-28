@@ -350,6 +350,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     eprintln!("Wega content startup: engine initialized");
     let mut view = engine.create_view(url)?;
+    view.browser_forms = version >= 27;
     eprintln!("Wega content startup: document realm initialized");
     let shared = frame_store.is_some();
     if let Some(store) = frame_store {
@@ -445,7 +446,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 deferred.borrow_mut().push_back(work);
                                 return None;
                             }
-                            Ok(work @ Work::Command(Command::Load { .. } | Command::Stop)) => {
+                            Ok(
+                                work @ Work::Command(
+                                    Command::Load { .. } | Command::LoadForm { .. } | Command::Stop,
+                                ),
+                            ) => {
                                 deferred.borrow_mut().push_back(work);
                                 return None;
                             }
@@ -681,6 +686,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         while let Some(event) = view.events.pop_front() {
             match event {
+                PageEvent::FormDocument { url, form } => {
+                    write(&protocol::content_event(
+                        version,
+                        document_context(&view, serial, version),
+                        ContentEvent::FormDocument {
+                            url: url.to_string(),
+                            form,
+                        },
+                    ))?;
+                }
+                PageEvent::SubmitForm { url, form } => {
+                    write(&protocol::content_event(
+                        version,
+                        document_context(&view, serial, version),
+                        ContentEvent::SubmitForm {
+                            url: url.to_string(),
+                            form,
+                        },
+                    ))?;
+                }
                 PageEvent::FrameAttached {
                     parent,
                     frame,
@@ -1272,6 +1297,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             Url::parse(&url).map_err(|e| e.to_string()).and_then(|url| {
                                 view.load_for_navigation_bypass_cache(url, requested, bypass_cache)
                             })
+                        {
+                            view.stop_for_navigation(requested);
+                            report_commit(&view, serial)?;
+                            write(&protocol::content_event(
+                                version,
+                                document_context(&view, serial, version),
+                                ContentEvent::Notice(error),
+                            ))?;
+                        }
+                    }
+                    Command::LoadForm {
+                        url,
+                        serial: requested,
+                        form,
+                        resubmit: _,
+                    } => {
+                        if serial.checked_add(1) != Some(requested) {
+                            return Err("Reused or out-of-order navigation identity".into());
+                        }
+                        serial = requested;
+                        if let Err(error) = Url::parse(&url)
+                            .map_err(|e| e.to_string())
+                            .and_then(|url| view.load_form_for_navigation(url, requested, form))
                         {
                             view.stop_for_navigation(requested);
                             report_commit(&view, serial)?;

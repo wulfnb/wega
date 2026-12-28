@@ -6,6 +6,8 @@ pub(crate) enum Action {
     Close(u64),
     Discard(u64),
     Navigate(u64, wega::navigation::Command),
+    /// Reload a page that answered a POST form, sending the form again.
+    Resubmit(u64),
     Quit,
 }
 
@@ -24,7 +26,10 @@ impl Browser {
             return true;
         }
         let key = match &action {
-            Action::Close(key) | Action::Discard(key) | Action::Navigate(key, _) => Some(*key),
+            Action::Close(key)
+            | Action::Discard(key)
+            | Action::Navigate(key, _)
+            | Action::Resubmit(key) => Some(*key),
             Action::Quit => None,
         };
         let tabs: Vec<_> = self
@@ -126,7 +131,10 @@ impl Browser {
                 self.quit_requested = true;
                 return;
             }
-            Action::Close(key) | Action::Discard(key) | Action::Navigate(key, _) => key,
+            Action::Close(key)
+            | Action::Discard(key)
+            | Action::Navigate(key, _)
+            | Action::Resubmit(key) => key,
         };
         // Resolve identity at decision time; indices may change while a prompt is open.
         let Some(index) = self.session().tabs().iter().position(|tab| tab.key == key) else {
@@ -144,6 +152,15 @@ impl Browser {
                 }
                 self.changed();
             }
+            Action::Resubmit(_) => {
+                self.select_tab(index);
+                if let Some(page) = &mut self.tab_mut().wega
+                    && let Err(error) = page.resubmit()
+                {
+                    self.status = Some(error);
+                }
+                self.window.request_redraw();
+            }
             Action::Quit => unreachable!(),
         }
     }
@@ -154,18 +171,41 @@ impl Browser {
             Some(Action::Close(_)) => "Close tab",
             Some(Action::Discard(_)) => "Unload tab",
             Some(Action::Navigate(_, _)) => "Leave page",
+            Some(Action::Resubmit(_)) => "Send again",
             _ => "Quit browser",
+        };
+        let (heading, detail, stay) = if matches!(
+            self.destructive_action,
+            Some(Action::Resubmit(_))
+        ) {
+            (
+                "Send the form again?",
+                "This page is the answer to a form you sent. Reloading sends the same information again, which can repeat an action such as a purchase.",
+                "Cancel",
+            )
+        } else {
+            (
+                "Unsaved changes may be lost",
+                "This action discards the live page state. Save your work before continuing. Restoring a tab only reloads its address.",
+                "Keep working",
+            )
         };
         let mut answer = crate::ux::escape(ctx).then_some(false);
         egui::Modal::new(egui::Id::unique("page-state-protection")).show(ctx, |ui| {
             ui.set_max_width(440.0);
-            ui.heading("Unsaved changes may be lost");
-            ui.label("This action discards the live page state. Save your work before continuing. Restoring a tab only reloads its address.");
+            ui.heading(heading);
+            ui.label(detail);
             ui.horizontal(|ui| {
-                let cancel = ui.button("Keep working");
-                if fresh { cancel.request_focus(); }
-                if cancel.clicked() { answer = Some(false); }
-                if ui.button(label).clicked() { answer = Some(true); }
+                let cancel = ui.button(stay);
+                if fresh {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    answer = Some(false);
+                }
+                if ui.button(label).clicked() {
+                    answer = Some(true);
+                }
             });
         });
         if let Some(proceed) = answer {
