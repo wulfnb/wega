@@ -104,6 +104,8 @@ pub(crate) struct Response {
     pub status: u16,
     pub headers: reqwest::header::HeaderMap,
     pub bytes: Vec<u8>,
+    /// The final request was still a POST, i.e. no redirect turned it into a GET.
+    pub posted: bool,
 }
 impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -119,6 +121,7 @@ impl Response {
             status: 200,
             headers,
             bytes,
+            posted: false,
         }
     }
 }
@@ -463,6 +466,7 @@ impl Network {
                 status: response.status,
                 headers,
                 bytes: response.body,
+                posted: context.method == reqwest::Method::POST,
             })
         }))
     }
@@ -686,6 +690,7 @@ impl Network {
                 status: status.as_u16(),
                 headers,
                 bytes,
+                posted: method == reqwest::Method::POST,
             });
         }
         Err("Too many redirects".into())

@@ -1021,6 +1021,8 @@ pub struct NavigationReceipt {
     pub allowed: Vec<Url>,
     pub committed: Option<Url>,
     last: Option<Url>,
+    /// The document that was showing when this navigation began, as the broker saw it.
+    initiator: Option<Url>,
 }
 
 struct Jar {
@@ -1060,6 +1062,14 @@ impl SessionHandle {
         self.session.identity
     }
     pub fn begin_navigation(&self, url: &Url) {
+        self.begin(url, self.session.document());
+    }
+    /// Send the current document's form again. The document that first submitted it stays the
+    /// initiator; otherwise reloading would make a cross-site post look same-site.
+    pub fn begin_resubmission(&self, url: &Url) {
+        self.begin(url, None);
+    }
+    fn begin(&self, url: &Url, initiator: Option<Url>) {
         let mut receipt = self
             .session
             .navigation
@@ -1082,6 +1092,10 @@ impl SessionHandle {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .revoke(self.session.identity.service);
+        }
+        // A navigation that never committed leaves the earlier document showing.
+        if initiator.is_some() {
+            receipt.initiator = initiator;
         }
         receipt.last = None;
         receipt.allowed = vec![url.clone()];
@@ -1746,6 +1760,7 @@ impl Broker {
                 if bytes > MAX_BODY {
                     return Err("Upload exceeds its size limit".into());
                 };
+                let mut origin_header = None;
                 if session.bound {
                     if request.top_level {
                         let receipt = session
@@ -1761,6 +1776,30 @@ impl Broker {
                             return Err(
                                 "Document request lacks browser navigation authority".into()
                             );
+                        }
+                        // Form posts name the submitting document. The worker's claim is not
+                        // trusted: a server uses Origin and SameSite to reject forged posts.
+                        if !matches!(request.method.as_str(), "GET" | "HEAD") {
+                            let initiator = receipt
+                                .initiator
+                                .clone()
+                                .ok_or("Form submission has no initiating document")?;
+                            let origin = initiator.origin();
+                            // As in Fetch, a cross-origin redirect by a third party taints it.
+                            let position = receipt
+                                .allowed
+                                .iter()
+                                .position(|url| url.as_str() == request.url)
+                                .unwrap_or_default();
+                            let tainted = receipt.allowed[..=position].windows(2).any(|hop| {
+                                hop[0].origin() != hop[1].origin() && hop[0].origin() != origin
+                            });
+                            origin_header = Some(if tainted {
+                                "null".into()
+                            } else {
+                                origin.ascii_serialization()
+                            });
+                            request.initiator = Some(initiator);
                         }
                         request.origin = Url::parse(&request.url)
                             .map_err(|error| error.to_string())?
@@ -1883,9 +1922,10 @@ impl Broker {
                                 | ResourceDestination::Font
                         )
                     {
-                        request
-                            .headers
-                            .push(("origin".into(), request.origin.clone()));
+                        request.headers.push((
+                            "origin".into(),
+                            origin_header.unwrap_or_else(|| request.origin.clone()),
+                        ));
                     }
                 }
                 let mut stream = stream.try_clone().map_err(|e| e.to_string())?;
@@ -2609,6 +2649,94 @@ mod tests {
             principal(&url).origin
         );
         serving.join().unwrap();
+    }
+    #[test]
+    fn a_top_level_post_carries_the_brokers_initiator_and_not_the_workers_claim() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = Url::parse(&format!("http://{}/save", server.local_addr().unwrap())).unwrap();
+        // The target sends the post through a second hop, like a hostile open redirect.
+        let hop = target.join("/hop").unwrap();
+        let serving = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for _ in 0..3 {
+                let mut stream = server.accept().unwrap().0;
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                heads.push(String::from_utf8(head).unwrap().to_ascii_lowercase());
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+            heads
+        });
+        let profile = tempfile::tempdir().unwrap();
+        let session = Broker::new()
+            .unwrap()
+            .open_bound_session(
+                profile.path().into(),
+                Policy {
+                    allow_loopback: true,
+                    ..Policy::default()
+                },
+            )
+            .unwrap();
+        let (endpoint, token) = session.endpoint();
+        let remote = Remote::bound(&endpoint, token, session.identity()).unwrap();
+        let mut request = Request::get(&target, 4096);
+        request.method = "POST".into();
+        request.redirect = "manual".into();
+        // The worker claims to be the target itself.
+        request.initiator = Some(target.clone());
+
+        session.begin_navigation(&target);
+        assert!(
+            remote.fetch(&request).is_err(),
+            "A browser-started load has no document to submit a form"
+        );
+        let page = Url::parse("https://page.test/form").unwrap();
+        session.session.navigation.lock().unwrap().last = Some(page.clone());
+        session.begin_navigation(&target);
+        remote.fetch(&request).unwrap();
+
+        // Reloading the answer keeps page.test as the sender, not the target itself.
+        assert!(
+            session
+                .take_committed_principal(Some(target.as_str()))
+                .top_level_site
+                .is_some()
+        );
+        session.begin_resubmission(&target);
+        remote.fetch(&request).unwrap();
+
+        // page.test -> other.test -> target: the third party's redirect hides the origin.
+        session.session.navigation.lock().unwrap().last = Some(page);
+        session.begin_navigation(&Url::parse("https://other.test/").unwrap());
+        session
+            .session
+            .navigation
+            .lock()
+            .unwrap()
+            .allowed
+            .push(hop.clone());
+        request.url = hop.to_string();
+        remote.fetch(&request).unwrap();
+
+        let heads = serving.join().unwrap();
+        assert!(
+            heads[0].contains("origin: https://page.test\r\n"),
+            "{}",
+            heads[0]
+        );
+        assert!(
+            heads[1].contains("origin: https://page.test\r\n"),
+            "{}",
+            heads[1]
+        );
+        assert!(heads[2].contains("origin: null\r\n"), "{}", heads[2]);
     }
     #[test]
     fn capabilities_partition_profiles_share_live_cookies_and_track_policy() {

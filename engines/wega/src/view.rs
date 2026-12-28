@@ -45,6 +45,16 @@ type FetchResult = Result<Response, String>;
 /// Something the browser chrome must act on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
+    /// A top-level POST form waiting for the browser's approval.
+    SubmitForm {
+        url: Url,
+        form: u64,
+    },
+    /// The new document answers this POST form; reloading it sends the form again.
+    FormDocument {
+        url: Url,
+        form: u64,
+    },
     /// The response is a file, not a page.
     Download(Url),
     /// A popup or `target=_blank` link, opened by a user gesture.
@@ -361,6 +371,13 @@ pub struct View {
     activation: Rc<Cell<Option<Instant>>>,
     navigate: Rc<RefCell<Vec<Url>>>,
     navigation_rx: mpsc::Receiver<NavigationOptions>,
+    /// Ask the browser before loading top-level POST forms instead of loading them here.
+    pub browser_forms: bool,
+    /// The POST form awaiting the browser's `LoadForm`, and the last id handed out.
+    form: Option<(u64, Url, FetchContext)>,
+    last_form: u64,
+    /// The POST form being loaded, then kept while its answer is the current document.
+    submitted: Option<(u64, Url, FetchContext)>,
     revision: Arc<AtomicU64>,
     last_revision: u64,
     /// Top-level views rasterise; nested frames only record scenes for their parent.
@@ -477,6 +494,10 @@ impl View {
             activation: Rc::new(Cell::new(None)),
             navigate: Default::default(),
             navigation_rx,
+            browser_forms: false,
+            form: None,
+            last_form: 0,
+            submitted: None,
             revision: Arc::new(AtomicU64::new(0)),
             last_revision: 0,
             raster,
@@ -628,7 +649,28 @@ impl View {
         self.events.clear();
         self.navigate.borrow_mut().clear();
         self.navigation_generation = generation;
+        self.form = None;
+        self.submitted = None;
         self.load_bypass_cache(url, bypass_cache)
+    }
+    /// Load the form announced by `PageEvent::SubmitForm` (or, to send it again,
+    /// `PageEvent::FormDocument`) once the browser approved it.
+    pub fn load_form_for_navigation(
+        &mut self,
+        url: Url,
+        generation: u64,
+        form: u64,
+    ) -> Result<(), String> {
+        self.events.clear();
+        self.navigate.borrow_mut().clear();
+        self.navigation_generation = generation;
+        let held = [self.form.take(), self.submitted.take()]
+            .into_iter()
+            .flatten()
+            .find(|(id, target, _)| *id == form && *target == url)
+            .ok_or("This form submission is no longer available")?;
+        self.submitted = Some(held.clone());
+        self.load_request(held.1, held.2)
     }
     pub fn stop_for_navigation(&mut self, generation: u64) {
         self.navigation_generation = generation;
@@ -947,8 +989,21 @@ impl View {
         if let Some(result) = result {
             self.pending = None;
             match result {
-                Ok(response) => self.commit(response),
+                Ok(response) => {
+                    let posted = response.posted;
+                    let before = self.document_revision;
+                    self.commit(response);
+                    if !posted || self.document_revision == before {
+                        self.submitted = None;
+                    }
+                }
                 Err(error) => self.load_error(error),
+            }
+            if let Some((form, url, _)) = &self.submitted {
+                self.events.push_back(PageEvent::FormDocument {
+                    url: url.clone(),
+                    form: *form,
+                });
             }
         }
         // A provisional navigation retains pixels, but cannot run the old realm.
@@ -1118,7 +1173,7 @@ impl View {
             }
             return;
         }
-        // POST forms load in this worker; the browser sees the new URL in State.
+        // The body stays in this worker; the browser approves the address first.
         let (body, content_type) =
             encode_body(&options.document_resource, options.content_type.as_deref());
         let context = FetchContext {
@@ -1135,6 +1190,15 @@ impl View {
             frame: self.role.as_ref().map(|r| r.frame_id),
             parent_frame: self.role.as_ref().and_then(|r| r.parent_frame_id),
         };
+        if self.browser_forms && self.role.is_none() {
+            self.last_form += 1;
+            self.events.push_back(PageEvent::SubmitForm {
+                url: options.url.clone(),
+                form: self.last_form,
+            });
+            self.form = Some((self.last_form, options.url, context));
+            return;
+        }
         if let Err(error) = self.load_request(options.url, context) {
             self.notice(error);
         }
