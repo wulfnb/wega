@@ -1,6 +1,6 @@
 //! Mutation accounting: every way script can add nodes or text is bounded by the document's
 //! budgets, and a native (inspector) edit charges the *same* counters.
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use wega_engine::{Engine, Limits, NetworkPolicy, Url, View};
 
 const NODES: usize = 300;
@@ -10,6 +10,9 @@ fn limits() -> Limits {
     Limits {
         dom_nodes: NODES,
         dom_text_bytes: TEXT,
+        // These tests are about size. On a slow machine the default time limit would end a
+        // script before it reaches the budget under test.
+        script_time: Duration::from_secs(30),
         ..Default::default()
     }
 }
@@ -129,7 +132,7 @@ fn every_script_route_that_adds_nodes_or_text_is_bounded() {
         let mut view = blank();
         match view.evaluate_json(&format!("{script};true")) {
             Err(error) => assert!(
-                error.contains("limit") || error.contains("budget") || error.contains("exceeded"),
+                error.contains("limit") || error.contains("budget"),
                 "{name}: failed, but not with a budget error: {error}"
             ),
             Ok(_) => assert!(truncates, "{name}: unbounded growth was accepted"),
