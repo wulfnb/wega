@@ -371,7 +371,7 @@ impl Broker {
                 if !body.is_empty() {
                     return Err("Unexpected upgrade body".into());
                 }
-                self.websocket_open(session, &url, &protocols)
+                self.websocket_open(session, &url, &protocols, frame)
             }
             ResourceRequest::WebSocketIo { id, operation } => {
                 self.websocket_io(session, &id, &operation, &body)

@@ -366,6 +366,10 @@ pub struct Request {
     pub frame: Option<u64>,
     #[serde(default)]
     pub parent_frame: Option<u64>,
+    /// The documents around the requesting one, as the broker knows them. Never taken from
+    /// a worker: a request is same-site only when all of them are.
+    #[serde(skip)]
+    pub embedders: Vec<Url>,
     pub credentials: String,
     pub redirect: String,
     pub cache: String,
@@ -376,6 +380,20 @@ pub struct Request {
     pub limit: usize,
 }
 impl Request {
+    fn site_context(&self, url: &Url, method: &str) -> SiteContext {
+        if self
+            .embedders
+            .iter()
+            .any(|page| !Cookies::same_site(url, page))
+        {
+            return SiteContext::CrossSite;
+        }
+        Cookies::context(
+            url,
+            self.initiator.as_ref(),
+            self.top_level && matches!(method, "GET" | "HEAD"),
+        )
+    }
     pub fn get(url: &Url, limit: usize) -> Self {
         Self {
             url: url.to_string(),
@@ -387,6 +405,7 @@ impl Request {
             top_level: true,
             frame: None,
             parent_frame: None,
+            embedders: vec![],
             credentials: "include".into(),
             redirect: "follow".into(),
             cache: "default".into(),
@@ -406,6 +425,7 @@ impl Request {
             top_level: false,
             frame: None,
             parent_frame: None,
+            embedders: vec![],
             credentials: "include".into(),
             redirect: "follow".into(),
             cache: "default".into(),
@@ -431,6 +451,7 @@ impl Request {
             top_level: false,
             frame: Some(frame),
             parent_frame,
+            embedders: vec![],
             credentials: "include".into(),
             redirect: "manual".into(),
             cache: "default".into(),
@@ -656,15 +677,7 @@ impl LocalClient {
                 || (request.credentials != "omit"
                     && url.origin().ascii_serialization() == request.origin);
             let cookie = if credentials {
-                cookies.get(
-                    &url,
-                    false,
-                    Cookies::context(
-                        &url,
-                        request.initiator.as_ref(),
-                        request.top_level && matches!(method.as_str(), "GET" | "HEAD"),
-                    ),
-                )
+                cookies.get(&url, false, request.site_context(&url, &method))
             } else {
                 String::new()
             };
@@ -747,16 +760,7 @@ impl LocalClient {
             if credentials {
                 for value in response.headers().get_all(reqwest::header::SET_COOKIE) {
                     if let Ok(value) = value.to_str() {
-                        cookies.set(
-                            &url,
-                            value,
-                            false,
-                            Cookies::context(
-                                &url,
-                                request.initiator.as_ref(),
-                                request.top_level && matches!(method.as_str(), "GET" | "HEAD"),
-                            ),
-                        );
+                        cookies.set(&url, value, false, request.site_context(&url, &method));
                     }
                 }
             }
@@ -924,6 +928,7 @@ pub struct Session {
     #[cfg(any(unix, windows))]
     channels: Mutex<Vec<Arc<wega_platform::ipc::Channel>>>,
     revoked: AtomicBool,
+    /// Where both are needed, `navigation` is locked before `frames`, never after it.
     pub navigation: Mutex<NavigationReceipt>,
     pub frames: Mutex<HashMap<u64, FrameState>>,
 }
@@ -965,6 +970,39 @@ impl Session {
     }
     fn document(&self) -> Option<Url> {
         self.document_for_frame(None)
+    }
+    /// The documents `frame` is nested in, up to the page. One the broker does not know is
+    /// `about:blank`, which is same-site with nothing.
+    fn embedders(&self, frame: Option<u64>) -> Vec<Url> {
+        let mut embedders = Vec::new();
+        let mut current = frame.unwrap_or(1);
+        while current != 1 && embedders.len() < 16 {
+            let parent = self
+                .frames
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&current)
+                .and_then(|state| state.parent)
+                .unwrap_or(1);
+            embedders.push(
+                self.document_for_frame(Some(parent))
+                    .unwrap_or_else(|| Url::parse("about:blank").expect("static address")),
+            );
+            current = parent;
+        }
+        embedders
+    }
+    /// The cookies a script in `frame` may see and set for `url`.
+    fn script_site_context(&self, url: &Url, frame: Option<u64>) -> SiteContext {
+        if self
+            .embedders(frame)
+            .iter()
+            .all(|page| Cookies::same_site(url, page))
+        {
+            SiteContext::SameSite
+        } else {
+            SiteContext::CrossSite
+        }
     }
     fn script_cookie_scope(&self, url: &Url, frame: Option<u64>) -> Result<(), String> {
         if !self.bound {
@@ -1690,7 +1728,7 @@ impl Broker {
                 let url = Url::parse(&url).map_err(|e| e.to_string())?;
                 session.script_cookie_scope(&url, frame)?;
                 let context = if session.bound {
-                    SiteContext::SameSite
+                    session.script_site_context(&url, frame)
                 } else {
                     context
                 };
@@ -1738,7 +1776,7 @@ impl Broker {
                 let url = Url::parse(&url).map_err(|e| e.to_string())?;
                 session.script_cookie_scope(&url, frame)?;
                 let context = if session.bound {
-                    SiteContext::SameSite
+                    session.script_site_context(&url, frame)
                 } else {
                     context
                 };
@@ -1827,7 +1865,8 @@ impl Broker {
                                     .map(|f| f.depth)
                                     .ok_or("Parent frame not found in broker")?
                             };
-                            let live_count = frames.len();
+                            let live_count =
+                                frames.values().filter(|frame| !frame.detached).count();
                             (parent_depth, live_count)
                         };
                         if parent_depth + 1 > 8 {
@@ -1851,10 +1890,14 @@ impl Broker {
                             .permits_request(&request, &target)?;
                         request.origin = parent_doc.origin().ascii_serialization();
                         request.initiator = Some(parent_doc);
+                        request.embedders = session.embedders(Some(parent_id));
                         let mut frames = session
                             .frames
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if frames.len() >= 1024 {
+                            frames.retain(|_, frame| !frame.detached);
+                        }
                         let state = frames.entry(frame_id).or_insert_with(|| FrameState {
                             parent: Some(parent_id),
                             committed: None,
@@ -1872,7 +1915,9 @@ impl Broker {
                             .document_for_frame(Some(frame_id))
                             .ok_or("No document fetch authority")?;
                         let origin = document.origin().ascii_serialization();
-                        if request.origin != origin {
+                        // A sandboxed frame has an opaque origin and gets no credentials.
+                        let sandboxed = frame_id != 1 && request.origin == "null";
+                        if request.origin != origin && !sandboxed {
                             return Err(format!(
                                 "Spoofed request origin '{}' does not match session origin '{origin}'",
                                 request.origin
@@ -1884,8 +1929,13 @@ impl Broker {
                         }) {
                             return Err("Spoofed request initiator".into());
                         }
-                        request.origin = origin;
+                        if sandboxed {
+                            request.credentials = "omit".into();
+                        } else {
+                            request.origin = origin;
+                        }
                         request.initiator = Some(document);
+                        request.embedders = session.embedders(Some(frame_id));
                     }
                 }
                 if session.bound {
@@ -1986,32 +2036,13 @@ impl Broker {
                             } else if request.destination == ResourceDestination::Iframe
                                 && let Some(frame_id) = request.frame
                             {
+                                    // Before locking the frames: this takes the navigation lock, and
+                                    // committing a page takes the frames while it holds that one.
+                                    let ancestors = session.embedders(Some(frame_id));
                                     let mut frames = session
                                         .frames
                                         .lock()
                                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    let f_parent = frames.get(&frame_id).and_then(|f| f.parent);
-                                    let mut ancestors = Vec::new();
-                                    let mut cur = f_parent;
-                                    while let Some(pid) = cur {
-                                        if pid == 1 {
-                                            let receipt = session
-                                                .navigation
-                                                .lock()
-                                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                            if let Some(u) = receipt.committed.as_ref().or(receipt.last.as_ref()) {
-                                                ancestors.push(u.clone());
-                                            }
-                                            break;
-                                        } else if let Some(parent_frame) = frames.get(&pid) {
-                                            if let Some(u) = parent_frame.committed.as_ref().or(parent_frame.last.as_ref()) {
-                                                ancestors.push(u.clone());
-                                            }
-                                            cur = parent_frame.parent;
-                                        } else {
-                                            break;
-                                        }
-                                    }
                                     if let Some(f) = frames.get_mut(&frame_id) {
                                         if (300..400).contains(&response.status) {
                                             if let Some(next) = response
@@ -2087,8 +2118,17 @@ pub struct Remote {
     endpoint: Endpoint,
     token: String,
     identity: Option<ServiceIdentity>,
+    /// The iframe whose document makes these requests; `None` is the page itself.
+    frame: Option<u64>,
 }
 impl Remote {
+    /// The same connection, making requests for the document in `frame`.
+    pub fn for_frame(&self, frame: Option<u64>) -> Self {
+        Self {
+            frame,
+            ..self.clone()
+        }
+    }
     pub fn is_bound(&self) -> bool {
         self.identity.is_some()
     }
@@ -2101,6 +2141,7 @@ impl Remote {
             endpoint: Endpoint::Tcp(address),
             token,
             identity: None,
+            frame: None,
         })
     }
     pub fn bound(address: &str, token: String, identity: ServiceIdentity) -> Result<Self, String> {
@@ -2121,6 +2162,7 @@ impl Remote {
             endpoint: Endpoint::Inherited(Arc::new(connection::Pool::new(channels)?)),
             token,
             identity: Some(identity),
+            frame: None,
         })
     }
     fn call(&self, request: impl Serialize, body: &[u8]) -> Result<(Reply, Vec<u8>), String> {
@@ -2168,7 +2210,12 @@ impl Remote {
         Ok((reply, body))
     }
     pub fn resource(&self, request: ResourceRequest, body: &[u8]) -> Result<Vec<u8>, String> {
-        self.resource_frame(request, body, None)
+        // Storage stays with the page: a third-party frame gets none until it is partitioned.
+        let frame = match request {
+            ResourceRequest::WebSocketOpen { .. } => self.frame,
+            _ => None,
+        };
+        self.resource_frame(request, body, frame)
     }
     pub fn resource_frame(
         &self,
@@ -2209,6 +2256,16 @@ impl Remote {
 
     pub fn fetch(&self, request: &Request) -> Result<Response, String> {
         request.validate()?;
+        let framed;
+        let request = if self.frame.is_some() && request.frame.is_none() && !request.top_level {
+            framed = Request {
+                frame: self.frame,
+                ..request.clone()
+            };
+            &framed
+        } else {
+            request
+        };
         let (reply, body) = self.call(
             FetchCall::Fetch {
                 identity: self.identity,

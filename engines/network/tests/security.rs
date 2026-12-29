@@ -279,6 +279,7 @@ fn test_adversarial_resource_destination_authoritative_enforcement_regardless_of
         top_level: false,
         frame: None,
         parent_frame: None,
+        embedders: vec![],
         credentials: "omit".into(),
         redirect: "follow".into(),
         cache: "default".into(),
@@ -440,4 +441,156 @@ fn test_adversarial_iframe_network_authority_and_isolation() {
             "Frame 3 must be detached via Remote"
         );
     }
+}
+
+#[test]
+fn a_frame_gets_same_site_cookies_only_when_every_page_around_it_is_same_site() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut bytes = [0; 4096];
+            let read = stream.read(&mut bytes).unwrap_or(0);
+            let head = String::from_utf8_lossy(&bytes[..read]).to_string();
+            let cookie = if head.starts_with("GET /login ") {
+                "Set-Cookie: sid=secret\r\n"
+            } else {
+                ""
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{cookie}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+            let _ = seen.send(head);
+        }
+    });
+    // The two hosts are different sites on the same server.
+    let bank = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+    let other = |path: &str| Url::parse(&format!("http://localhost:{port}{path}")).unwrap();
+    let broker = Broker::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let policy = Policy {
+        allow_loopback: true,
+        ..Default::default()
+    };
+    let session = broker
+        .open_bound_session(root.path().into(), policy)
+        .unwrap();
+    let (address, token) = session.endpoint();
+    let page = Remote::bound(&address, token, session.identity()).unwrap();
+    let sent = || {
+        requests
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("cookie: sid=secret")
+    };
+    let navigate = |url: &Url| {
+        session.begin_navigation(url);
+        page.fetch(&Request::get(url, 4096)).unwrap();
+        session.take_committed_principal(Some(url.as_str()));
+        sent()
+    };
+    let frame = |url: &Url, parent: &Url, id: u64, parent_id: u64| {
+        page.fetch(&Request::iframe(url, parent, id, Some(parent_id), 4096))
+            .unwrap();
+        sent()
+    };
+    // A request by the document in frame `id` for its own server, and its `document.cookie`.
+    let inside = |document: &Url, id: u64| {
+        let remote = page.for_frame(Some(id));
+        let mut request = Request::subresource(&bank("/api"), ResourceDestination::Fetch, 4096);
+        request.origin = document.origin().ascii_serialization();
+        request.initiator = Some(document.clone());
+        request.credentials = "include".into();
+        remote.fetch(&request).unwrap();
+        let script = page
+            .cookie_read_frame(
+                document,
+                true,
+                wega_network::SiteContext::SameSite,
+                false,
+                Some(id),
+            )
+            .unwrap();
+        (sent(), script)
+    };
+
+    navigate(&bank("/login"));
+    assert!(navigate(&bank("/")), "the bank's own page is logged in");
+    assert!(frame(&bank("/widget"), &bank("/"), 2, 1));
+    assert_eq!(inside(&bank("/widget"), 2), (true, "sid=secret".into()));
+
+    // The same widget inside another site.
+    navigate(&other("/"));
+    assert!(!frame(&bank("/widget"), &other("/"), 2, 1));
+    assert_eq!(inside(&bank("/widget"), 2), (false, String::new()));
+    // A same-site parent does not hide the other site further out.
+    assert!(!frame(&bank("/nested"), &bank("/widget"), 3, 2));
+    assert_eq!(inside(&bank("/nested"), 3), (false, String::new()));
+
+    // The frame cannot speak for the page around it, nor reach its own site's storage.
+    let mut spoofed = Request::subresource(&other("/api"), ResourceDestination::Fetch, 4096);
+    spoofed.origin = other("/").origin().ascii_serialization();
+    spoofed.initiator = Some(other("/"));
+    assert!(page.for_frame(Some(2)).fetch(&spoofed).is_err());
+    let cache = wega_network::ResourceRequest::Cache {
+        origin: bank("/").origin().ascii_serialization(),
+    };
+    assert!(
+        page.for_frame(Some(2))
+            .resource(cache, br#"{"op":"keys"}"#)
+            .is_err()
+    );
+}
+
+#[test]
+fn committing_a_page_while_its_frames_load_does_not_deadlock() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let page = Url::parse(&format!("http://{}/", server.local_addr().unwrap())).unwrap();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    let broker = Broker::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let policy = Policy {
+        allow_loopback: true,
+        ..Default::default()
+    };
+    let session = broker
+        .open_bound_session(root.path().into(), policy)
+        .unwrap();
+    session.begin_navigation(&page);
+    let (address, token) = session.endpoint();
+    let remote = Remote::bound(&address, token, session.identity()).unwrap();
+    remote.fetch(&Request::get(&page, 4096)).unwrap();
+    session.take_committed_principal(Some(page.as_str()));
+    let embedder = page.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done, finished) = std::sync::mpsc::channel();
+    let committing = stop.clone();
+    std::thread::spawn(move || {
+        while !committing.load(Ordering::Relaxed) {
+            // What the browser does when a page commits, with an address to take each time.
+            session.session.navigation.lock().unwrap().committed = Some(page.clone());
+            session.take_committed_principal(Some(page.as_str()));
+        }
+        drop(session);
+    });
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            remote
+                .fetch(&Request::iframe(&embedder, &embedder, 2, Some(1), 4096))
+                .unwrap();
+        }
+        done.send(()).unwrap();
+    });
+    finished.recv_timeout(Duration::from_secs(30)).unwrap();
+    stop.store(true, Ordering::Relaxed);
 }

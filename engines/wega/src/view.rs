@@ -891,7 +891,7 @@ impl View {
                 console: self.console.clone(),
                 restrictions: self.restrictions(),
                 frames: self.frame_shared.clone(),
-                frame_id: self.role.as_ref().map(|r| r.frame_id),
+                frame_id: self.network.frame,
             },
             &self.limits,
             html.len(),

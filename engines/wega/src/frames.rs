@@ -401,7 +401,7 @@ impl View {
         }
         FrameRole {
             frame_id,
-            parent_frame_id: own.map(|r| r.frame_id).or(Some(1)),
+            parent_frame_id: self.network.frame.or(Some(1)),
             depth: own.map_or(0, |role| role.depth) + 1,
             sandbox,
             opaque,
@@ -557,6 +557,8 @@ impl View {
         let parent_url = self.document.borrow().url().clone();
         match content {
             FrameContent::Html(html) => {
+                // This document belongs to its creator and makes requests as it.
+                child.view.network = self.network.clone();
                 child.view.stop_pending();
                 child.view.url = parent_url;
                 if let Err(error) = child.view.set_html(&html) {
@@ -584,6 +586,9 @@ impl View {
     ) -> Result<(), String> {
         let opaque = self.role.as_ref().is_some_and(|role| role.opaque);
         let frame_id = self.role.as_ref().map(|r| r.frame_id);
+        if let Some(frame) = frame_id.filter(|_| matches!(url.scheme(), "http" | "https")) {
+            self.network = self.network.for_frame(frame);
+        }
         let parent_frame_id = self.role.as_ref().and_then(|r| r.parent_frame_id);
         let context = FetchContext {
             destination: Destination::Frame,

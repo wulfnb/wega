@@ -43,6 +43,7 @@ impl Broker {
         session: &Session,
         address: &str,
         protocols: &str,
+        frame: Option<u64>,
     ) -> Result<Vec<u8>, String> {
         if protocols.len() > 4096 {
             return Err("WebSocket protocols exceed header budget".into());
@@ -56,7 +57,7 @@ impl Broker {
             return Err("Invalid WebSocket URL".into());
         }
         let document = session
-            .document()
+            .document_for_frame(frame)
             .ok_or("No document WebSocket authority")?;
         if document.scheme() == "https" && requested.scheme() != "wss" {
             return Err("Mixed-content WebSocket blocked".into());
@@ -101,11 +102,11 @@ impl Broker {
             key: key.clone(),
             committed: false,
         };
-        let cookie = session.cookies.get(
-            &requested,
-            false,
-            Cookies::context(&requested, Some(&document), false),
-        );
+        let mut handshake = Request::subresource(&requested, ResourceDestination::WebSocket, 0);
+        handshake.initiator = Some(document.clone());
+        handshake.embedders = session.embedders(frame);
+        let cookie_context = handshake.site_context(&requested, "GET");
+        let cookie = session.cookies.get(&requested, false, cookie_context);
         let result = self.socket_runtime.block_on(async {
             let client = reqwest::Client::builder()
                 .no_proxy()
@@ -162,12 +163,9 @@ impl Broker {
             }
             for cookie in response.headers().get_all("set-cookie") {
                 if let Ok(cookie) = cookie.to_str() {
-                    session.cookies.set(
-                        &requested,
-                        cookie,
-                        false,
-                        Cookies::context(&requested, Some(&document), false),
-                    );
+                    session
+                        .cookies
+                        .set(&requested, cookie, false, cookie_context);
                 }
             }
             let upgraded = response

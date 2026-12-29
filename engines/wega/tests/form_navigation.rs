@@ -118,9 +118,12 @@ impl Worker {
         };
         (url, form)
     }
-    fn close(&mut self) {
+    fn close(mut self) {
         protocol::write(&mut self.stdin, &self.identity.command(Request::Shutdown)).unwrap();
         self.wait(&|event| matches!(event, Event::ShutdownComplete));
+        drop(self);
+        // Otherwise the process can end before the worker's frame file is removed.
+        wega_platform::process::wait_for_shutdowns();
     }
 }
 
@@ -385,10 +388,41 @@ fn a_get_form_asks_the_browser_to_load_its_address() {
 #[test]
 fn the_first_iframe_of_a_page_loads_through_the_broker() {
     let (origin, requests) = serve("<title>embedder</title><iframe src=/framed></iframe>".into());
-    let mut worker = open(&origin);
+    let worker = open(&origin);
     // The broker reserves id 1 for the page itself and refuses a frame that claims it.
     let seen = std::iter::from_fn(|| requests.recv_timeout(Duration::from_secs(5)).ok())
         .find(|request| request.starts_with("GET /from-the-frame.js "));
     assert!(seen.is_some(), "the frame's own document must load and run");
+    worker.close();
+}
+
+#[test]
+fn a_cross_origin_iframe_makes_requests_as_itself() {
+    let (framed, requests) = serve(
+        "<script src=/from-the-frame.js></script><script>fetch('/fetched', {method: 'POST'})</script>"
+            .into(),
+    );
+    let (origin, _pages) = serve(format!(
+        "<title>embedder</title><iframe src='{framed}/'></iframe><iframe sandbox=allow-scripts src='{framed}/'></iframe>"
+    ));
+    let worker = open(&origin);
+    let mut seen = Vec::new();
+    while seen.len() < 6
+        && let Ok(request) = requests.recv_timeout(Duration::from_secs(5))
+    {
+        seen.push(request);
+    }
+    let count = |start: &str| seen.iter().filter(|r| r.starts_with(start)).count();
+    // Each document is fetched once: a frame's address is not also tried as an image.
+    assert_eq!(count("GET / "), 2, "{seen:#?}");
+    assert_eq!(count("GET /from-the-frame.js "), 2, "{seen:#?}");
+    let mut origins: Vec<_> = seen
+        .iter()
+        .filter(|r| r.starts_with("POST /fetched "))
+        .filter_map(|r| header(r, "origin"))
+        .collect();
+    origins.sort();
+    // The sandboxed frame has an opaque origin.
+    assert_eq!(origins, [framed, "null".into()], "{seen:#?}");
     worker.close();
 }
