@@ -44,8 +44,9 @@ pub struct DialogId(pub u64);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ContentEvent {
     Navigate(String),
-    /// A top-level POST form. The worker keeps the body; the browser approves the
-    /// address and answers with `Command::LoadForm`.
+    /// A top-level form submission. For POST the worker keeps the body; the browser
+    /// approves the address and answers with `Command::LoadForm`. `form` 0 is a GET form,
+    /// whose address carries all of it: the browser loads that like any other address.
     SubmitForm {
         url: String,
         form: u64,

@@ -17,6 +17,8 @@
     }
     return e.defaultValue ?? e.textContent;
   };
+  // A typed search is not work someone would lose.
+  const search = e => e.type==='search' || !!e.closest('search,[role="search"]');
   const target = event => {
     const e=event.composedPath?.()[0] || event.target;
     return e?.closest?.('input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"]');
@@ -37,7 +39,7 @@
   },true);
   Object.defineProperty(globalThis,'__wega_page_has_edits',{configurable:true,value:()=>{
     if(globalThis.__wega_page_state_document!==document) return true;
-    for(const e of edited) if(e.isConnected && value(e)!==baseline.get(e)) return true;
+    for(const e of edited) if(e.isConnected && !search(e) && value(e)!==baseline.get(e)) return true;
     // Same-origin frame edits also belong to this tab. Inaccessible frames use
     // their own engine unload prompts; do not prompt for untouched embeds.
     for(const frame of document.querySelectorAll('iframe,frame')) {

@@ -1053,12 +1053,25 @@ impl Browser {
         let _ = self.dispatch_navigation(wega::navigation::Command::Traverse { forward });
     }
     pub(crate) fn navigate(&mut self, address: &str) {
+        self.navigate_with(address, Self::dispatch_navigation);
+    }
+
+    /// Navigate without asking about unsaved edits.
+    pub(crate) fn navigate_confirmed(&mut self, address: &str) {
+        self.navigate_with(address, Self::dispatch_navigation_confirmed);
+    }
+
+    fn navigate_with(
+        &mut self,
+        address: &str,
+        dispatch: fn(&mut Self, wega::navigation::Command) -> Result<bool, String>,
+    ) {
         if address == "wega://settings" {
             self.features.settings = true;
         }
         match self.resolve(address) {
             Ok(url) => {
-                match self.dispatch_navigation(wega::navigation::Command::Load(url.to_string())) {
+                match dispatch(self, wega::navigation::Command::Load(url.to_string())) {
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(error) => {

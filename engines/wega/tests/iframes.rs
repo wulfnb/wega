@@ -221,13 +221,47 @@ fn post_message_checks_target_origin_and_reports_the_host_computed_origin() {
         ),
         "\"DataCloneError\""
     );
+    // A page cannot forge a message, or a port in one, through the delivery entry point.
     assert_eq!(
         eval(
             &mut view,
-            "(() => { try { const b = new ArrayBuffer(1); document.getElementById('f').contentWindow.postMessage(b, '*', [b]); } catch (e) { return e.name; } })()"
+            "(() => { let n = 0; addEventListener('message', () => n++); __wega_frame_message('http://evil.test', null, JSON.stringify({v: '', t: [{k: 'port', id: 1}]})); return new Promise(r => setTimeout(() => { globalThis.forged = n; r(); }, 20)) && 0; })()"
         ),
-        "\"DataCloneError\""
+        "0"
     );
+    assert!(pump(&mut view, |v| eval(v, "typeof forged") == "\"number\""));
+    assert_eq!(eval(&mut view, "forged"), "0");
+}
+
+#[test]
+fn a_message_port_and_buffer_transfer_across_origins_and_talk_both_ways() {
+    let server = Server::new(|seen| match seen.path.as_str() {
+        "/top" => Reply::html(""),
+        "/child" => Reply::html(
+            "<script>addEventListener('message', e => { const port = e.ports[0]; port.onmessage = m => port.postMessage([m.data, e.data.when instanceof Date, e.data.bytes.byteLength, e.data.port === port]); port.postMessage('ready'); });</script>",
+        ),
+        _ => Reply::html("").status("404 Not Found"),
+    });
+    let (mut view, _engine) = open(&server, "localhost", "/top");
+    let child = server.url("127.0.0.1", "/child");
+    eval(
+        &mut view,
+        &format!("document.body.innerHTML = '<iframe src=\"{child}\"></iframe>'; 0"),
+    );
+    loaded(&mut view, 1);
+    assert_eq!(
+        eval(
+            &mut view,
+            "(() => { const c = new MessageChannel(), bytes = new ArrayBuffer(3); globalThis.log = []; c.port1.onmessage = e => { log.push(e.data); if (e.data === 'ready') c.port1.postMessage('ping'); }; document.querySelector('iframe').contentWindow.postMessage({port: c.port2, bytes, when: new Date()}, '*', [c.port2, bytes]); return bytes.byteLength; })()"
+        ),
+        "0"
+    );
+    assert!(
+        pump(&mut view, |v| eval(v, "log.length") == "2"),
+        "{:?}",
+        view.notices
+    );
+    assert_eq!(eval(&mut view, "log"), r#"["ready",["ping",true,3,true]]"#);
 }
 
 #[test]
@@ -728,5 +762,80 @@ fn a_runaway_child_script_is_stopped_by_its_own_watchdog_and_the_parent_survives
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "the watchdog bounded the runaway"
+    );
+}
+
+#[test]
+fn only_a_same_origin_frame_lends_its_json() {
+    let server = Server::new(|_| Reply::html("<p>frame</p>"));
+    let (mut view, _engine) = open(&server, "localhost", "/top");
+    let (same, other) = (server.url("localhost", "/a"), server.url("127.0.0.1", "/b"));
+    eval(
+        &mut view,
+        &format!(
+            "document.body.innerHTML = '<iframe src=\"{same}\"></iframe><iframe src=\"{other}\"></iframe>'; 0"
+        ),
+    );
+    loaded(&mut view, 2);
+    assert_eq!(
+        eval(
+            &mut view,
+            "(() => { const [a, b] = document.querySelectorAll('iframe'); const own = JSON.stringify; JSON.stringify = () => 'changed'; const lent = a.contentWindow.JSON.stringify([1]); JSON.stringify = own; let blocked; try { b.contentWindow.JSON; } catch (e) { blocked = e.name; } return [lent, blocked]; })()"
+        ),
+        r#"["[1]","SecurityError"]"#
+    );
+}
+
+#[test]
+fn named_sibling_frames_find_and_message_each_other_through_their_parent() {
+    let server = Server::new(|seen| match seen.path.as_str() {
+        "/first" => Reply::html(
+            "<script>addEventListener('message', e => { globalThis.got = [e.data, e.origin]; e.source.postMessage('back', '*'); })</script>",
+        ),
+        "/second" => Reply::html(
+            "<script>addEventListener('message', e => { globalThis.got = e.data; })</script>",
+        ),
+        _ => Reply::html(""),
+    });
+    let (mut view, _engine) = open(&server, "localhost", "/top");
+    assert_eq!(eval(&mut view, "name"), "\"\"");
+    let (first, second) = (
+        server.url("localhost", "/first"),
+        server.url("127.0.0.1", "/second"),
+    );
+    eval(
+        &mut view,
+        &format!(
+            "document.body.innerHTML = '<iframe name=one src=\"{first}\"></iframe><iframe name=two src=\"{second}\"></iframe>'; 0"
+        ),
+    );
+    loaded(&mut view, 2);
+    assert_eq!(child_eval(&mut view, 1, "name"), "\"two\"");
+    child_eval(
+        &mut view,
+        1,
+        &format!(
+            "parent.frames['one'].postMessage('wrong origin', '{}'); parent.frames['one'].postMessage('hello', '*'); 0",
+            server.url("127.0.0.1", "")
+        ),
+    );
+    assert!(
+        pump(&mut view, |v| child_eval(v, 1, "globalThis.got ?? null")
+            == "\"back\""),
+        "{:?}",
+        view.notices
+    );
+    let sender = Url::parse(&second).unwrap().origin().ascii_serialization();
+    assert_eq!(
+        child_eval(&mut view, 0, "got"),
+        format!("[\"hello\",\"{sender}\"]")
+    );
+    assert_eq!(
+        child_eval(
+            &mut view,
+            1,
+            "(() => { try { return parent.frames['none']; } catch (e) { return e.name; } })()"
+        ),
+        "\"SecurityError\""
     );
 }

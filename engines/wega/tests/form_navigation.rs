@@ -3,7 +3,7 @@
 use std::{
     io::{Read, Write},
     net::TcpListener,
-    process::{Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -12,7 +12,8 @@ use wega_protocol::{
     identity::{FrameId, ProcessSessionId, SessionIdentity, TabId},
 };
 
-/// Serves `page` for GET / and a result page for everything else; reports raw requests.
+/// Serves `page` for GET /, a scripted document for GET /framed and a result page for
+/// everything else; reports raw requests.
 fn serve(page: String) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -49,6 +50,8 @@ fn serve(page: String) -> (String, mpsc::Receiver<String>) {
             }
             let html = if head.starts_with("GET / ") {
                 page.clone()
+            } else if head.starts_with("GET /framed ") {
+                "<script src=/from-the-frame.js></script>".into()
             } else {
                 "<title>saved</title><p>saved</p>".into()
             };
@@ -63,9 +66,65 @@ fn serve(page: String) -> (String, mpsc::Receiver<String>) {
     (origin, requests)
 }
 
-/// Loads a page on `source`, submits its form and approves it as the browser does, then
-/// sends it again when `resubmit`. Returns whether the worker called the answer a form document.
-fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
+/// A worker showing `url`, connected to a broker session the way the browser connects it.
+struct Worker {
+    session: wega_network::SessionHandle,
+    identity: SessionIdentity,
+    stdin: ChildStdin,
+    events: mpsc::Receiver<Event>,
+    revision: protocol::DocumentRevision,
+    _child: wega_platform::process::OwnedProcess,
+    _profile: tempfile::TempDir,
+}
+
+impl Worker {
+    fn wait(&self, predicate: &dyn Fn(&Event) -> bool) -> Event {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let event = self
+                .events
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .expect("Worker event deadline");
+            if predicate(&event) {
+                break event;
+            }
+        }
+    }
+    /// Submits the first form and returns what the worker asks the browser for.
+    fn submit(&mut self) -> (String, u64) {
+        let request = self.identity.command(Request::EvaluateDocument {
+            context: protocol::RequestContext {
+                document: protocol::DocumentId(0),
+                revision: self.revision,
+                request: protocol::RequestId(1),
+            },
+            source: "document.forms[0].submit();true".into(),
+        });
+        protocol::write(&mut self.stdin, &request).unwrap();
+        let Event::Content {
+            event: ContentEvent::SubmitForm { url, form },
+            ..
+        } = self.wait(&|event| {
+            matches!(
+                event,
+                Event::Content {
+                    event: ContentEvent::SubmitForm { .. },
+                    ..
+                }
+            )
+        })
+        else {
+            unreachable!()
+        };
+        (url, form)
+    }
+    fn close(&mut self) {
+        protocol::write(&mut self.stdin, &self.identity.command(Request::Shutdown)).unwrap();
+        self.wait(&|event| matches!(event, Event::ShutdownComplete));
+    }
+}
+
+fn open(source: &str) -> Worker {
     let url = format!("{source}/");
     let profile = tempfile::tempdir().unwrap();
     let broker = wega_network::Broker::new().unwrap();
@@ -145,56 +204,36 @@ fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
         },
     )
     .unwrap();
-    let wait = |predicate: &dyn Fn(&Event) -> bool| {
-        let until = Instant::now() + Duration::from_secs(20);
-        loop {
-            let event = receiver
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-                .expect("Worker event deadline");
-            if predicate(&event) {
-                break event;
-            }
-        }
+    let mut worker = Worker {
+        session,
+        identity,
+        stdin,
+        events: receiver,
+        revision: protocol::DocumentRevision(0),
+        _child: child,
+        _profile: profile,
     };
     let Event::DocumentCommitted { revision, .. } =
-        wait(&|event| matches!(event, Event::DocumentCommitted { .. }))
+        worker.wait(&|event| matches!(event, Event::DocumentCommitted { .. }))
     else {
         unreachable!()
     };
-    session.take_committed_principal(Some(&url));
-    wait(&|event| matches!(event, Event::State { loading: false, .. }));
-    protocol::write(
-        &mut stdin,
-        &identity.command(Request::EvaluateDocument {
-            context: protocol::RequestContext {
-                document: protocol::DocumentId(0),
-                revision,
-                request: protocol::RequestId(1),
-            },
-            source: "document.forms[0].submit();true".into(),
-        }),
-    )
-    .unwrap();
-    let Event::Content {
-        event: ContentEvent::SubmitForm { url: address, form },
-        ..
-    } = wait(&|event| {
-        matches!(
-            event,
-            Event::Content {
-                event: ContentEvent::SubmitForm { .. },
-                ..
-            }
-        )
-    })
-    else {
-        unreachable!()
-    };
+    worker.revision = revision;
+    worker.session.take_committed_principal(Some(&url));
+    worker.wait(&|event| matches!(event, Event::State { loading: false, .. }));
+    worker
+}
+
+/// Loads a page on `source`, submits its form and approves it as the browser does, then
+/// sends it again when `resubmit`. Returns whether the worker called the answer a form document.
+fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
+    let mut worker = open(source);
+    let (address, form) = worker.submit();
     assert_eq!(address, target);
-    session.begin_navigation(&address.parse().unwrap());
+    worker.session.begin_navigation(&address.parse().unwrap());
     protocol::write(
-        &mut stdin,
-        &identity.command(Request::LoadForm {
+        &mut worker.stdin,
+        &worker.identity.command(Request::LoadForm {
             url: address.clone(),
             serial: 1,
             form,
@@ -204,9 +243,9 @@ fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
     .unwrap();
     let announced = std::cell::Cell::new(false);
     let revision = std::cell::Cell::new(None);
-    let settle = |expected: u64, stdin: &mut _| {
+    let settle = |expected: u64, worker: &mut Worker| {
         announced.set(false);
-        let state = wait(&|event| {
+        let state = worker.wait(&|event| {
             if let Event::Content {
                 event: ContentEvent::FormDocument { form: id, .. },
                 ..
@@ -234,14 +273,14 @@ fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
             request: protocol::RequestId(10 + expected),
         };
         protocol::write(
-            stdin,
-            &identity.command(Request::EvaluateDocument {
+            &mut worker.stdin,
+            &worker.identity.command(Request::EvaluateDocument {
                 context,
                 source: "1".into(),
             }),
         )
         .unwrap();
-        wait(&|event| {
+        worker.wait(&|event| {
             if matches!(
                 event,
                 Event::Content {
@@ -254,14 +293,14 @@ fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
             matches!(event, Event::DocumentEvaluated { context: done, .. } if *done == context)
         });
     };
-    settle(1, &mut stdin);
+    settle(1, &mut worker);
     let first = announced.get();
     if resubmit {
-        session.take_committed_principal(Some(target));
-        session.begin_resubmission(&address.parse().unwrap());
+        worker.session.take_committed_principal(Some(target));
+        worker.session.begin_resubmission(&address.parse().unwrap());
         protocol::write(
-            &mut stdin,
-            &identity.command(Request::LoadForm {
+            &mut worker.stdin,
+            &worker.identity.command(Request::LoadForm {
                 url: address,
                 serial: 2,
                 form,
@@ -269,11 +308,10 @@ fn submit(source: &str, target: &str, shown: &str, resubmit: bool) -> bool {
             }),
         )
         .unwrap();
-        settle(2, &mut stdin);
+        settle(2, &mut worker);
         assert!(announced.get(), "the answer can be sent again repeatedly");
     }
-    protocol::write(&mut stdin, &identity.command(Request::Shutdown)).unwrap();
-    wait(&|event| matches!(event, Event::ShutdownComplete));
+    worker.close();
     first
 }
 
@@ -331,4 +369,26 @@ fn a_redirect_after_post_reloads_as_an_ordinary_page() {
         &format!("{origin}/done"),
         false
     ));
+}
+
+#[test]
+fn a_get_form_asks_the_browser_to_load_its_address() {
+    let (origin, _requests) = serve(
+        "<title>search</title><form action=/search><input name=q value='two words'></form>".into(),
+    );
+    let mut worker = open(&origin);
+    // Marked as a form, so the browser does not ask about the edits it carries.
+    assert_eq!(worker.submit(), (format!("{origin}/search?q=two+words"), 0));
+    worker.close();
+}
+
+#[test]
+fn the_first_iframe_of_a_page_loads_through_the_broker() {
+    let (origin, requests) = serve("<title>embedder</title><iframe src=/framed></iframe>".into());
+    let mut worker = open(&origin);
+    // The broker reserves id 1 for the page itself and refuses a frame that claims it.
+    let seen = std::iter::from_fn(|| requests.recv_timeout(Duration::from_secs(5)).ok())
+        .find(|request| request.starts_with("GET /from-the-frame.js "));
+    assert!(seen.is_some(), "the frame's own document must load and run");
+    worker.close();
 }

@@ -287,3 +287,23 @@ fn frame_tree_and_origin_policy_isolation() {
     assert!(tree.get(c1_id).is_none());
     assert!(tree.validate(make_key(c1_id.0, 1, 1)).is_err());
 }
+
+#[test]
+fn assigning_a_token_list_property_sets_its_attribute() {
+    // reCAPTCHA grants its frame `allow-scripts` this way.
+    let mut view = page();
+    view.set_html("<p id=p></p><iframe id=f></iframe>").unwrap();
+    assert_eq!(
+        view.evaluate_json(
+            r#"(() => {
+        const f = document.getElementById('f'), p = document.getElementById('p');
+        f.sandbox = 'allow-scripts allow-same-origin';
+        f.sandbox.add('allow-forms');
+        p.classList = 'a b';
+        return [f.getAttribute('sandbox'), p.className];
+    })()"#
+        )
+        .unwrap(),
+        r#"["allow-scripts allow-same-origin allow-forms","a b"]"#
+    );
+}

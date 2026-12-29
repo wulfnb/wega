@@ -221,3 +221,17 @@ fn native_text_input_sets_unsaved_state_but_hover_and_links_do_not() {
         "true"
     );
 }
+
+#[test]
+fn a_typed_search_is_not_unsaved_work() {
+    let mut view = page(
+        "<form role=search><textarea id=q></textarea></form><input id=s type=search><input id=t>",
+    );
+    let mut typed = |id: &str| {
+        view.evaluate(&format!("(()=>{{const e=document.getElementById('{id}');e.focus();e.value='x';e.dispatchEvent(new Event('input',{{bubbles:true}}))}})()")).unwrap();
+        view.evaluate_json("__wega_page_has_edits()").unwrap()
+    };
+    assert_eq!(typed("q"), "false");
+    assert_eq!(typed("s"), "false");
+    assert_eq!(typed("t"), "true");
+}
