@@ -351,6 +351,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Wega content startup: engine initialized");
     let mut view = engine.create_view(url)?;
     view.browser_forms = version >= 27;
+    view.separate_script_errors = version >= 12;
     eprintln!("Wega content startup: document realm initialized");
     let shared = frame_store.is_some();
     if let Some(store) = frame_store {
@@ -650,19 +651,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write(&snapshot)?;
             state = serialized;
         }
+        let diagnostic = |context, level, message: &str| Event::Diagnostic {
+            context: Some(context),
+            record: protocol::DiagnosticRecord {
+                level,
+                message: message.chars().take(4096).collect(),
+                source: None,
+                line: None,
+                col: None,
+            },
+        };
+        while let Some(error) = view.script_errors.pop_front() {
+            let context = document_context(&view, serial, version);
+            write(&diagnostic(
+                context,
+                protocol::DiagnosticLevel::Error,
+                &error,
+            ))?;
+        }
         while let Some(notice) = view.notices.pop_front() {
             let doc_context = document_context(&view, serial, version);
             if version >= 12 {
-                write(&Event::Diagnostic {
-                    context: Some(doc_context),
-                    record: protocol::DiagnosticRecord {
-                        level: protocol::DiagnosticLevel::Info,
-                        message: notice.chars().take(4096).collect(),
-                        source: None,
-                        line: None,
-                        col: None,
-                    },
-                })?;
+                write(&diagnostic(
+                    doc_context,
+                    protocol::DiagnosticLevel::Info,
+                    &notice,
+                ))?;
             }
             write(&protocol::content_event(
                 version,

@@ -371,8 +371,11 @@ pub struct View {
     activation: Rc<Cell<Option<Instant>>>,
     navigate: Rc<RefCell<Vec<Url>>>,
     navigation_rx: mpsc::Receiver<NavigationOptions>,
-    /// Ask the browser before loading top-level POST forms instead of loading them here.
+    /// Hand top-level form submissions to the browser instead of loading them here.
     pub browser_forms: bool,
+    /// Keep the page's own script errors out of `notices`, which the browser shows people.
+    pub separate_script_errors: bool,
+    pub script_errors: VecDeque<String>,
     /// The POST form awaiting the browser's `LoadForm`, and the last id handed out.
     form: Option<(u64, Url, FetchContext)>,
     last_form: u64,
@@ -495,6 +498,8 @@ impl View {
             navigate: Default::default(),
             navigation_rx,
             browser_forms: false,
+            separate_script_errors: false,
+            script_errors: VecDeque::new(),
             form: None,
             last_form: 0,
             submitted: None,
@@ -539,7 +544,8 @@ impl View {
             role,
             frames: Default::default(),
             frame_shared: Default::default(),
-            frame_counters: Default::default(),
+            // Id 1 is the top-level document, so the first frame is 2.
+            frame_counters: (Rc::default(), Rc::new(Cell::new(1))),
         };
         Ok(view)
     }
@@ -885,7 +891,7 @@ impl View {
                 console: self.console.clone(),
                 restrictions: self.restrictions(),
                 frames: self.frame_shared.clone(),
-                frame_id: self.role.as_ref().map(|r| r.frame_id),
+                frame_id: self.network.frame,
             },
             &self.limits,
             html.len(),
@@ -1042,7 +1048,7 @@ impl View {
                 if error.contains("; missing:") {
                     self.compatibility.get_or_insert_with(|| error.clone());
                 }
-                self.notices.push_back(error);
+                self.script_notice(error);
             }
         }
         while self.notices.len() > 16 {
@@ -1168,6 +1174,17 @@ impl View {
         if options.method == wega_network::document::net::http::Method::GET {
             if self.same_document(&options.url) {
                 self.navigate_fragment(&options.url);
+            } else if self.browser_forms
+                && self.role.is_none()
+                && matches!(options.url.scheme(), "http" | "https")
+            {
+                // Nothing to keep here: the address carries the whole form.
+                self.events
+                    .retain(|event| !matches!(event, PageEvent::SubmitForm { form: 0, .. }));
+                self.events.push_back(PageEvent::SubmitForm {
+                    url: options.url,
+                    form: 0,
+                });
             } else if self.navigate.borrow().len() < 8 {
                 self.navigate.borrow_mut().push(options.url);
             }
@@ -1286,7 +1303,20 @@ impl View {
             self.host.ordered.clear();
             self.host.asynchronous.clear();
         }
-        self.notice(error.to_string());
+        if error.fatal {
+            self.notice(error.to_string());
+        } else {
+            self.script_notice(error.to_string());
+        }
+    }
+    fn script_notice(&mut self, error: String) {
+        if !self.separate_script_errors {
+            return self.notice(error);
+        }
+        if self.script_errors.len() >= 16 {
+            self.script_errors.pop_front();
+        }
+        self.script_errors.push_back(error);
     }
     fn run(&mut self, source: &str, name: &str) {
         self.run_program(source, name, false);

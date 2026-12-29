@@ -397,6 +397,11 @@ impl WegaDocument {
             }
             if let Some(url) = self
                 .node(key)
+                // Other elements' `src` is a document, a script or media.
+                .filter(|n| {
+                    n.element_name()
+                        .is_some_and(|e| matches!(e.local, "img" | "input" | "embed"))
+                })
                 .and_then(|n| n.attr("src"))
                 .and_then(|v| self.url().join(v).ok())
                 && let Some(image) = self.image(url)

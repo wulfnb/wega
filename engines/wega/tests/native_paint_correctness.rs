@@ -127,3 +127,17 @@ fn hidden_boxes_keep_geometry_and_pointer_events_none_passes_through() {
     let attribute = d.doc.borrow().element_by_id("attribute").unwrap();
     assert_eq!(d.bounding_rect(attribute).unwrap().width, 0.0);
 }
+
+#[test]
+fn page_styles_cannot_show_hidden_inputs() {
+    // Google's consent page sets `display` on every input of its language form.
+    let d = document(
+        "<style>form input{display:inline-flex}</style><form><input id=token type=hidden value=x><input id=text></form>",
+    );
+    let width = |id| {
+        let node = d.doc.borrow().element_by_id(id).unwrap();
+        d.bounding_rect(node).unwrap().width
+    };
+    assert_eq!(width("token"), 0.0);
+    assert!(width("text") > 0.0);
+}

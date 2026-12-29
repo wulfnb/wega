@@ -1407,6 +1407,7 @@
       this.setAttribute("class", value);
     }
     get classList() { return this._classList || (this._classList = makeTokenList(this, "class")); }
+    set classList(value) { this.classList.value = String(value); }
     get dataset() {
       if (this._dataset) return this._dataset;
       const element = this;
@@ -2054,13 +2055,18 @@
       try { parsed = new URL(targetOrigin); } catch { throw new DOMException("Invalid target origin", "SyntaxError"); }
       targetOrigin = parsed.origin;
     }
-    if (transfer && transfer.length) throw new DOMException("Transfer lists are not supported across frames", "DataCloneError");
-    // Validate with the platform's structured clone, then carry the JSON-compatible form.
-    const cloned = web.structuredClone(message);
-    let json;
-    try { json = JSON.stringify(cloned); } catch { throw new DOMException("The message could not be cloned", "DataCloneError"); }
-    host("framePost", kind + ":" + key, targetOrigin, json === undefined ? "null" : json);
+    transfer = transfer ? [...transfer] : [];
+    if (transfer.some((item) => !(item instanceof ArrayBuffer || item instanceof web.MessagePort)))
+      throw new DOMException("Value is not transferable across frames", "DataCloneError");
+    host("framePost", kind + ":" + key, targetOrigin, web.codec.encode(message, transfer));
   }
+  // Scripts borrow an untouched JSON from a same-origin frame in case the page changed its own.
+  // Realms share no objects, so this is the built-in as it was before any page script ran.
+  const frameJSON = Object.create(Object.prototype, {
+    parse: { value: JSON.parse, writable: true, configurable: true },
+    stringify: { value: JSON.stringify, writable: true, configurable: true },
+    [Symbol.toStringTag]: { value: "JSON", configurable: true },
+  });
   function windowProxy(kind, key) {
     const id = kind + ":" + key;
     const cached = frameProxies.get(id);
@@ -2094,6 +2100,12 @@
           return d;
         }
         if (typeof name === "symbol") return undefined;
+        if (name === "JSON" && kind === "child" && info()?.sameOrigin) return frameJSON;
+        // A named frame of the parent, such as `parent.frames["other"]`.
+        if (kind === "parent" || (kind === "top" && host("frameRole").depth === 1)) {
+          const sibling = host("frameSibling", name);
+          if (sibling !== null) return windowProxy("sibling", sibling);
+        }
         throw securityError(kind === "child" && info()?.sameOrigin
           ? "same-origin frame property"
           : "cross-origin frame");
@@ -2113,14 +2125,16 @@
     frameProxies.set(id, proxy);
     return proxy;
   }
-  globalThis.__wega_frame_message = function(origin, source, data) {
-    let parsed;
-    try { parsed = JSON.parse(data); } catch { return; }
-    const src = source === null ? null : source.kind === "child" ? windowProxy("child", source.key) : windowProxy("parent", "0");
-    // Delivered as a task, like every other message.
-    setTimeout(() => {
-      globalThis.dispatchEvent(new web.MessageEvent("message", { data: parsed, origin, source: src }));
-    }, 0);
+  globalThis.__wega_frame_message = function() {
+    for (const { origin, source, data } of host("frameTake")) {
+      let message;
+      try { message = web.codec.decode(data); } catch { continue; }
+      const src = source === null ? null : windowProxy(source.kind, source.key ?? "0");
+      // Delivered as a task, like every other message.
+      setTimeout(() => {
+        globalThis.dispatchEvent(web.messageEvent("message", { ...message, origin, source: src }));
+      }, 0);
+    }
   };
   class HTMLIFrameElement extends HTMLElement {
     get contentWindow() {
@@ -2154,6 +2168,7 @@
     get height() { return this.getAttribute("height") || ""; }
     set height(value) { this.setAttribute("height", String(value)); }
     get sandbox() { return this._sandbox || (this._sandbox = makeTokenList(this, "sandbox")); }
+    set sandbox(value) { this.sandbox.value = String(value); }
   }
   Object.defineProperty(Element.prototype, "form", {
     get() {
@@ -5524,7 +5539,9 @@ return {
     // `frames`, `parent` and `length` are [Replaceable]: assigning replaces the accessor.
     const replaceable = (name, get) => ({ configurable: true, enumerable: true, get,
       set(value) { Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true }); } });
+    let ownName = null;
     Object.defineProperties(globalThis, {
+      name: { configurable: true, enumerable: true, get: () => ownName ?? roleOf().name, set(value) { ownName = String(value); } },
       parent: replaceable("parent", () => roleOf().hasParent ? windowProxy("parent", "0") : globalThis),
       top: { configurable: true, enumerable: true, get: () => roleOf().hasParent ? windowProxy("top", "0") : globalThis },
       frames: replaceable("frames", () => framesView),

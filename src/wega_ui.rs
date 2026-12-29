@@ -341,7 +341,11 @@ impl Browser {
                             // unsaved-changes question here.
                             match url::Url::parse(&address) {
                                 Ok(url) if matches!(url.scheme(), "http" | "https") => {
-                                    self.submit_form(url, form)
+                                    if form == 0 {
+                                        self.navigate_confirmed(url.as_str())
+                                    } else {
+                                        self.submit_form(url, form)
+                                    }
                                 }
                                 _ => self.notify(
                                     crate::ux::Severity::Warning,

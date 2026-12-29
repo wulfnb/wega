@@ -7,6 +7,7 @@
 //! input routing around it. Nothing here shares an object between realms: cross-frame
 //! communication goes through host-routed, serialized messages whose origin is computed here.
 use super::*;
+use serde_json::{Value, json};
 
 /// Maximum nesting depth of browsing contexts (the protocol allows 16; layout is far deeper).
 pub(crate) const MAX_DEPTH: usize = 8;
@@ -136,6 +137,8 @@ pub(crate) struct Entry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Child(u64),
+    /// Another frame of the same parent, which routes the message.
+    Sibling(u64),
     Parent,
     Top,
 }
@@ -178,8 +181,14 @@ pub(crate) struct ParentRef {
 pub(crate) struct FrameShared {
     pub entries: Vec<Entry>,
     pub outbox: Vec<Outgoing>,
+    /// Messages for this document's script. It takes them from here instead of receiving
+    /// them as arguments, so a page calling the entry point cannot forge one (or a port).
+    pub inbox: Vec<Value>,
     pub has_parent: bool,
     pub depth: usize,
+    /// This frame's name, and the key and name of every frame of its parent.
+    pub name: String,
+    pub siblings: Vec<(u64, String)>,
     pub children: Vec<ChildRef>,
     pub parent: Option<ParentRef>,
 }
@@ -392,7 +401,7 @@ impl View {
         }
         FrameRole {
             frame_id,
-            parent_frame_id: own.map(|r| r.frame_id).or(Some(1)),
+            parent_frame_id: self.network.frame.or(Some(1)),
             depth: own.map_or(0, |role| role.depth) + 1,
             sandbox,
             opaque,
@@ -548,6 +557,8 @@ impl View {
         let parent_url = self.document.borrow().url().clone();
         match content {
             FrameContent::Html(html) => {
+                // This document belongs to its creator and makes requests as it.
+                child.view.network = self.network.clone();
                 child.view.stop_pending();
                 child.view.url = parent_url;
                 if let Err(error) = child.view.set_html(&html) {
@@ -575,6 +586,9 @@ impl View {
     ) -> Result<(), String> {
         let opaque = self.role.as_ref().is_some_and(|role| role.opaque);
         let frame_id = self.role.as_ref().map(|r| r.frame_id);
+        if let Some(frame) = frame_id.filter(|_| matches!(url.scheme(), "http" | "https")) {
+            self.network = self.network.for_frame(frame);
+        }
         let parent_frame_id = self.role.as_ref().and_then(|r| r.parent_frame_id);
         let context = FetchContext {
             destination: Destination::Frame,
@@ -712,6 +726,12 @@ impl View {
             };
             child.view.frame_shared.borrow_mut().parent = Some(parent_ref);
         }
+        let siblings: Vec<_> = entries.iter().map(|e| (e.key, e.name.clone())).collect();
+        for (child, entry) in self.frames.children.iter().zip(&entries) {
+            let mut shared = child.view.frame_shared.borrow_mut();
+            shared.name.clone_from(&entry.name);
+            shared.siblings.clone_from(&siblings);
+        }
         let mut shared = self.frame_shared.borrow_mut();
         shared.entries = entries;
         shared.children = children;
@@ -735,8 +755,10 @@ impl View {
             let sender = self.origin_string();
             for message in own {
                 match message.target {
-                    Target::Child(key) => self.deliver_down(key, &sender, message),
-                    Target::Parent | Target::Top => up.push(message),
+                    Target::Child(key) => {
+                        self.deliver_down(key, &sender, json!({"kind": "parent"}), message)
+                    }
+                    Target::Sibling(_) | Target::Parent | Target::Top => up.push(message),
                 }
             }
             if !up.is_empty() {
@@ -748,7 +770,7 @@ impl View {
                 let mut outbox = std::mem::take(&mut child.view.frame_shared.borrow_mut().outbox);
                 let origin = child.view.origin_string();
                 outbox.retain_mut(|message| match message.target {
-                    Target::Parent | Target::Top => {
+                    Target::Sibling(_) | Target::Parent | Target::Top => {
                         message.sender.get_or_insert_with(|| origin.clone());
                         from_children.push((child.key, message.clone()));
                         false
@@ -767,7 +789,7 @@ impl View {
         }
     }
 
-    fn deliver_down(&mut self, key: u64, sender: &str, message: Outgoing) {
+    fn deliver_down(&mut self, key: u64, sender: &str, source: Value, message: Outgoing) {
         let Some(index) = self.frames.children.iter().position(|c| c.key == key) else {
             return;
         };
@@ -777,7 +799,7 @@ impl View {
                 if !target_accepts(&message.target_origin, sender, &child.origin_string()) {
                     return;
                 }
-                child.deliver_frame_message(sender, "{\"kind\":\"parent\"}", &data);
+                child.deliver_frame_message(sender, source, &data);
             }
             Payload::Navigate(url) => self.navigate_frame_by_script(key, url),
         }
@@ -793,8 +815,8 @@ impl View {
                 if !target_accepts(&message.target_origin, &sender, &self.origin_string()) {
                     return;
                 }
-                let source = format!("{{\"kind\":\"child\",\"key\":{child_key}}}");
-                self.deliver_frame_message(&sender, &source, &data);
+                let source = json!({"kind": "child", "key": child_key});
+                self.deliver_frame_message(&sender, source, &data);
             }
             Target::Top => {
                 if self.role.is_some() {
@@ -805,25 +827,29 @@ impl View {
                         return;
                     }
                     // A non-adjacent sender has no WindowProxy for the receiver: `source` is null.
-                    self.deliver_frame_message(&sender, "null", &data);
+                    self.deliver_frame_message(&sender, Value::Null, &data);
                 }
+            }
+            Target::Sibling(key) => {
+                let source = json!({"kind": "sibling", "key": child_key});
+                self.deliver_down(key, &sender, source, message);
             }
             Target::Child(_) => {}
         }
     }
 
     /// Queue a cross-frame message on this view's own realm (a task, never synchronous).
-    pub(crate) fn deliver_frame_message(&mut self, origin: &str, source: &str, data: &str) {
+    pub(crate) fn deliver_frame_message(&mut self, origin: &str, source: Value, data: &str) {
         if self.script.is_none() {
             return;
         }
-        let call = format!(
-            "__wega_frame_message({},{},{})",
-            serde_json::json!(origin),
-            source,
-            serde_json::json!(data)
-        );
-        self.run(&call, "wega:frame-message");
+        self.frame_shared
+            .borrow_mut()
+            .inbox
+            .push(json!({"origin": origin, "source": source, "data": data}));
+        self.run("__wega_frame_message()", "wega:frame-message");
+        // Never left for a later document when this one could not run.
+        self.frame_shared.borrow_mut().inbox.clear();
         self.drain_requests();
     }
 
@@ -1034,7 +1060,6 @@ impl crate::dom::Dom {
         &self,
         args: &[serde_json::Value],
     ) -> Result<serde_json::Value, String> {
-        use serde_json::{Value, json};
         let text = |index: usize| args.get(index).and_then(Value::as_str).unwrap_or_default();
         let row = |entry: &Entry| {
             json!({"key": entry.key.to_string(), "sameOrigin": entry.same_origin,
@@ -1145,7 +1170,15 @@ impl crate::dom::Dom {
                     .find(|entry| entry.key == key)
                     .map_or(Value::Null, row)
             }
-            "frameRole" => json!({"hasParent": shared.has_parent, "depth": shared.depth}),
+            "frameTake" => Value::Array(std::mem::take(&mut shared.inbox)),
+            "frameRole" => {
+                json!({"hasParent": shared.has_parent, "depth": shared.depth, "name": shared.name})
+            }
+            "frameSibling" => shared
+                .siblings
+                .iter()
+                .find(|(_, name)| !name.is_empty() && name == text(1))
+                .map_or(Value::Null, |(key, _)| json!(key)),
             "framePost" | "frameNavigate" => {
                 let navigate = text(0) == "frameNavigate";
                 let (kind, key) = text(1).split_once(':').unwrap_or((text(1), ""));
@@ -1157,6 +1190,13 @@ impl crate::dom::Dom {
                             return Ok(Value::Null);
                         }
                         Target::Child(key)
+                    }
+                    "sibling" => {
+                        let key: u64 = key.parse().map_err(|_| "Invalid frame identity")?;
+                        if !shared.siblings.iter().any(|(sibling, _)| *sibling == key) {
+                            return Ok(Value::Null);
+                        }
+                        Target::Sibling(key)
                     }
                     "parent" if shared.has_parent => Target::Parent,
                     "top" if shared.has_parent => Target::Top,

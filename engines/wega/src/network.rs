@@ -206,6 +206,8 @@ pub(crate) struct Network {
     /// later controls it only after `clients.claim()`.
     navigated: Arc<Mutex<std::time::Instant>>,
     client: Client,
+    /// The iframe this handle makes requests for.
+    pub frame: Option<u64>,
     detached: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl Network {
@@ -308,15 +310,29 @@ impl Network {
             cache_stores: Default::default(),
             navigated: Arc::new(Mutex::new(std::time::Instant::now())),
             client: detached_client,
+            frame: None,
             detached: Default::default(),
         })
     }
     pub fn detach_frame(&self, frame: u64) {
         self.client.detach_frame(frame);
     }
+    /// The same services, making requests for the document in iframe `frame`.
+    pub fn for_frame(&self, frame: u64) -> Self {
+        let mut network = self.clone();
+        if let Some(remote) = &self.remote {
+            let remote = remote.for_frame(Some(frame));
+            network.client = Client::Remote(remote.clone());
+            network.remote = Some(remote);
+            network.frame = Some(frame);
+        }
+        network
+    }
     pub fn spawn(&self, task: impl FnOnce(&Client) + Send + 'static) -> Result<(), String> {
+        // Dispatchers are shared by the whole tab; the client says which document asks.
+        let client = self.client.clone();
         self.jobs
-            .try_send(Box::new(task))
+            .try_send(Box::new(move |_| task(&client)))
             .map_err(|_| "Network queue is full".into())
     }
     /// Run a task on its own thread. Worker realms use this so their requests
