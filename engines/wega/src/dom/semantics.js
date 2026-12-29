@@ -2528,6 +2528,8 @@
     });
   // Images outside the document that are still loading.
   const pendingImages = new Set();
+  // Addresses that failed; they are not requested again.
+  const failedImages = new Set();
   class HTMLImageElement extends HTMLElement {
     get src() {
       const value = this.getAttribute("src");
@@ -2546,6 +2548,12 @@
           if (this._address !== url || this._loaded === url) return;
           this._loaded = url;
           this.dispatchEvent(new Event("load"));
+        }, 0);
+      } else if (failedImages.has(url)) {
+        setTimeout(() => {
+          if (this._address !== url || this._loaded === url) return;
+          this._loaded = url;
+          this.dispatchEvent(new Event("error"));
         }, 0);
       } else if (!this.isConnected) pendingImages.add(this);
     }
@@ -5482,6 +5490,7 @@ return {
     __wega_resources_done: {
       value: (done) => {
         const status = new Map(done);
+        for (const [url, ok] of done) if (!ok) failedImages.add(url);
         for (const element of [
           ...document.querySelectorAll("img[src], link[href]"),
           ...pendingImages,
