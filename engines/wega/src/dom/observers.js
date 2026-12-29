@@ -405,6 +405,8 @@
     media.add(result);
     return result;
   };
+  // The viewport size at the last frame; a change is reported before the next one.
+  let shown = null;
   Object.defineProperties(globalThis, {
     innerWidth: { get: () => host("viewport").width },
     innerHeight: { get: () => host("viewport").height },
@@ -590,6 +592,10 @@
     __wega_has_frame: { value: () => raf.size > 0 },
     __wega_frame: {
       value: (timestamp) => {
+        const size = host("viewportSize");
+        const resized = shown && (shown[0] !== size[0] || shown[1] !== size[1]);
+        shown = size;
+        if (resized) globalThis.dispatchEvent(new Event("resize"));
         const callbacks = [...raf.values()];
         raf.clear();
         for (const callback of callbacks) {

@@ -29,3 +29,25 @@ fn custom_toolbar_controls_expose_names_and_keyboard_actions() {
     assert_eq!(node.1.role(), egui::Role::Button);
     assert!(node.1.supports_action(egui::accesskit::Action::Click));
 }
+
+/// Symbols the interface shows as text. Others must be drawn with `paint_icon`: a character
+/// missing from the built-in fonts shows as an empty box.
+#[test]
+fn symbols_shown_as_text_exist_in_the_built_in_fonts() {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut missing = String::new();
+        for symbol in "…·–—•×−+›»".chars() {
+            for font in [
+                egui::FontId::proportional(13.0),
+                egui::FontId::monospace(13.0),
+            ] {
+                if !ui.fonts_mut(|fonts| fonts.has_glyph(&font, symbol)) {
+                    missing.push(symbol);
+                }
+            }
+        }
+        assert_eq!(missing, "");
+    });
+    output.textures_delta.clear();
+}

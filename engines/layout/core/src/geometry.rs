@@ -43,6 +43,12 @@ pub fn update_overflow(b: &mut LayoutBox) {
         if c.style.position == Position::Fixed {
             continue;
         }
+        // Text and inline boxes that no line holds, such as collapsed white space, were never
+        // placed: their position means nothing. The lines below cover the others.
+        let unplaced = c.border_box.width == 0.0 && c.border_box.height == 0.0;
+        if unplaced && matches!(c.box_type, BoxType::Text | BoxType::Inline) {
+            continue;
+        }
         width = width.max(c.border_box.right() - content.x + c.margin.right);
         height = height.max(c.border_box.bottom() - content.y + c.margin.bottom);
         if c.style.overflow_x == Overflow::Visible {
@@ -56,8 +62,29 @@ pub fn update_overflow(b: &mut LayoutBox) {
         width = width.max(line.rect.x + line.rect.width);
         height = height.max(line.rect.y + line.rect.height);
     }
-    b.scroll_width = width + b.padding.left + b.padding.right;
-    b.scroll_height = height + b.padding.top + b.padding.bottom;
+    // Only a box that scrolls keeps its end padding after contents that overflow it.
+    let extent = |reach: f64, content: f64, start: f64, end: f64, overflow: Overflow| {
+        if overflow == Overflow::Visible {
+            (start + reach).max(start + content + end)
+        } else {
+            start + reach + end
+        }
+    };
+    let (padding, style) = (b.padding, &b.style);
+    b.scroll_width = extent(
+        width,
+        content.width,
+        padding.left,
+        padding.right,
+        style.overflow_x,
+    );
+    b.scroll_height = extent(
+        height,
+        content.height,
+        padding.top,
+        padding.bottom,
+        style.overflow_y,
+    );
 }
 
 pub fn anonymous_style(parent: &ComputedStyle) -> ComputedStyle {
@@ -89,5 +116,36 @@ pub fn anonymous_style(parent: &ComputedStyle) -> ComputedStyle {
         text_align: parent.text_align,
         custom_properties: parent.custom_properties.clone(),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placed(box_type: BoxType, x: f64, side: f64) -> LayoutBox {
+        let mut b = LayoutBox::new(None, box_type, ComputedStyle::default());
+        b.border_box = Rect {
+            x,
+            y: 0.0,
+            width: side,
+            height: side,
+        };
+        b
+    }
+
+    /// Collapsed white space keeps an empty box that moves along with its parents.
+    #[test]
+    fn boxes_that_no_line_holds_do_not_overflow() {
+        let mut parent = placed(BoxType::Block, 0.0, 100.0);
+        parent.children = vec![
+            placed(BoxType::Text, 900.0, 0.0),
+            placed(BoxType::Inline, 900.0, 0.0),
+        ];
+        update_overflow(&mut parent);
+        assert_eq!((parent.scroll_width, parent.scroll_height), (100.0, 100.0));
+        parent.children.push(placed(BoxType::Block, 150.0, 30.0));
+        update_overflow(&mut parent);
+        assert_eq!(parent.scroll_width, 180.0);
     }
 }

@@ -392,6 +392,9 @@ pub fn build_box_node<D: DocumentView>(
                                 });
                             }
                         }
+                        if let Some(form) = &mut layout_box.form_state {
+                            form.option_labels = longest_option_labels(doc, node_key);
+                        }
                         raw_children.clear();
                         if let Some(opt_text) = selected_text {
                             let mut opt_child =
@@ -442,6 +445,43 @@ pub fn build_box_node<D: DocumentView>(
         }
         _ => None,
     }
+}
+
+/// The labels of the options in the `<select>` `key` that can be its widest. Measuring the few
+/// with the most characters keeps long lists cheap.
+fn longest_option_labels(doc: &impl DocumentView, key: NodeKey) -> Vec<String> {
+    const MEASURED: usize = 8;
+    let is = |key: NodeKey, name: &str| {
+        doc.node(key)
+            .and_then(|node| node.element_name())
+            .is_some_and(|element| element.local.eq_ignore_ascii_case(name))
+    };
+    let children = |key: NodeKey| -> Vec<NodeKey> {
+        doc.node(key)
+            .map(|node| node.children().collect())
+            .unwrap_or_default()
+    };
+    let mut labels: Vec<String> = children(key)
+        .into_iter()
+        .flat_map(|child| {
+            if is(child, "optgroup") {
+                children(child)
+            } else {
+                vec![child]
+            }
+        })
+        .filter(|child| is(*child, "option"))
+        .map(|option| {
+            let text: String = children(option)
+                .into_iter()
+                .filter_map(|text| doc.node(text)?.text().map(str::to_string))
+                .collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    labels.sort_by_key(|label| std::cmp::Reverse(label.chars().count()));
+    labels.truncate(MEASURED);
+    labels
 }
 
 // ---------------------------------------------------------------------------

@@ -176,3 +176,16 @@ fn more_than_sixty_four_scripts_all_run() {
     settle(&mut view);
     assert_eq!(view.evaluate_json("count").unwrap(), "100");
 }
+
+#[test]
+fn images_outside_the_document_load_and_report_their_size() {
+    let server = scripts();
+    let engine = engine();
+    let mut view = open(&engine, &server.url("127.0.0.1", "/"));
+    view.evaluate("globalThis.seen=[];const i=new Image();i.onload=()=>{seen.push(i.complete,i.naturalWidth>0);const again=new Image();again.onload=()=>seen.push('cached');again.src=i.src};seen.push(i.complete);i.src='/slow.png';seen.push(i.complete,i.naturalWidth);const bad=new Image();bad.onerror=()=>globalThis.failed=true;bad.src='/missing.js'").unwrap();
+    assert_eq!(
+        wait(&mut view, "seen.length===6?seen:null"),
+        "[true,false,0,true,true,\"cached\"]"
+    );
+    assert_eq!(wait(&mut view, "globalThis.failed??null"), "true");
+}
