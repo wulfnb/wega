@@ -96,9 +96,9 @@ Existing third-party warnings are not a claim of zero security risk.
 - `security.yml` runs daily, not only on commits: CodeQL (JavaScript, Python and
   Rust, vendored sources excluded), `cargo audit` over all four lockfiles, and a
   Trivy rescan of the published `:latest` image with results in code scanning.
-- Dependabot groups minor/patch updates per workspace into one weekly PR;
-  `dependabot-automerge.yml` squash-merges those groups once CI has passed for the
-  exact head commit. Majors and the GitHub Actions group stay manual.
+- Dependabot groups minor/patch updates per workspace into one weekly PR. Its PRs
+  run no CI and are never merged automatically: they only announce updates, which
+  are collected and tested in a pull request of our own.
 - Dependabot *alerts* and *security updates* are repository settings, not files.
   They must stay enabled (Settings → Code security), otherwise advisories against
   already-locked crates open no PR at all.

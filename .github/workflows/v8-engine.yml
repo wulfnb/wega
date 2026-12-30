@@ -46,8 +46,11 @@ env:
   V8_VERSION: '150.4.0'
   V8_MIRROR_TAG: deno-v8-mirror-150.4.0
 
+# Dependabot pull requests run nothing: their updates are collected and tested in a pull
+# request of our own. Start a run by hand (workflow_dispatch) to test one of them.
 jobs:
   vendor-integrity:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     name: Vendored engine sources match pinned releases and patches
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -61,6 +64,7 @@ jobs:
         run: python3 scripts/verify-engine-vendor.py
 
   prebuilt-availability:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     name: Pinned V8 prebuilt libraries are available
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -183,7 +187,7 @@ jobs:
 
   v8-gate:
     name: V8 Engine Gate
-    if: always()
+    if: always() && github.event.pull_request.user.login != 'dependabot[bot]'
     needs: [vendor-integrity, prebuilt-availability, spike]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

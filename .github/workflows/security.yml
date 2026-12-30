@@ -19,8 +19,11 @@ concurrency:
   group: security-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Dependabot pull requests run nothing: their updates are collected and tested in a pull
+# request of our own. Start a run by hand (workflow_dispatch) to test one of them.
 jobs:
   codeql:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -56,6 +59,7 @@ jobs:
           category: "/language:${{ matrix.language }}"
 
   rust-advisories:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     name: RustSec advisories (all lockfiles)
     runs-on: ubuntu-24.04
     timeout-minutes: 15

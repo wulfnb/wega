@@ -14,8 +14,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Dependabot pull requests run nothing: their updates are collected and tested in a pull
+# request of our own. Start a run by hand (workflow_dispatch) to test one of them.
 jobs:
   changes:
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     name: Select CI scope
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -577,7 +580,7 @@ jobs:
 
   ci-gate:
     name: CI Completion Gate
-    if: always()
+    if: always() && github.event.pull_request.user.login != 'dependabot[bot]'
     needs: [changes, lint, error-collector, engine-validation, core-matrix, desktop-macos, desktop-windows, linux-binaries, docker-integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
