@@ -1416,6 +1416,24 @@ fn reject_inherited_request(connection: &mut Connection, error: String) {
     let _ = delivered;
 }
 
+/// Why a request of an authenticated worker was not started.
+enum Refused {
+    /// It may not be made; the channel stays usable.
+    Request(String),
+    /// Answering it failed, so the channel's framing is lost.
+    Connection(String),
+}
+impl From<String> for Refused {
+    fn from(error: String) -> Self {
+        Self::Request(error)
+    }
+}
+impl From<&str> for Refused {
+    fn from(error: &str) -> Self {
+        Self::Request(error.into())
+    }
+}
+
 struct Completion {
     done: Option<mpsc::Sender<bool>>,
     reusable: bool,
@@ -1670,13 +1688,42 @@ impl Broker {
         if session.bound && *identity != Some(session.identity) {
             return Err("Broker service/partition mismatch".into());
         }
+        // The worker is who it claims to be, so a request it may not make now is refused without
+        // closing the channel: a page that is being left, or a frame that was just removed, can
+        // still send one. Closing would cost the next page its few channels.
+        match self.dispatch(stream, &session, request, bytes) {
+            Err(Refused::Request(error)) if bytes <= MAX_BODY => {
+                let unread = bytes as u64;
+                let mut body = Read::take(&mut *stream, unread);
+                let drained = std::io::copy(&mut body, &mut std::io::sink());
+                if !drained.is_ok_and(|read| read == unread) {
+                    return Err(error);
+                }
+                write_packet(stream, &Reply::Error(error), &[]).map(|_| None)
+            }
+            Err(Refused::Request(error) | Refused::Connection(error)) => Err(error),
+            Ok(completed) => Ok(completed),
+        }
+    }
+    /// Answers or starts a request of an authenticated worker. `bytes` of its body are unread
+    /// when this refuses it.
+    fn dispatch(
+        self: &Arc<Self>,
+        stream: &mut Connection,
+        session: &Arc<Session>,
+        request: WireRequest,
+        bytes: usize,
+    ) -> Result<Option<mpsc::Receiver<bool>>, Refused> {
+        let session = session.clone();
         match request {
             WireRequest::FrameDetach { frame, .. } => {
                 if bytes != 0 {
                     return Err("Invalid frame detach packet".into());
                 }
                 session.detach_frame(frame);
-                write_packet(stream, &Reply::Done, &[]).map(|_| None)
+                write_packet(stream, &Reply::Done, &[])
+                    .map(|_| None)
+                    .map_err(Refused::Connection)
             }
             WireRequest::Resource { request, frame, .. } => {
                 if !session.bound {
@@ -1723,7 +1770,9 @@ impl Broker {
                     return Err("Unexpected cookie body".into());
                 };
                 if session.bound && (!script || netscape) {
-                    return write_packet(stream, &Reply::Cookie(String::new()), &[]).map(|_| None);
+                    return write_packet(stream, &Reply::Cookie(String::new()), &[])
+                        .map(|_| None)
+                        .map_err(Refused::Connection);
                 }
                 let url = Url::parse(&url).map_err(|e| e.to_string())?;
                 session.script_cookie_scope(&url, frame)?;
@@ -1757,7 +1806,9 @@ impl Broker {
                 } else {
                     String::new()
                 };
-                write_packet(stream, &Reply::Cookie(String::new()), value.as_bytes()).map(|_| None)
+                write_packet(stream, &Reply::Cookie(String::new()), value.as_bytes())
+                    .map(|_| None)
+                    .map_err(Refused::Connection)
             }
             WireRequest::CookieSet {
                 url,
@@ -1771,7 +1822,9 @@ impl Broker {
                     return Err("Invalid cookie request".into());
                 };
                 if session.bound && !script {
-                    return write_packet(stream, &Reply::Done, &[]).map(|_| None);
+                    return write_packet(stream, &Reply::Done, &[])
+                        .map(|_| None)
+                        .map_err(Refused::Connection);
                 }
                 let url = Url::parse(&url).map_err(|e| e.to_string())?;
                 session.script_cookie_scope(&url, frame)?;
@@ -1791,7 +1844,9 @@ impl Broker {
                 if policy.permits(&url) {
                     session.cookies.set(&url, &value, script, context)
                 };
-                write_packet(stream, &Reply::Done, &[]).map(|_| None)
+                write_packet(stream, &Reply::Done, &[])
+                    .map(|_| None)
+                    .map_err(Refused::Connection)
             }
             WireRequest::Fetch { mut request, .. } => {
                 request.validate()?;
@@ -1921,7 +1976,8 @@ impl Broker {
                             return Err(format!(
                                 "Spoofed request origin '{}' does not match session origin '{origin}'",
                                 request.origin
-                            ));
+                            )
+                            .into());
                         }
                         if request.initiator.as_ref().is_some_and(|url| {
                             url.origin().ascii_serialization() != origin

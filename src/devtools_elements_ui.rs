@@ -70,7 +70,7 @@ pub(crate) fn draw(ui: &mut Ui, model: &mut ElementsView) {
                     ui.horizontal(|ui| {
                         ui.add_space((depth as f32 * 12.0).min(240.0));
                         if has_children && depth < MAX_DOM_DEPTH {
-                            if ui.small_button(if expand { "▾" } else { "▸" }).clicked() {
+                            if ui.small_button(if expand { "−" } else { "+" }).clicked() {
                                 expand = !expand;
                             }
                         } else {

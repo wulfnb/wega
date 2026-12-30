@@ -159,7 +159,7 @@ impl Browser {
         }
 
         let shortcut = if cfg!(target_os = "macos") {
-            "⌘L"
+            "Cmd+L"
         } else {
             "Ctrl+L"
         };
@@ -200,7 +200,7 @@ impl Browser {
                                     if let Some(texture) = self.favicons.get(&entry.url) {
                                         ui.image((texture.id(), egui::vec2(24.0, 24.0)));
                                     } else {
-                                        ui.label(RichText::new("▤").size(20.0).color(colors.muted));
+                                        page_icon(ui, "▤", colors.muted);
                                     }
                                     ui.add_space(4.0);
                                     ui.label(
@@ -255,7 +255,7 @@ impl Browser {
                             if let Some(texture) = self.favicons.get(&entry.url) {
                                 ui.image((texture.id(), egui::vec2(16.0, 16.0)));
                             } else {
-                                ui.label(RichText::new("▤").size(14.0).color(colors.muted));
+                                page_icon(ui, "▤", colors.muted);
                             }
                             ui.add_space(6.0);
                             ui.vertical(|ui| {
@@ -369,7 +369,7 @@ impl Browser {
                         if let Some(texture) = self.favicons.get(&entry.url) {
                             ui.image((texture.id(), egui::vec2(16.0, 16.0)));
                         } else {
-                            ui.label(RichText::new("▤").size(14.0).color(colors.muted));
+                            page_icon(ui, "▤", colors.muted);
                         }
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
@@ -446,7 +446,7 @@ impl Browser {
         if items.is_empty() {
             if query.is_empty() {
                 let shortcut = if cfg!(target_os = "macos") {
-                    "⌘D"
+                    "Cmd+D"
                 } else {
                     "Ctrl+D"
                 };
@@ -479,7 +479,7 @@ impl Browser {
                         if let Some(texture) = self.favicons.get(&entry.url) {
                             ui.image((texture.id(), egui::vec2(16.0, 16.0)));
                         } else {
-                            ui.label(RichText::new("★").size(14.0).color(colors.accent));
+                            page_icon(ui, "★", colors.accent);
                         }
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
@@ -698,4 +698,11 @@ impl Browser {
             *next_nav = Some("wega://newtab".to_string());
         }
     }
+}
+
+/// The icon of a page without one of its own, drawn as a shape: the built-in font has no such
+/// characters and would show an empty box.
+fn page_icon(ui: &mut egui::Ui, symbol: &'static str, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+    crate::ui::paint_icon(ui.painter(), rect.center(), symbol, color);
 }

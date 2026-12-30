@@ -270,6 +270,22 @@ impl WegaDocument {
         }
         None
     }
+    /// The size of the image at `url`, or `None` until it is decoded. Starts loading it when it
+    /// is not known yet, also for an `<img>` outside the document.
+    pub fn load_image(&mut self, url: Url) -> Option<(f64, f64)> {
+        self.image(url).map(|image| match image {
+            Image::Raster(image) => (f64::from(image.width), f64::from(image.height)),
+            Image::Svg(image) => {
+                let size = image.tree.size();
+                (f64::from(size.width()), f64::from(size.height()))
+            }
+        })
+    }
+    /// The size of the image at `url` if it is decoded; never loads it.
+    pub fn image_size(&mut self, url: &Url) -> Option<(f64, f64)> {
+        self.images.get(url)?.as_ref()?;
+        self.load_image(url.clone())
+    }
     pub fn release_image_cache(&mut self) {
         self.image_users.retain(|key, url| {
             self.tree

@@ -34,6 +34,9 @@ fn scripts() -> Server {
             Reply::ok("text/javascript", body)
         }
         "/missing.js" => Reply::ok("text/plain", "").status("404 Not Found"),
+        path if path.starts_with("/many/") => {
+            Reply::ok("image/png", include_bytes!("fixtures/pixel.png").to_vec())
+        }
         "/slow.png" => Reply::ok("image/png", include_bytes!("fixtures/pixel.png").to_vec())
             .delay(Duration::from_millis(300)),
         "/defer-page" => Reply::html(
@@ -175,4 +178,36 @@ fn more_than_sixty_four_scripts_all_run() {
     assert!(view.evaluate_json("count < 100").unwrap() == "true");
     settle(&mut view);
     assert_eq!(view.evaluate_json("count").unwrap(), "100");
+}
+
+#[test]
+fn images_outside_the_document_load_and_report_their_size() {
+    let server = scripts();
+    let engine = engine();
+    let mut view = open(&engine, &server.url("127.0.0.1", "/"));
+    view.evaluate("globalThis.seen=[];const i=new Image();i.onload=()=>{seen.push(i.complete,i.naturalWidth>0);const again=new Image();again.onload=()=>seen.push('cached');again.src=i.src};seen.push(i.complete);i.src='/slow.png';seen.push(i.complete,i.naturalWidth);const bad=new Image();bad.onerror=()=>globalThis.failed=true;bad.src='/missing.js'").unwrap();
+    assert_eq!(
+        wait(&mut view, "seen.length===6?seen:null"),
+        "[true,false,0,true,true,\"cached\"]"
+    );
+    assert_eq!(wait(&mut view, "globalThis.failed??null"), "true");
+    // An address that failed before is reported again.
+    view.evaluate("const worse=new Image();worse.onerror=()=>globalThis.failedAgain=true;worse.src='/missing.js'").unwrap();
+    assert_eq!(wait(&mut view, "globalThis.failedAgain??null"), "true");
+}
+
+/// A download can finish at any moment of a poll; `load` must never come before the decoded image.
+#[test]
+fn an_image_has_its_size_when_load_fires() {
+    let server = scripts();
+    let engine = engine();
+    let mut view = open(&engine, &server.url("127.0.0.1", "/"));
+    view.evaluate("globalThis.sizes=[];const next=n=>{for(let k=0;k<8;k++){const i=new Image();i.onload=()=>{sizes.push(i.naturalWidth);if(k===0&&n<50)next(n+1)};i.src=`/many/${n}-${k}.png`}};next(0)").unwrap();
+    assert_eq!(
+        wait(
+            &mut view,
+            "sizes.length>=400?sizes.filter(width=>width===0).length:null"
+        ),
+        "0"
+    );
 }

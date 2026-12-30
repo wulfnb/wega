@@ -1837,6 +1837,16 @@ impl Dom {
                 Value::Null
             }
             "url" => json!(doc.url().as_str()),
+            // The size of an image, or null until it is decoded.
+            "loadImage" | "imageSize" => {
+                let url = url::Url::parse(text(1)).map_err(|e| e.to_string())?;
+                let size = if text(0) == "loadImage" {
+                    doc.load_image(url)
+                } else {
+                    doc.image_size(&url)
+                };
+                json!(size)
+            }
             "navigate" => {
                 let target = doc.url().join(text(1)).map_err(|e| e.to_string())?;
                 if !matches!(target.scheme(), "http" | "https")
@@ -2294,6 +2304,7 @@ impl Dom {
                 | "clientRects"
                 | "rect"
                 | "viewport"
+                | "viewportSize"
                 | "scroll"
                 | "scrollViewport"
                 | "scrollNode"
@@ -2306,6 +2317,15 @@ impl Dom {
         };
         Some((|| {
             let mut native = shared.borrow_mut();
+            // Asked on every frame, so it must not cost a layout.
+            if command == "viewportSize" {
+                let v = native.viewport;
+                let scale = (v.scale * v.zoom) as f64;
+                return Ok(json!([
+                    v.width_px as f64 / scale,
+                    v.height_px as f64 / scale
+                ]));
+            }
             native.ensure_layout();
             if command == "media" {
                 return Ok(json!(wega_css_parser::matches_media(

@@ -322,3 +322,46 @@ fn known_fix_wheel_scrolling_targets_the_container_under_a_scrolled_viewport() {
         "the wheel scrolled the scroller under the pointer, not the viewport (it hit the wrong document point)"
     );
 }
+
+/// Text that reaches into its box's end padding does not widen the page by that padding.
+#[test]
+fn end_padding_is_not_added_to_visible_overflow() {
+    let mut v = page(
+        "<style>body{margin:0}div{padding:0 10px}p{margin:0;width:285px;height:20px}#s{overflow:scroll;padding:0 10px}</style>\
+         <div><p></p></div><div id=s><p style='width:400px'></p></div>",
+    );
+    assert_eq!(
+        js(
+            &mut v,
+            "return [document.documentElement.scrollWidth,$('s').scrollWidth]"
+        ),
+        "[300,420]"
+    );
+}
+
+#[test]
+fn a_drop_down_is_as_wide_as_its_widest_option() {
+    let select = |first: &str| {
+        format!(
+            "<select id=s><option>{first}<option>A much longer choice<optgroup><option>Longest choice of them all, by far</optgroup></select>"
+        )
+    };
+    let width = |html: &str| js(&mut page(html), "return $('s').offsetWidth");
+    assert_eq!(
+        width(&select("Hi")),
+        width(&select("Longest choice of them all, by far"))
+    );
+    assert_ne!(
+        width(&select("Hi")),
+        width("<select id=s><option>Hi</select>")
+    );
+}
+
+#[test]
+fn a_changed_viewport_fires_resize_once() {
+    let mut v = page("<script>window.sizes=[];onresize=()=>sizes.push(innerWidth)</script>");
+    for width in [300, 260, 260, 280] {
+        v.paint(width, 200, 1.0, 1.0, false).unwrap();
+    }
+    assert_eq!(js(&mut v, "return sizes"), "[260,280]");
+}

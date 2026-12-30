@@ -42,6 +42,8 @@ pub struct FormState {
     pub is_focused: bool,
     pub caret_rect: Option<Rect>,
     pub selection_rects: Vec<Rect>,
+    /// The longest option labels of a `<select>`, which is as wide as the widest of them.
+    pub option_labels: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------

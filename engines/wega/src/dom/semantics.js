@@ -2526,13 +2526,59 @@
         this.href = url.href;
       },
     });
+  // Images outside the document that are still loading.
+  const pendingImages = new Set();
+  // Addresses that failed; they are not requested again.
+  const failedImages = new Set();
   class HTMLImageElement extends HTMLElement {
     get src() {
       const value = this.getAttribute("src");
       return value === null ? "" : value;
     }
+    // An image loads as soon as its address is set, also outside the document:
+    // scripts preload with `new Image()` and wait for its `load`.
     set src(value) {
       this.setAttribute("src", String(value));
+      this._loaded = undefined;
+      pendingImages.delete(this);
+      const url = this._address;
+      if (!url) return;
+      if (host("loadImage", url)) {
+        setTimeout(() => {
+          if (this._address !== url || this._loaded === url) return;
+          this._loaded = url;
+          this.dispatchEvent(new Event("load"));
+        }, 0);
+      } else if (failedImages.has(url)) {
+        setTimeout(() => {
+          if (this._address !== url || this._loaded === url) return;
+          this._loaded = url;
+          this.dispatchEvent(new Event("error"));
+        }, 0);
+      } else if (!this.isConnected) pendingImages.add(this);
+    }
+    get _address() {
+      const value = this.getAttribute("src");
+      if (!value) return "";
+      try {
+        return new URL(value, document.URL).href;
+      } catch {
+        return "";
+      }
+    }
+    get _size() {
+      const url = this._address;
+      return (url && host("imageSize", url)) || [0, 0];
+    }
+    get complete() {
+      const url = this._address;
+      return !url || this._loaded === url || host("imageSize", url) !== null;
+    }
+    get naturalWidth() {
+      return Math.round(this._size[0]);
+    }
+    get naturalHeight() {
+      return Math.round(this._size[1]);
     }
     get crossOrigin() {
       return this.getAttribute("crossorigin");
@@ -5444,9 +5490,11 @@ return {
     __wega_resources_done: {
       value: (done) => {
         const status = new Map(done);
-        for (const element of document.querySelectorAll(
-          "img[src], link[href]",
-        )) {
+        for (const [url, ok] of done) if (!ok) failedImages.add(url);
+        for (const element of [
+          ...document.querySelectorAll("img[src], link[href]"),
+          ...pendingImages,
+        ]) {
           const raw = element.getAttribute(
             element.localName === "img" ? "src" : "href",
           );
@@ -5458,6 +5506,7 @@ return {
           }
           if (!status.has(url) || element._loaded === url) continue;
           element._loaded = url;
+          pendingImages.delete(element);
           element.dispatchEvent(new Event(status.get(url) ? "load" : "error"));
         }
       },

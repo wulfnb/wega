@@ -38,7 +38,7 @@ impl Browser {
         ui.horizontal_wrapped(|ui| {
             let picking = self.devtools.geometry.picker;
             if ui
-                .selectable_label(picking, "⌖ Inspect element")
+                .selectable_label(picking, "Inspect element")
                 .on_hover_text(
                     "Pick an element on the page. Page input is paused while picking; Esc or this button cancels.",
                 )

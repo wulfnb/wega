@@ -154,10 +154,6 @@ pub(crate) fn decorations(
                 });
             }
         } else {
-            list.items.push(DisplayItem::PushClip {
-                rect,
-                border_radius: radius,
-            });
             let (x, y, r, bot) = (rect.x, rect.y, rect.right(), rect.bottom());
             let (l, t, rr, bb) = (
                 border.left.width * s,
@@ -165,37 +161,68 @@ pub(crate) fn decorations(
                 border.right.width * s,
                 border.bottom.width * s,
             );
+            let rounded = radius != kurbo::RoundedRectRadii::from(0.0);
+            if rounded {
+                // Round the inner edge as well: clip to the ring between the two edges.
+                let outer = kurbo::Rect::new(x, y, r, bot);
+                let inner =
+                    kurbo::Rect::new(x + l, y + t, (r - rr).max(x + l), (bot - bb).max(y + t));
+                let mut path = kurbo::RoundedRect::from_rect(outer, radius).to_path(0.1);
+                path.extend(
+                    kurbo::RoundedRect::from_rect(inner, padding_radii(b, s))
+                        .to_path(0.1)
+                        .reverse_subpaths(),
+                );
+                list.items.push(DisplayItem::PushPathClip { path });
+            } else {
+                list.items.push(DisplayItem::PushClip {
+                    rect,
+                    border_radius: radius,
+                });
+            }
+            // Sides meet along the line through the outer and inner corners. With rounded
+            // corners the border also covers part of the padding box's corner, so follow that
+            // line further in; the clip removes the excess.
+            let (half_w, half_h) = (rect.width / 2.0, rect.height / 2.0);
+            let corner = |dx: f64, dy: f64| {
+                let reach = if rounded && (dx > 0.0 || dy > 0.0) {
+                    (half_w / dx).min(half_h / dy).max(1.0)
+                } else {
+                    1.0
+                };
+                (dx * reach, dy * reach)
+            };
+            let (tl, tr) = (corner(l, t), corner(rr, t));
+            let (br, bl) = (corner(rr, bb), corner(l, bb));
+            let (tl, tr) = ((x + tl.0, y + tl.1), (r - tr.0, y + tr.1));
+            let (br, bl) = ((r - br.0, bot - br.1), (x + bl.0, bot - bl.1));
+            // Sides of one color are one shape, so that no seam shows where they meet.
+            let mut shapes: Vec<(Color, kurbo::BezPath)> = Vec::new();
             for (side, points) in [
-                (
-                    border.top,
-                    [(x, y), (r, y), (r - rr, y + t), (x + l, y + t)],
-                ),
-                (
-                    border.right,
-                    [(r, y), (r, bot), (r - rr, bot - bb), (r - rr, y + t)],
-                ),
-                (
-                    border.bottom,
-                    [(r, bot), (x, bot), (x + l, bot - bb), (r - rr, bot - bb)],
-                ),
-                (
-                    border.left,
-                    [(x, bot), (x, y), (x + l, y + t), (x + l, bot - bb)],
-                ),
+                (border.top, [(x, y), (r, y), tr, tl]),
+                (border.right, [(r, y), (r, bot), br, tr]),
+                (border.bottom, [(r, bot), (x, bot), bl, br]),
+                (border.left, [(x, bot), (x, y), tl, bl]),
             ] {
                 if side.width == 0.0 {
                     continue;
                 }
-                let mut path = kurbo::BezPath::new();
+                let index = shapes
+                    .iter()
+                    .position(|(color, _)| *color == side.color)
+                    .unwrap_or_else(|| {
+                        shapes.push((side.color, kurbo::BezPath::new()));
+                        shapes.len() - 1
+                    });
+                let path = &mut shapes[index].1;
                 path.move_to(points[0]);
                 for p in &points[1..] {
                     path.line_to(*p);
                 }
                 path.close_path();
-                list.items.push(DisplayItem::FillPath {
-                    path,
-                    color: side.color,
-                });
+            }
+            for (color, path) in shapes {
+                list.items.push(DisplayItem::FillPath { path, color });
             }
             list.items.push(DisplayItem::PopClip);
         }

@@ -141,3 +141,21 @@ fn page_styles_cannot_show_hidden_inputs() {
     assert_eq!(width("token"), 0.0);
     assert!(width("text") > 0.0);
 }
+
+/// Loading spinners are circles with some transparent sides: both edges of the border are round.
+#[test]
+fn borders_with_different_colors_are_rounded_inside_too() {
+    let mut d = document(
+        "<body style='margin:0;background:white'><div style='position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;border:10px solid red;border-bottom-color:transparent;border-left-color:transparent;border-radius:50px'></div></body>",
+    );
+    let p = render(&mut d);
+    let (red, white) = ([255, 0, 0, 255], [255, 255, 255, 255]);
+    assert_eq!(pixel(&p, 50, 5), red);
+    assert_eq!(pixel(&p, 95, 50), red);
+    // On the circle at 45 degrees, further in than both straight borders reach.
+    assert_eq!(pixel(&p, 81, 18), red);
+    // The corner outside it, the middle and the transparent sides.
+    for (x, y) in [(96, 3), (50, 50), (70, 30), (5, 55), (50, 95)] {
+        assert_eq!(pixel(&p, x, y), white, "{x},{y}");
+    }
+}

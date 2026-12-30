@@ -492,6 +492,9 @@ impl View {
         if done.is_empty() || self.script.is_none() {
             return;
         }
+        // A result is sent before its fetch counts as finished, but it may have arrived after
+        // this poll took its messages: take it now, so `load` never precedes the image.
+        self.document.borrow_mut().handle_messages();
         self.run(
             &format!("__wega_resources_done({})", serde_json::json!(done)),
             "wega:resources",

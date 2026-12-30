@@ -143,7 +143,7 @@ impl Browser {
                         .iter()
                         .find(|f| f.key == current_id.0)
                         .and_then(|f| f.parent);
-                    if ui.button("↑ Parent Frame").clicked() {
+                    if ui.button("Parent Frame").clicked() {
                         self.devtools_select_frame(
                             parent.map(wega::engine_protocol::identity::FrameId),
                         );

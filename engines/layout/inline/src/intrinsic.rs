@@ -71,8 +71,18 @@ fn measure_content(b: &LayoutBox, min: bool, depth: usize) -> f64 {
     // Controls whose content is generated text (an input's value, a select's
     // label) are measured as that text; a <button> with element content is
     // measured like any other box.
-    if b.form_state.is_some() && b.children.iter().all(|c| c.box_type == BoxType::Text) {
-        return shaped_width(&b.children, min, &b.style);
+    if let Some(form) = &b.form_state
+        && b.children.iter().all(|c| c.box_type == BoxType::Text)
+    {
+        let shown = shaped_width(&b.children, min, &b.style);
+        // A drop-down does not change its width with the choice.
+        return form.option_labels.iter().fold(shown, |widest, label| {
+            let mut text = b.children.first().cloned().into_iter().collect::<Vec<_>>();
+            for text in &mut text {
+                text.text_content = Some(label.clone());
+            }
+            widest.max(shaped_width(&text, min, &b.style))
+        });
     }
     if depth > 96 {
         return shaped_width(&b.children, min, &b.style);

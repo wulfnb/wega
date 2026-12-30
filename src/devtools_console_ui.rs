@@ -18,8 +18,8 @@ fn level_style(level: ConsoleLevel) -> (&'static str, Color32) {
         ConsoleLevel::Debug => ("·", Color32::from_gray(150)),
         ConsoleLevel::Log => ("›", Color32::from_gray(210)),
         ConsoleLevel::Info => ("i", Color32::from_rgb(110, 170, 240)),
-        ConsoleLevel::Warn => ("⚠", Color32::from_rgb(235, 190, 70)),
-        ConsoleLevel::Error => ("✖", Color32::from_rgb(235, 100, 100)),
+        ConsoleLevel::Warn => ("!", Color32::from_rgb(235, 190, 70)),
+        ConsoleLevel::Error => ("×", Color32::from_rgb(235, 100, 100)),
     }
 }
 
@@ -122,11 +122,11 @@ fn draw_line(ui: &mut Ui, line: &ConsoleLine) {
             );
         }
         ConsoleLine::Result(preview) => {
-            ui.label(RichText::new(format!("← {}", preview_line(preview, false))).monospace());
+            ui.label(RichText::new(format!("= {}", preview_line(preview, false))).monospace());
         }
         ConsoleLine::Failure(details) => {
             ui.label(
-                RichText::new(format!("✖ {}: {}", details.name, details.message))
+                RichText::new(format!("× {}: {}", details.name, details.message))
                     .monospace()
                     .color(Color32::from_rgb(235, 100, 100)),
             );
