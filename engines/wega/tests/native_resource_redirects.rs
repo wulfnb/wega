@@ -30,6 +30,17 @@ fn csp_rechecks_stylesheet_font_and_background_redirect_targets() {
     let mut view = support::open(&engine, &main.url("localhost", "/page"));
     view.set_rendering_backend(RenderingBackend::WegaNative);
     view.paint(400, 300, 1.0, 1.0, false).unwrap();
+    // A busy machine can take long to send the requests; wait for them, not for a fixed time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while ["/style-redirect", "/font-redirect", "/image-redirect"]
+        .iter()
+        .any(|path| main.requests(path).is_empty())
+        && std::time::Instant::now() < deadline
+    {
+        view.poll();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // Then leave time for a redirect to be followed, which must not happen.
     for _ in 0..100 {
         view.poll();
         std::thread::sleep(std::time::Duration::from_millis(3));
