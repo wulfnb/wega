@@ -449,7 +449,12 @@ impl Dom {
             }
             "mediaCanPlayType" => {
                 let mime = text(1);
-                let answer = crate::media::MediaEngine::can_play_type(mime);
+                // Nothing is decoded or played yet, so no type is playable.
+                let answer = if self.limits.simulations {
+                    crate::media::MediaEngine::can_play_type(mime)
+                } else {
+                    ""
+                };
                 return Ok(json!(answer));
             }
             "mediaCreate" => {
@@ -496,7 +501,12 @@ impl Dom {
                     }
                     vec![]
                 };
-                let bytes = find_bytes();
+                // The model reads local files; a page's source must never reach it.
+                let bytes = if self.limits.simulations {
+                    find_bytes()
+                } else {
+                    Vec::new()
+                };
 
                 let mut engine = self.media_engine.borrow_mut();
                 let inst = engine
@@ -1599,7 +1609,7 @@ impl Dom {
             "focus"=>{let target=node_id()?;let _=doc.set_focus(target);self.invalidate();Value::Null},
             "blur"=>{doc.clear_focus();self.invalidate();Value::Null},
             "serialize"=>{let mut html=String::new();Self::serialize(&*doc,node_id()?,&mut html);json!(html)},
-            "limits" => json!({"resourceBytes":self.limits.resource_bytes}),
+            "limits" => json!({"resourceBytes":self.limits.resource_bytes, "simulations": self.limits.simulations}),
             "windowNamed" => json!(wega_dom::preorder(&*doc, doc.root()).filter(|id| {
                 doc.node(*id).is_some_and(|node| node.element_name().is_some_and(|element| {
                     NodeView::attr(node,"id")==Some(text(1)) || (matches!(element.local,"form"|"img"|"embed"|"object") && NodeView::attr(node,"name")==Some(text(1)))

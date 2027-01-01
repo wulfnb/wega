@@ -25,6 +25,7 @@ fn test_view(html: &str) -> View {
     let engine = Engine::new(
         Limits {
             script_time: Duration::from_secs(5),
+            simulations: true,
             ..Limits::default()
         },
         NetworkPolicy::default(),

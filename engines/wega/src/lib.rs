@@ -61,6 +61,10 @@ pub struct Limits {
     pub dom_nodes: usize,
     pub dom_text_bytes: usize,
     pub max_pixels: usize,
+    /// Expose the media, WebGL and capture state models to pages. They decode, render and
+    /// capture nothing, so browsing leaves this off and pages see the features as missing;
+    /// tests of the models turn it on.
+    pub simulations: bool,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -73,6 +77,7 @@ impl Default for Limits {
             dom_nodes: 30_000,
             dom_text_bytes: 16 * 1024 * 1024,
             max_pixels: 4096 * 2160,
+            simulations: false,
         }
     }
 }

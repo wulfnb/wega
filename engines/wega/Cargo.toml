@@ -8,17 +8,17 @@ publish = false
 description = "Wega-owned DOM, V8 and native page engine"
 
 [dependencies]
-wega-css-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-selectors = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-parser = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-supports = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-queries = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-native-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-css-cssom = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-style = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
-wega-layout = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
-wega-display-list = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
-wega-image = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
+wega-css-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-selectors = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-parser = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-supports = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-queries = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-native-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-css-cssom = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-style = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
+wega-layout = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.1" }
+wega-display-list = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.1" }
+wega-image = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.1" }
 wega-protocol = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
 wega-diagnostics = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
 wega-network = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0"}

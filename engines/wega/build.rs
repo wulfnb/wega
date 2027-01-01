@@ -79,6 +79,7 @@ fn main() {
         ("xhr", "xhr.js"),
         ("forms", "forms.js"),
         ("cssom", "cssom.js"),
+        ("platform", "platform.js"),
         ("worker", "worker.js"),
     ] {
         let path = PathBuf::from("src/dom").join(file);

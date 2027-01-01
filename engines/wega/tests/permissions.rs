@@ -12,6 +12,7 @@ fn test_view(html: &str, url_str: &str, policy: Option<NetworkPolicy>) -> View {
     let engine = Engine::new(
         Limits {
             script_time: Duration::from_secs(5),
+            simulations: true,
             ..Limits::default()
         },
         policy,
