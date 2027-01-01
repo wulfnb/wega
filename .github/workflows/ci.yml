@@ -22,7 +22,6 @@ jobs:
     outputs:
       lint: ${{ steps.scope.outputs.lint }}
       engine-validation: ${{ steps.scope.outputs.engine-validation }}
-      error-collector: ${{ steps.scope.outputs.error-collector }}
       core-matrix: ${{ steps.scope.outputs.core-matrix }}
       desktop-macos: ${{ steps.scope.outputs.desktop-macos }}
       desktop-windows: ${{ steps.scope.outputs.desktop-windows }}
@@ -114,6 +113,8 @@ jobs:
         run: cargo fmt --check
       - name: Verify standalone engine dependency boundary
         run: python3 scripts/check-engine-boundary.py
+      - name: Require one version of every module
+        run: python3 scripts/check-module-versions.py
       - name: Core lints
         run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -127,11 +128,8 @@ jobs:
           tool: cargo-audit@0.22.2
       # Keep registry fetching enabled: --no-fetch also prevents cargo-audit
       # from loading sparse index entries needed for yanked checks.
-      - name: Audit browser, collector and spike dependencies for security vulnerabilities
-        run: |
-          cargo audit
-          cargo audit --file error-collector/Cargo.lock
-          cargo audit --file engines/v8-spike/Cargo.lock
+      - name: Audit browser dependencies for security vulnerabilities
+        run: cargo audit
       # engines/.cargo/audit.toml lists the advisories pinned by Deno, each with its
       # fix; any other engine advisory fails here (see docs/ci-release-fixes.md).
       - name: Audit engine dependencies (pinned Deno advisories listed explicitly)
@@ -139,35 +137,6 @@ jobs:
         run: cargo audit
       - name: Scan repository for secret and credential leaks
         run: gitleaks detect --verbose --config .gitleaks.toml
-
-  error-collector:
-    name: Error collector and signed HTTP contract
-    needs: [changes, lint]
-    if: needs.changes.outputs.error-collector == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install pinned Rust toolchain
-        run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: error-collector
-          shared-key: wega-error-collector
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Formatting, lints and regressions
-        run: |
-          cargo fmt --manifest-path error-collector/Cargo.toml --check
-          cargo clippy --locked --manifest-path error-collector/Cargo.toml --all-targets -- -D warnings
-          cargo test --locked --manifest-path error-collector/Cargo.toml
-      - name: Static image and authenticated HTTP contract
-        run: |
-          docker build -f error-collector/Dockerfile -t wega-error-collector:ci .
-          python3 -m venv /tmp/wega-collector-tests
-          /tmp/wega-collector-tests/bin/pip install cryptography==46.0.7
-          /tmp/wega-collector-tests/bin/python error-collector/tests/container_smoke.py --image wega-error-collector:ci
 
   core-matrix:
     name: Core Suite (${{ matrix.os }})
@@ -512,7 +481,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/skia-msvc
-          key: skia-msvc-dev-${{ hashFiles('engines/vendor/blitz/skia-bindings/**', 'engines/vendor/blitz/patches/skia-bindings.patch') }}
+          key: skia-msvc-dev-${{ hashFiles('engines/Cargo.toml') }}
       - name: Use the cached MSVC Skia build
         shell: bash
         run: python scripts/skia-msvc-cache.py prepare "$RUNNER_TEMP/skia-msvc" --github-env "$GITHUB_ENV"
@@ -578,7 +547,7 @@ jobs:
   ci-gate:
     name: CI Completion Gate
     if: always()
-    needs: [changes, lint, error-collector, engine-validation, core-matrix, desktop-macos, desktop-windows, linux-binaries, docker-integration]
+    needs: [changes, lint, engine-validation, core-matrix, desktop-macos, desktop-windows, linux-binaries, docker-integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import subprocess
 
+import wega_modules
+
 ROOT=Path(__file__).resolve().parents[1]
 
 def main():
@@ -93,10 +95,10 @@ def main():
   'heap_and_stack_exhaustion_remain_fatal')]
     results=[]
     for name,patches,test in mutations:
-        originals={ROOT/relative:(ROOT/relative).read_text() for relative,_,_ in patches}
+        originals={wega_modules.locate(relative):wega_modules.locate(relative).read_text() for relative,_,_ in patches}
         try:
             for relative,before,after in patches:
-                path=ROOT/relative;source=path.read_text()
+                path=wega_modules.locate(relative);source=path.read_text()
                 if before not in source:raise RuntimeError(f'{name}: mutation anchor missing')
                 path.write_text(source.replace(before,after,1))
             run=subprocess.run(['cargo','test','--locked','--manifest-path',str(ROOT/'engines/Cargo.toml'),'--target-dir',args.target_dir,'--jobs','2','--test','errors',test,'--','--exact'],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)

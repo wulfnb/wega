@@ -232,3 +232,12 @@ fn engine_options_and_diagnostics_are_explicit() {
         cfg!(feature = "test-harness")
     );
 }
+
+#[cfg(feature = "test-harness")]
+#[test]
+fn retired_test_modes_name_their_replacement() {
+    for mode in ["--toolbox-test", "--theme-test", "--capabilities-test"] {
+        let error = parse(&[mode, "--profile-dir", "/tmp/wega-option-test"]).unwrap_err();
+        assert!(error.contains("--engine-test"), "{mode}: {error}");
+    }
+}

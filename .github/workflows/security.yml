@@ -49,7 +49,6 @@ jobs:
             paths-ignore:
               - vendor
               - engines/vendor
-              - engines/v8-spike
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -76,12 +75,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: engines
         run: cargo audit
-      - name: V8 spike workspace
-        if: ${{ !cancelled() }}
-        run: cargo audit --file engines/v8-spike/Cargo.lock
-      - name: Error collector workspace
-        if: ${{ !cancelled() }}
-        run: cargo audit --file error-collector/Cargo.lock
 
   # The release image is scanned when it is built; base-image CVEs published
   # afterwards only show up by rescanning what users actually pull.

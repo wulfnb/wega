@@ -1,6 +1,6 @@
 /target
 /engines/target
-/engines/v8-spike/target
+/.cargo/modules.toml
 /engines/tools/target
 
 __pycache__/

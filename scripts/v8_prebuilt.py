@@ -1,6 +1,7 @@
 """Use upstream V8 downloads first; pin and verify the repository mirror on failure."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,15 @@ VERSION = '150.4.0'
 TAG = f'deno-v8-mirror-{VERSION}'
 
 
+def checksum_list():
+    """V8-PREBUILT-SHA256SUMS of the wega-js version this build uses."""
+    graph = json.loads(subprocess.check_output(
+        ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', str(ROOT / 'engines/Cargo.toml')],
+        text=True, encoding='utf-8'))
+    core = next(package for package in graph['packages'] if package['name'] == 'deno_core')
+    return Path(core['manifest_path']).parents[1] / 'V8-PREBUILT-SHA256SUMS'
+
+
 def prepare(target=None, environment=None, opener=urllib.request.urlopen):
     environment = dict(os.environ if environment is None else environment)
     if environment.get('RUSTY_V8_MIRROR') or environment.get('V8_FROM_SOURCE'):
@@ -21,7 +31,7 @@ def prepare(target=None, environment=None, opener=urllib.request.urlopen):
         details = subprocess.check_output(['rustc', '-vV'], text=True)
         target = next(line.removeprefix('host: ') for line in details.splitlines() if line.startswith('host: '))
     checksums = {}
-    for line in (ROOT / 'engines/vendor/deno/V8-PREBUILT-SHA256SUMS').read_text().splitlines():
+    for line in checksum_list().read_text().splitlines():
         checksum, name = line.split()
         if name.endswith(f'{target}.a.gz') or name.endswith(f'{target}.lib.gz') or name.endswith(f'{target}.rs'):
             checksums[name] = checksum

@@ -4,12 +4,14 @@ import io
 import json
 from pathlib import Path, PureWindowsPath
 import tarfile
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
 spec = importlib.util.spec_from_file_location('skia_msvc_cache', ROOT / 'scripts/skia-msvc-cache.py')
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
@@ -40,7 +42,7 @@ class KeyTests(Fixture):
                          'b' * 20 + '-x86_64-pc-windows-msvc-gl-pdf-textlayout')
 
     def test_vendored_crate_carries_its_commit(self):
-        self.assertEqual(len(json.loads(cache.VCS_INFO.read_text())['git']['sha1']), 40)
+        self.assertEqual(len(json.loads(cache.crate_vcs_info().read_text())['git']['sha1']), 40)
 
     def test_url_template_never_adds_a_slash_before_a_drive(self):
         url = cache.url_template(self.root)

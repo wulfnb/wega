@@ -1,3 +1,6 @@
+# Written by scripts/local-modules.py to build against module checkouts on this computer.
+include = [{ path = "modules.toml", optional = true }]
+
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "link-arg=msvcprt.lib"]
 

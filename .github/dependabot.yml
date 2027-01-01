@@ -15,6 +15,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Modules move together with scripts/bump-module.py.
+      - dependency-name: "wega-*"
     open-pull-requests-limit: 5
     groups:
       compatible:
@@ -24,26 +27,9 @@ updates:
     directory: /engines
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-    # One PR per workspace for compatible updates; each major stays its own PR.
-    groups:
-      compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: cargo
-    directory: /engines/v8-spike
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    # One PR per workspace for compatible updates; each major stays its own PR.
-    groups:
-      compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-  - package-ecosystem: cargo
-    directory: /error-collector
-    schedule:
-      interval: weekly
+    ignore:
+      # Modules move together with scripts/bump-module.py.
+      - dependency-name: "wega-*"
     open-pull-requests-limit: 5
     # One PR per workspace for compatible updates; each major stays its own PR.
     groups:

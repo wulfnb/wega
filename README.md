@@ -16,7 +16,7 @@ Use the pinned toolchain in rust-toolchain.toml.
 
 The wega-engine worker must be installed beside the desktop executable, inside the packaged application helper location, or selected with WEGA_ENGINE_BINARY. A missing worker reports an error; there is no alternate engine fallback.
 
-The shell and worker have separate Cargo workspaces and lockfiles. Native build dependencies for Linux are listed in docker/builder-packages.txt.
+The shell and worker have separate Cargo workspaces and lockfiles. Most engine code lives in separate module repositories that Cargo fetches at pinned tags; see [docs/modules.md](docs/modules.md) for the map, local development and releases. Native build dependencies for Linux are listed in docker/builder-packages.txt.
 
     scripts/package-macos.sh --debug
     docker compose up --build

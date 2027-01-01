@@ -2,9 +2,8 @@
 """Reuse Wega's own MSVC Skia build across CI runs.
 
 On MSVC the vendored skia-bindings patch builds Skia from source (about ten
-minutes; see engines/vendor/README.md). rust-cache cannot keep that output:
-vendored crates are path dependencies, which Cargo rebuilds from a fresh
-checkout. rust-skia can export a finished build (BUILD_ARTIFACTSTAGINGDIRECTORY)
+minutes; see vendor/README.md in wega-layout). Keeping that output apart from
+rust-cache means a changed lockfile does not rebuild Skia. rust-skia can export a finished build (BUILD_ARTIFACTSTAGINGDIRECTORY)
 and install one from a file:// SKIA_BINARIES_URL. Archives are named with
 rust-skia's own key (crate commit, target, features, CRT and debug), so a build
 only ever installs binaries that were exported for exactly its configuration;
@@ -23,9 +22,14 @@ import subprocess
 import sys
 import tarfile
 
+import wega_modules
+
 ROOT = Path(__file__).resolve().parents[1]
-VCS_INFO = ROOT / 'engines/vendor/blitz/skia-bindings/.cargo_vcs_info.json'
 ARCHIVE = 'skia-binaries'
+
+
+def crate_vcs_info():
+    return wega_modules.package_directory('skia-bindings') / '.cargo_vcs_info.json'
 
 
 def url_template(directory):
@@ -34,9 +38,9 @@ def url_template(directory):
     return 'file://' + Path(directory).resolve().as_posix() + f'/{ARCHIVE}-{{key}}.tar.gz'
 
 
-def download_key(export_key, vcs_info=VCS_INFO):
+def download_key(export_key, vcs_info=None):
     """Exports are keyed by the enclosing repository's commit; downloads by the crate's."""
-    crate_hash = json.loads(Path(vcs_info).read_text())['git']['sha1'][:20]
+    crate_hash = json.loads(Path(vcs_info or crate_vcs_info()).read_text())['git']['sha1'][:20]
     _, rest = export_key.split('-', 1)
     return f'{crate_hash}-{rest}'
 
@@ -45,7 +49,7 @@ def archives(directory):
     return sorted(Path(directory).glob(f'{ARCHIVE}-*.tar.gz'))
 
 
-def pack(staging, directory, vcs_info=VCS_INFO):
+def pack(staging, directory, vcs_info=None):
     exported = Path(staging) / ARCHIVE
     key = download_key((exported / 'key.txt').read_text().strip(), vcs_info)
     destination = Path(directory) / f'{ARCHIVE}-{key}.tar.gz'
@@ -63,7 +67,7 @@ def prepare(directory, github_env):
         output.write(f'SKIA_BINARIES_URL={url_template(directory)}\n')
 
 
-def build(directory, command, environ=os.environ, run=subprocess.run, vcs_info=VCS_INFO):
+def build(directory, command, environ=os.environ, run=subprocess.run, vcs_info=None):
     directory = Path(directory)
     environment = dict(environ)
     staging = directory / 'staging'

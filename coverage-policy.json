@@ -37,7 +37,6 @@
     "scripts/windows-launch-check.ps1",
     "scripts/windows-installer-check.ps1",
     "engines/wega/tests/*.rs",
-    "engines/v8-spike/**",
     "scripts/engine-p0-mutations.py",
     "scripts/engine-web-mutations.py",
     "engines/wega/tests/fixtures/**",

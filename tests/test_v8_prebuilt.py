@@ -45,6 +45,9 @@ class MirrorTests(unittest.TestCase):
         for options in [{'RUSTY_V8_MIRROR': '/mirror'}, {'V8_FROM_SOURCE': '1'}]:
             self.assertEqual(helper.prepare(environment=options, opener=lambda *_a, **_k: self.fail()), options)
 
+    def test_checksums_come_from_the_resolved_deno_fork(self):
+        self.assertEqual(len(helper.checksum_list().read_text().splitlines()), 10)
+
     def test_upstream_available_leaves_default_downloads_in_place(self):
         requests = []
         def opener(request, **_options):
@@ -58,8 +61,7 @@ class MirrorTests(unittest.TestCase):
     def fallback(self, tamper=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            sums = root / 'engines/vendor/deno/V8-PREBUILT-SHA256SUMS'
-            sums.parent.mkdir(parents=True)
+            sums = root / 'V8-PREBUILT-SHA256SUMS'
             assets = {'librusty_v8_simdutf_release_aarch64-apple-darwin.a.gz': b'library', 'src_binding_simdutf_release_aarch64-apple-darwin.rs': b'bindings'}
             sums.write_text('\n'.join(f'{hashlib.sha256(value).hexdigest()}  {name}' for name, value in assets.items()))
             def opener(request, **_options):
@@ -68,7 +70,7 @@ class MirrorTests(unittest.TestCase):
                 self.assertIn('/owner/repository/releases/download/deno-v8-mirror-', request)
                 return io.BytesIO(b'tampered' if tamper else assets[request.rsplit('/', 1)[1]])
             (root / 'mirror').mkdir()
-            with patch.object(helper, 'ROOT', root), patch.object(helper.tempfile, 'mkdtemp', return_value=str(root / 'mirror')):
+            with patch.object(helper, 'checksum_list', return_value=sums), patch.object(helper.tempfile, 'mkdtemp', return_value=str(root / 'mirror')):
                 result = helper.prepare('aarch64-apple-darwin', {'GITHUB_REPOSITORY': 'owner/repository'}, opener)
                 self.assertEqual(Path(result['RUSTY_V8_MIRROR']), root / 'mirror')
                 for name, value in assets.items():
