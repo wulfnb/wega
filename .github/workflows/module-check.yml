@@ -1,0 +1,74 @@
+name: Module check
+# Called by the module repositories' CI: builds this browser against the calling
+# commit of one module and runs the engine suite, so a module is tested before it is
+# tagged. The other modules stay at the tags pinned here. Linux only.
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The calling module repository, for example wega-css
+        type: string
+        required: true
+      wega_ref:
+        description: Branch, tag or commit of wega to test against
+        type: string
+        default: main
+permissions:
+  contents: read
+jobs:
+  engine:
+    name: Engine suite (${{ inputs.module }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODULE: ${{ inputs.module }}
+    steps:
+      # The name becomes a directory and an argument, so accept only the known modules.
+      - name: Check the module name
+        run: |
+          case "$MODULE" in
+            wega-foundation|wega-dom|wega-css|wega-layout|wega-js) ;;
+            *) echo "::error::Unknown module"; exit 1 ;;
+          esac
+          if [ "${GITHUB_REPOSITORY#*/}" != "$MODULE" ]; then
+            echo "::error::$GITHUB_REPOSITORY must name itself as the module"; exit 1
+          fi
+      # Side by side, as scripts/local-modules.py expects.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ inputs.module }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: wulfnb/wega
+          ref: ${{ inputs.wega_ref }}
+          path: wega
+          persist-credentials: false
+      - run: rustup show active-toolchain
+        working-directory: wega
+      # Kept in the module repository's own cache, apart from wega's 10 GB budget.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wega-module-check-v1
+          workspaces: 'wega/engines -> ../target/wega-engine'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Native libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype6-dev fonts-dejavu-core fonts-liberation
+      - name: Select verified V8 prebuilt source
+        working-directory: wega
+        run: python3 scripts/v8_prebuilt.py --github-env "$GITHUB_ENV"
+      - name: Use the module's checkout
+        working-directory: wega
+        run: |
+          python3 scripts/local-modules.py on "$MODULE"
+          python3 scripts/local-modules.py status
+      # The commands of "Engine regression suite" in standalone-engine-validation.yml,
+      # without --locked: local modules change the lockfile.
+      - name: Engine regression suite
+        working-directory: wega
+        run: |
+          cargo test --workspace --manifest-path engines/Cargo.toml --target-dir target/wega-engine --all-targets -- --test-threads=1
+          WEGA_TEST_BROKER=1 cargo test --manifest-path engines/Cargo.toml --target-dir target/wega-engine -p wega-engine --test security --test forms --test scripts --test documents --test history -- --test-threads=1

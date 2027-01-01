@@ -27,6 +27,16 @@ Clone the modules you need beside this repository, then:
 
 While it is on, the lockfiles describe your computer. Turn it off before committing.
 
+## Test the browser with a module change
+
+Each module's CI calls `.github/workflows/module-check.yml` of this repository. It builds Wega's
+`main` against the module's commit and runs the engine suite, on Linux only, with the other
+modules at the tags pinned here. For a change across several modules, test locally with
+`local-modules.py on` and all their names.
+
+When a module and this repository must change together, push a branch here and run the module's
+CI by hand against it: `gh workflow run ci.yml -R wulfnb/wega-css -f wega_ref=my-branch`.
+
 ## Release a change
 
 Tag in dependency order, and give every module that depends on a changed one a new tag too:
@@ -34,8 +44,9 @@ Tag in dependency order, and give every module that depends on a changed one a n
     wega-dom -> wega-css -> wega-layout -> wega
     wega-foundation -> wega-js -> wega
 
-1. In each module: update the tags of the modules it uses, merge, wait for CI, then push a new
-   `vX.Y.Z` tag. Never move a published tag.
+1. In each module: update the tags of the modules it uses, merge, and wait for CI. Push a new
+   `vX.Y.Z` tag only when its "Wega with this change" job passed on that exact commit. Never move
+   a published tag.
 2. Here: `python3 scripts/bump-module.py wega-css=v0.2.0 wega-layout=v0.2.0`, then open a pull request.
 
 `scripts/check-module-versions.py` runs in CI. It fails if two tags of one module would be built
