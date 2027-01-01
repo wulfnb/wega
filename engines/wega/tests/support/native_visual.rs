@@ -140,6 +140,16 @@ pub fn chrome_binary() -> Option<String> {
     .find(|path| Path::new(path).exists())
     .map(str::to_string)
 }
+fn capture(binary: &str, file: &Path, screenshot: &Path) -> std::process::Output {
+    let profile = tempfile::tempdir().unwrap();
+    // The script limits its own run to 18 seconds.
+    std::process::Command::new("node")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/chrome_capture.mjs"))
+        .arg(binary)
+        .args([profile.path(), file, screenshot])
+        .output()
+        .unwrap()
+}
 pub fn chrome_with_binary(
     binary: &str,
     html: &str,
@@ -148,7 +158,6 @@ pub fn chrome_with_binary(
     name: &str,
     dir: &Path,
 ) -> Option<(Vec<u8>, serde_json::Value)> {
-    let profile = tempfile::tempdir().unwrap();
     let source = format!(
         "{html}<script>addEventListener('load',()=>{{{};window.scrollTo(0,{});document.documentElement.setAttribute('data-wega-geometry',btoa(JSON.stringify(Array.from(document.querySelectorAll('[data-probe]')).map(e=>{{let r=e.getBoundingClientRect();return [e.id,r.x,r.y,r.width,r.height]}}))))}})</script>",
         script.unwrap_or(""),
@@ -157,33 +166,13 @@ pub fn chrome_with_binary(
     let file = dir.join(format!("{name}-chrome.html"));
     std::fs::write(&file, source).unwrap();
     let screenshot = dir.join(format!("{name}-chrome.png"));
-    let mut child = std::process::Command::new("node")
-        .arg(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/support/chrome_capture.mjs"),
-        )
-        .args([
-            binary,
-            profile.path().to_str().unwrap(),
-            file.to_str().unwrap(),
-            screenshot.to_str().unwrap(),
-        ])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            child.kill().unwrap();
-            panic!("bounded Chrome capture deadline");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    // Chrome sometimes stalls on a busy runner; that says nothing about Wega, so a stall
+    // (exit code 2) gets one more try with a fresh profile. Other failures do not.
+    let mut output = capture(binary, &file, &screenshot);
+    if output.status.code() == Some(2) {
+        eprintln!("{name}: {}", String::from_utf8_lossy(&output.stderr));
+        output = capture(binary, &file, &screenshot);
     }
-    let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "{}",

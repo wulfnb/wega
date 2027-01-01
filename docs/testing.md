@@ -168,6 +168,22 @@ a graphical environment or Xvfb. On macOS, native suites need desktop access and
 the media SDK. This does not validate physical devices, OEM behavior or every
 website supported by Servo.
 
+## Nightly and manual checks
+
+- **Web platform tests** (`compatibility.yml`, every night and by hand): fails when a test listed in
+  `engines/tests/compatibility/wpt-runner/baseline.json` stops passing. The runner's
+  [README](../engines/tests/compatibility/wpt-runner/README.md) explains how to renew the list.
+- **Memory** (Docker job in `ci.yml`, not on pull requests): the job summary compares idle memory
+  with 1 and 5 tabs with the median of the last ten `main` runs, and warns above 10%. Load times and
+  CPU use differ too much between machines to compare. Once the numbers have been stable for two
+  weeks, add `--fail` to the `memory-report.py` step.
+- **Speed** (`speed.yml`, by hand before a release): builds an older version and the chosen branch in
+  one job and measures them alternately. It only reports.
+
+  ```sh
+  gh workflow run speed.yml -f old=COMMIT_OR_TAG
+  ```
+
 ## Docker verification
 
 Production images omit the harness. Docker integration scripts that use native

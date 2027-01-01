@@ -410,8 +410,28 @@ jobs:
               until xdpyinfo >/dev/null 2>&1; do
                 attempts=$((attempts + 1)); test "$attempts" -le 50; sleep 0.2
               done
-              python3 /source/scripts/browser-bench.py --binary /usr/local/bin/wega --output /results/run --repeats 1 --tabs 1 5 --idle-seconds 5
+              python3 /source/scripts/browser-bench.py --binary /usr/local/bin/wega --output /results/run --repeats 3 --tabs 1 5 --idle-seconds 5
             '
+      # Report only for now; docs/testing.md says when to add --fail.
+      - name: Restore the memory history
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/browser-memory
+          key: browser-memory-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: browser-memory-linux-
+      - name: Compare memory with recent runs
+        if: github.event_name != 'pull_request'
+        run: |
+          set -o pipefail
+          python3 scripts/memory-report.py "target/browser-bench-linux/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/run/results.json" target/browser-memory/history.json | tee memory-report.txt
+          grep -v '^::' memory-report.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the memory history
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/browser-memory
+          key: browser-memory-linux-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && github.event_name != 'pull_request'
         with:

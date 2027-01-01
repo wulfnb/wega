@@ -1,0 +1,57 @@
+name: Web platform tests
+# Nightly and by hand, Linux only. Fails when a test listed in the runner's baseline.json no
+# longer passes. To renew the list, see "The list of expected passes" in the runner's README.
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/compatibility.yml
+      - engines/tests/compatibility/wpt-runner/**
+permissions:
+  contents: read
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  wpt:
+    name: Web platform tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RUNNER_DIR: engines/tests/compatibility/wpt-runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      # The cache of the engine validation job; only that job saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: standalone-engine-native-worker-v4-ubuntu-24.04
+          workspaces: 'engines -> ../target/wega-engine'
+          save-if: false
+      # Fonts decide many results, so they are the same as in the engine validation job.
+      - name: Native libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype6-dev fonts-dejavu-core fonts-liberation
+      - name: Select verified V8 prebuilt source
+        run: python3 scripts/v8_prebuilt.py --github-env "$GITHUB_ENV"
+      - name: Build the runner
+        run: cargo build --locked --manifest-path engines/Cargo.toml --target-dir target/wega-engine -p wega-wpt-runner
+      - name: Check out the pinned tests
+        run: sh "$RUNNER_DIR/checkout.sh" "$RUNNER_TEMP/wpt"
+      - name: Run
+        run: target/wega-engine/debug/wpt-runner --wpt "$RUNNER_TEMP/wpt" --out target/wpt | tee -a target/wpt-summary.txt
+        shell: bash
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f target/wpt-summary.txt ]; then
+            { echo '```'; cat target/wpt-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wpt-results-${{ github.run_attempt }}
+          path: target/wpt/results.json

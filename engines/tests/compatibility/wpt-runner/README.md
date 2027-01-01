@@ -9,18 +9,7 @@ engine in-process (`wega_engine::Engine` / `View`) and gates CSS work on the res
 A sparse, shallow checkout of the CSS suites is about 140 MB:
 
 ```sh
-git init ~/my/wpt && cd ~/my/wpt
-git remote add origin https://github.com/web-platform-tests/wpt.git
-git sparse-checkout init --no-cone
-printf '%s\n' /resources/ /fonts/ /images/ /common/ /css/support/ /css/reference/ \
-  '/css/*/support/' '/css/*/resources/' '/css/CSS2/*/support/' /css/selectors/ /css/css-cascade/ \
-  /css/css-color/ /css/css-values/ /css/mediaqueries/ /css/css-conditional/ /css/css-variables/ \
-  /css/css-logical/ /css/css-flexbox/ /css/css-grid/ /css/CSS2/floats/ /css/CSS2/floats-clear/ \
-  /css/CSS2/tables/ /css/css-backgrounds/ /css/css-display/ /css/css-sizing/ /css/css-position/ \
-  /css/CSS2/reference/ /css/css-fonts/ /css/css-tables/ /css/cssom/ \
-  > .git/info/sparse-checkout
-git fetch --depth 1 --filter=blob:none origin "$(cat <engines>/tests/compatibility/wpt-runner/WPT_COMMIT)"
-git checkout FETCH_HEAD
+sh engines/tests/compatibility/wpt-runner/checkout.sh ~/my/wpt
 ```
 
 Set `WPT_DIR` if the checkout is somewhere other than `~/my/wpt`.
@@ -33,12 +22,25 @@ cargo build -p wega-wpt-runner
 target/debug/wpt-runner                      # default suites, compared with baseline.json
 target/debug/wpt-runner css/css-grid         # one suite, or a single test file
 target/debug/wpt-runner --save-failures css/css-color   # PNGs of failing reftests in target/wpt/failures
-target/debug/wpt-runner --update-baseline    # after an improvement: record the new passes
 ```
 
 The exit code is 1 when a test listed as passing in `baseline.json` no longer passes. Results for
 each test (status, subtest counts, the first failing assertions) are written to
 `target/wpt/results.json`.
+
+## The list of expected passes
+
+`.github/workflows/compatibility.yml` runs the suites every night on GitHub's runner. Fonts differ
+between computers, so the list must come from there, not from a local `--update-baseline`:
+
+```sh
+gh workflow run compatibility.yml     # twice, or take two nightly runs
+gh run download RUN_ID --dir run-1    # once per run
+python3 scripts/wpt-baseline.py run-1/*/results.json run-2/*/results.json
+```
+
+The script lists only tests that pass in every run, and prints the tests that leave the list.
+Look at those before committing: each is a regression until explained.
 
 ## How it works
 
