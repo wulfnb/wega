@@ -36,7 +36,15 @@ fn grant(
     )
 }
 fn page(html: &str) -> (Worker, InspectorSessionId) {
+    fill(Worker::start(), html)
+}
+/// Like `page`, with a worker that never paints, so nothing but the page's script lays out.
+fn unpainted_page(html: &str) -> (Worker, InspectorSessionId) {
     let mut w = Worker::start();
+    w.hold_frames();
+    fill(w, html)
+}
+fn fill(mut w: Worker, html: &str) -> (Worker, InspectorSessionId) {
     let s = w.attach();
     w.evaluate(&format!("document.body.innerHTML={html:?};true"))
         .unwrap();
@@ -136,7 +144,7 @@ const BOX: &str = "<div id=box style='margin:10px;padding:5px;border:2px solid;w
 
 #[test]
 fn geometry_is_pending_or_stale_until_the_page_lays_out_and_is_never_forced_by_the_inspector() {
-    let (mut w, s) = page(BOX);
+    let (mut w, s) = unpainted_page(BOX);
     let node = find(&mut w, s, "box");
     let before = geometry(&mut w, s, node.id);
     assert_ne!(
@@ -286,7 +294,7 @@ fn editing_needs_its_own_grant_an_evaluation_grant_does_not_authorise_it() {
 
 #[test]
 fn edits_apply_to_the_authoritative_document_and_page_script_sees_them() {
-    let (mut w, s) = page(BOX);
+    let (mut w, s) = unpainted_page(BOX);
     w.evaluate("document.body.getBoundingClientRect().height")
         .unwrap();
     enable_editing(&mut w, s);
