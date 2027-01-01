@@ -9,4 +9,4 @@ description = "CSS value types: lengths, math functions, colors, gradients, tran
 
 [dependencies]
 cssparser = "=0.38.0"
-kurbo = "=0.13.1"
+kurbo = "=0.13.2"
