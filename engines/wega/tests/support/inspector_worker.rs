@@ -25,6 +25,8 @@ pub struct Worker {
     /// Frames received and not yet given back. The worker has two slots and stops painting
     /// (and laying out) once both are taken.
     pub frames: Arc<Mutex<Vec<(u8, u64)>>>,
+    /// Keep received frames; see `hold_frames`.
+    pub holding: bool,
     pub next_request: u64,
     pub issuer: SessionIssuer,
     /// Inspector events seen while waiting for something else (never dropped silently).
@@ -99,6 +101,7 @@ impl Worker {
             identity,
             context,
             frames,
+            holding: false,
             next_request: 0,
             issuer: SessionIssuer::new(),
             seen: Default::default(),
@@ -128,11 +131,22 @@ impl Worker {
     }
     /// Send a command, after giving back the frames received so far as the browser does.
     pub fn send(&mut self, command: Command) {
-        let frames = std::mem::take(&mut *self.frames.lock().unwrap());
-        for (slot, sequence) in frames {
-            self.write(Command::FrameConsumed { slot, sequence });
+        if !self.holding {
+            let frames = std::mem::take(&mut *self.frames.lock().unwrap());
+            for (slot, sequence) in frames {
+                self.write(Command::FrameConsumed { slot, sequence });
+            }
         }
         self.write(command);
+    }
+    /// Take both frame slots and keep them, so the worker cannot paint. From here on only
+    /// the page's own script lays out, however slowly this process reads the replies.
+    pub fn hold_frames(&mut self) {
+        self.holding = true;
+        while self.frames.lock().unwrap().len() < 2 {
+            self.write(Command::Redraw);
+            self.until(|e| matches!(e, Event::SharedFrame { .. }));
+        }
     }
     fn write(&mut self, command: Command) {
         let packet = if matches!(command, Command::Init { .. }) {
