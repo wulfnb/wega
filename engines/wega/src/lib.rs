@@ -18,8 +18,7 @@ mod components;
 mod console;
 mod cookies;
 mod csp;
-#[path = "../../../src/diagnostic_event.rs"]
-pub mod diagnostics;
+pub use wega_diagnostics::diagnostic_event as diagnostics;
 pub mod document;
 mod dom;
 mod dom_host;

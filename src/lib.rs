@@ -1,10 +1,7 @@
 //! Wega core and application services. The core build has no GPU dependency.
 #![forbid(unsafe_code)]
-pub mod diagnostic_event;
 pub mod diagnostics;
 pub mod downloads;
-pub mod error_auth;
-pub mod error_report_model;
 pub mod error_reporting;
 pub mod model;
 pub mod options;
@@ -21,6 +18,7 @@ pub mod container_launch;
 pub mod containers;
 pub mod deadline;
 pub mod engine_choice;
+pub use wega_diagnostics::{diagnostic_event, error_auth, error_report_model};
 pub use wega_protocol as engine_protocol;
 pub mod lifecycle;
 pub mod navigation;

@@ -20,6 +20,7 @@ wega-layout = { path = "../layout/engine" }
 wega-display-list = { path = "../graphics/display-list" }
 wega-image = { path = "../graphics/image" }
 wega-protocol = { path = "../protocol" }
+wega-diagnostics = { path = "../diagnostics" }
 wega-network = {path="../network"}
 wega-security = { path = "../services/security" }
 wega-permissions = { path = "../services/permissions" }

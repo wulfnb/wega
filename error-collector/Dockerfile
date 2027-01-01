@@ -4,7 +4,7 @@ FROM rust:1.98-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY error-collector/Cargo.toml error-collector/Cargo.lock ./error-collector/
-COPY src/diagnostic_event.rs src/error_report_model.rs src/error_auth.rs ./src/
+COPY engines/diagnostics ./engines/diagnostics/
 COPY error-collector/src ./error-collector/src/
 ENV RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=/build=."
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

@@ -4796,6 +4796,7 @@ dependencies = [
  "surfman",
  "url",
  "webdriver",
+ "wega-diagnostics",
  "wega-network",
  "wega-platform",
  "wega-protocol",
@@ -4812,6 +4813,16 @@ dependencies = [
  "publicsuffix",
  "serde",
  "url",
+]
+
+[[package]]
+name = "wega-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

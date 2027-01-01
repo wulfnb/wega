@@ -97,3 +97,12 @@ fn unknown_worker_measurements_do_not_become_zero_or_a_lifetime_cpu_spike() {
         None
     );
 }
+#[test]
+fn browser_readout_has_live_memory_and_a_bounded_refresh_deadline() {
+    let mut monitor = Monitor::new();
+    assert!(monitor.memory_bytes.is_some_and(|bytes| bytes > 0));
+    assert!(!monitor.label().contains("RAM —"));
+    assert!(monitor.description().contains("Updated every 2 seconds"));
+    assert!(monitor.next_sample() > Instant::now());
+    assert!(!monitor.refresh());
+}

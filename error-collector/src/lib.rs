@@ -1,16 +1,11 @@
 //! Small Actix collector with Flow's routes/controllers/validators separation.
 pub mod controllers;
-#[path = "../../src/diagnostic_event.rs"]
-pub mod diagnostic_event;
-#[path = "../../src/error_auth.rs"]
-pub mod error_auth;
-#[path = "../../src/error_report_model.rs"]
-pub mod error_report_model;
 pub mod handlers;
 pub mod routes;
 pub mod store;
 pub mod validators;
 use std::sync::Mutex;
+pub use wega_diagnostics::{diagnostic_event, error_auth, error_report_model};
 pub struct State {
     pub store: Mutex<store::Store>,
 }

@@ -13,7 +13,7 @@ fn png() -> Vec<u8> {
 fn svg_broker_fonts_share_only_the_same_authorized_source_and_never_fall_back() {
     use std::sync::Arc;
     let source = Arc::new(vec![
-        include_bytes!("../../../vendor/blitz/blitz-dom/assets/moz-bullet-font.otf").to_vec(),
+        include_bytes!("fixtures/moz-bullet-font.otf").to_vec(),
     ]);
     let first = wega_image::fonts::database(Some(&source));
     let shared = wega_image::fonts::database(Some(&source));
