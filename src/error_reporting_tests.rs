@@ -65,6 +65,20 @@ fn unsigned_remote_http_and_credential_urls_are_rejected() {
         .validate()
         .is_ok()
     );
+    assert!(
+        Config {
+            endpoint: "http://[::1]:1234/v1/errors".into()
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(
+        Config {
+            endpoint: "http://[2001:db8::1]:1234/v1/errors".into()
+        }
+        .validate()
+        .is_err()
+    );
 }
 #[test]
 fn outbox_survives_failures_restart_and_retains_each_exception() {

@@ -436,3 +436,31 @@ fn legacy_servo_sessions_migrate_without_losing_tabs_or_preferences() {
     assert!(!saved.contains("Servo"));
     assert!(!saved.contains("wega_fallback"));
 }
+
+#[test]
+fn legacy_rgba_favicons_survive_a_save_before_they_are_converted() {
+    let icon = SavedFavicon::Rgba {
+        width: 1,
+        height: 2,
+        rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
+    };
+    let mut profile = Profile::default();
+    profile
+        .favicons
+        .insert("https://a.test/".into(), icon.clone());
+    let mut restored: Profile =
+        serde_json::from_str(&serde_json::to_string(&profile).unwrap()).unwrap();
+    restored.normalize();
+    assert_eq!(restored.favicons["https://a.test/"], icon);
+}
+
+#[test]
+fn oversized_titles_are_shortened_on_character_boundaries() {
+    let mut profile = Profile {
+        urls: vec!["https://a.test/".into(), "https://b.test/".into()],
+        titles: vec!["é".repeat(400), "é".repeat(256)],
+        ..Profile::default()
+    };
+    profile.normalize();
+    assert_eq!(profile.titles, vec!["é".repeat(256), "é".repeat(256)]);
+}
