@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import wega_modules
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -55,7 +57,7 @@ def main():
     ]
     results = []
     for name, relative, before, after, flags, test in mutations:
-        path = ROOT / relative
+        path = wega_modules.locate(relative)
         original = path.read_text()
         try:
             if original.count(before) != 1:

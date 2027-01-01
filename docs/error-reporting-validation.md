@@ -2,7 +2,7 @@
 
 Error reporting buffers locally when no endpoint is configured. A profile owns
 its Ed25519 identity; the collector accepts only manually enrolled public keys.
-Setup, wire format, retention and limits are in [the collector guide](../error-collector/README.md).
+Setup, wire format, retention and limits are in [the collector guide](https://github.com/wulfnb/wega-error-collector).
 The standalone home-server stack is `wega-errors-compose.yml` in the home-server
 checkout. Its public route defaults off. No registry push or remote deployment
 was performed during the initial local validation. Production deployment and

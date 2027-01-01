@@ -24,9 +24,8 @@ class SelectTests(unittest.TestCase):
         for event in ('push', 'workflow_dispatch', 'merge_group', 'schedule', ''):
             self.assertEqual(scope.select(['docs/a.md'], event), ALL)
 
-    def test_documentation_and_spike_changes_select_nothing(self):
+    def test_documentation_changes_select_nothing(self):
         self.assertEqual(pr('README.md', 'docs/step-08.md', 'docs/validation/x.md'), set())
-        self.assertEqual(pr('engines/v8-spike/src/main.rs', '.github/workflows/v8-engine.yml'), set())
 
     def test_engine_changes_run_engine_and_desktop_suites_only(self):
         expected = {'lint', 'engine-validation', 'desktop-macos', 'desktop-windows'}
@@ -35,13 +34,12 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(pr('scripts/build-wega-engine.py'), expected)
         self.assertEqual(pr('.github/workflows/standalone-engine-validation.yml'), {'lint', 'engine-validation'})
 
-    def test_collector_and_site_changes_stay_local(self):
-        self.assertEqual(pr('error-collector/src/main.rs'), {'lint', 'error-collector'})
+    def test_site_changes_stay_local(self):
         self.assertEqual(pr('site/index.html'), {'lint'})
 
-    def test_app_changes_skip_only_engine_and_collector(self):
+    def test_app_changes_skip_only_the_engine(self):
         for path in ('src/main.rs', 'vendor/servo-script-bindings/mem.rs', 'assets/icons/a.png', 'tests/test_auth.py', 'build.rs'):
-            self.assertEqual(pr(path), ALL - {'engine-validation', 'error-collector'}, path)
+            self.assertEqual(pr(path), ALL - {'engine-validation'}, path)
 
     def test_docker_changes_run_the_linux_integration(self):
         expected = {'lint', 'linux-binaries', 'docker-integration'}
@@ -54,8 +52,8 @@ class SelectTests(unittest.TestCase):
             self.assertEqual(pr(path), ALL, path)
 
     def test_mixed_changes_take_the_union(self):
-        self.assertEqual(pr('error-collector/a.rs', 'engines/wega/a.rs'),
-                         {'lint', 'error-collector', 'engine-validation', 'desktop-macos', 'desktop-windows'})
+        self.assertEqual(pr('site/a.html', 'engines/wega/a.rs'),
+                         {'lint', 'engine-validation', 'desktop-macos', 'desktop-windows'})
 
     def test_outputs_name_every_job_and_full(self):
         lines = scope.outputs({'lint'})
@@ -79,9 +77,9 @@ class GateTests(unittest.TestCase):
 
     def test_a_selected_job_may_not_be_skipped(self):
         # A skip caused by a failed or cancelled dependency is still a failure.
-        failures = scope.gate(needs({'lint', 'error-collector'}, {'lint': 'success'}))
+        failures = scope.gate(needs({'lint', 'core-matrix'}, {'lint': 'success'}))
         self.assertEqual(len(failures), 1)
-        self.assertIn('error-collector: skipped', failures[0])
+        self.assertIn('core-matrix: skipped', failures[0])
 
     def test_unselected_jobs_may_be_skipped_but_not_fail(self):
         self.assertEqual(scope.gate(needs(set(), {})), [])

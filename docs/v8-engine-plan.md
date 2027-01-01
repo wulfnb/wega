@@ -1,5 +1,8 @@
 # V8 engine plan: from QuickJS shim to a real-site engine
 
+> Since January 2027 the spike, the Deno forks, the V8 checksums and `v8-engine.yml` are in
+> [wega-js](https://github.com/wulfnb/wega-js). Paths below predate that; see [modules.md](modules.md).
+
 Status: **P0–P3 implemented and locally validated; V8 is now the only runtime.
 QuickJS removal and CI fixes need a remote rerun.** Written on 25 October 2026 after a
 successful spike. This document is the handover for whoever implements it, person or

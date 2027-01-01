@@ -270,7 +270,11 @@ with open('commands.jsonl', 'a') as output:
     output.write(json.dumps([name, *sys.argv[1:]]) + '\\n')
 if name == 'uname':
     print('Darwin')
-if name == 'cargo' and sys.argv[1] == 'build':
+if name == 'cargo' and '--target-dir' in sys.argv:
+    tool = Path(sys.argv[sys.argv.index('--target-dir') + 1], 'debug', sys.argv[sys.argv.index('--bin') + 1])
+    tool.parent.mkdir(parents=True)
+    tool.symlink_to(Path(__file__).resolve())
+elif name == 'cargo' and sys.argv[1] == 'build':
     profile = 'release' if '--release' in sys.argv else 'debug'
     output = Path('target') / profile
     output.mkdir(parents=True)
@@ -293,6 +297,7 @@ if name == 'cargo' and sys.argv[1] == 'build':
                 self.assertIn(expected, calls)
                 self.assertIn(['python3', 'scripts/build-wega-engine.py', *(['--debug'] if profile == 'debug' else [])], calls)
                 app = project / 'target/Wega.app'
+                self.assertIn(['wega-content-bundle', f'target/{profile}/wega-engine', str(app)], calls)
                 self.assertEqual((app / 'Contents/MacOS/wega').read_bytes(), b'fixture')
                 notice_arguments = project / 'notice-arguments.txt'
                 if profile == 'release':

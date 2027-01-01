@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import subprocess
 
+import wega_modules
+
 ROOT = Path(__file__).resolve().parents[1]
 WEB = 'engines/adapters/v8/src/extension_adapter.rs'
 VIEW = 'engines/wega/src/view.rs'
@@ -163,10 +165,10 @@ def main():
     for name, patches, target, test in MUTATIONS:
         if args.only and name not in args.only.split(','):
             continue
-        originals = {ROOT / relative: (ROOT / relative).read_text() for relative, _, _ in patches}
+        originals = {wega_modules.locate(relative): wega_modules.locate(relative).read_text() for relative, _, _ in patches}
         try:
             for relative, before, after in patches:
-                path = ROOT / relative
+                path = wega_modules.locate(relative)
                 source = path.read_text()
                 if source.count(before) != 1:
                     raise RuntimeError(f'{name}: mutation anchor must match exactly once in {relative}')

@@ -21,7 +21,6 @@ import time
 JOBS = (
     'lint',
     'engine-validation',
-    'error-collector',
     'core-matrix',
     'desktop-macos',
     'desktop-windows',
@@ -34,15 +33,12 @@ LINUX = ('linux-binaries', 'docker-integration')
 
 # First match wins. Lint always accompanies product jobs because they need it.
 RULES = (
-    # Markdown documentation, and the V8 spike that v8-engine.yml validates on its own.
+    # Markdown documentation.
     (r'^(docs/.*|[^/]+)\.md$', ()),
-    (r'^engines/v8-spike/', ()),
-    (r'^\.github/workflows/v8-engine\.yml$', ()),
     # The website's scripts are measured by the JavaScript coverage in lint.
     (r'^site/', ('lint',)),
-    (r'^error-collector/', ('lint', 'error-collector')),
-    # The desktop app bundles wega-engine and links engines/platform and
-    # engines/network; both desktop suites run the packaged engine.
+    # The desktop app bundles wega-engine; both desktop suites run the packaged engine.
+    # A module update also changes the root Cargo.toml, which selects everything.
     (r'^engines/', ('lint', 'engine-validation') + DESKTOP),
     (r'^scripts/(build-wega-engine|v8_prebuilt|verify-engine-vendor)\.py$', ('lint', 'engine-validation') + DESKTOP),
     (r'^\.github/workflows/standalone-engine-validation\.yml$', ('lint', 'engine-validation')),

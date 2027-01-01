@@ -8,27 +8,27 @@ publish = false
 description = "Wega-owned DOM, V8 and native page engine"
 
 [dependencies]
-wega-css-values = { path = "../css/values" }
-wega-css-selectors = { path = "../css/selectors" }
-wega-css-parser = { path = "../css/parser" }
-wega-css-supports = { path = "../css/supports" }
-wega-css-queries = { path = "../css/queries" }
-wega-css-native-values = { path = "../css/native-values" }
-wega-css-cssom = { path = "../css/cssom" }
-wega-style = { path = "../css/style-engine" }
-wega-layout = { path = "../layout/engine" }
-wega-display-list = { path = "../graphics/display-list" }
-wega-image = { path = "../graphics/image" }
-wega-protocol = { path = "../protocol" }
-wega-diagnostics = { path = "../diagnostics" }
-wega-network = {path="../network"}
-wega-security = { path = "../services/security" }
-wega-permissions = { path = "../services/permissions" }
+wega-css-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-selectors = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-parser = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-supports = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-queries = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-native-values = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-css-cssom = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-style = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.0" }
+wega-layout = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
+wega-display-list = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
+wega-image = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.0" }
+wega-protocol = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
+wega-diagnostics = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
+wega-network = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0"}
+wega-security = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
+wega-permissions = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
 wega-adapter-skia = { path = "../adapters/skia" }
-wega-adapter-v8 = { path = "../adapters/v8" }
-wega-dom = { path = "../dom/core" }
-wega-html = { path = "../html/parser" }
-wega-platform = {path="../platform"}
+wega-adapter-v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.0" }
+wega-dom = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.0" }
+wega-html = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.0" }
+wega-platform = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0"}
 anyrender = "=0.14.0"
 usvg = "=0.48.1"
 cssparser = "=0.38.0"
@@ -57,7 +57,7 @@ percent-encoding = "2"
 
 [build-dependencies]
 sha2 = "0.11"
-wega-adapter-v8 = { path = "../adapters/v8" }
+wega-adapter-v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.0" }
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 url = "2.5"
