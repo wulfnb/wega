@@ -804,6 +804,8 @@ Object.defineProperty(globalThis, "__wega_canvas", {
         }
         return this._context2d;
       }
+      // Shaders do not run yet; null lets a page use its non-WebGL fallback.
+      if (/webgl/.test(type) && !host("limits").simulations) return null;
       if (type === "webgl" || type === "experimental-webgl") {
         if (this._context2d) return null;
         if (!this._webglId) {

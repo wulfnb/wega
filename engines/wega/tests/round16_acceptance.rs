@@ -82,7 +82,7 @@ fn media_elements_audio_video_state_and_lifecycle() {
 <audio id="a" src="sample.wav"></audio>"#,
         )
     });
-    let engine = support::engine();
+    let engine = support::simulated_engine();
     let mut view = support::open(&engine, &server.url("localhost", "/media"));
     view.set_rendering_backend(RenderingBackend::WegaNative);
 

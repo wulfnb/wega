@@ -146,15 +146,53 @@ impl WegaDocument {
         Ok(())
     }
     pub fn supports_condition(&self, condition: &str) -> bool {
-        self.css_supports_condition(condition)
+        wega_css_supports::supports(condition, &PageSupports)
     }
     pub fn supports_declaration(&self, property: &str, value: &str) -> bool {
+        if !has_effect(property) {
+            return false;
+        }
         self.style_attr_set_property("", property, value, false)
             .is_some_and(|s| !s.is_empty())
     }
 }
 
-/// What `CSS.supports()` asks the engine: declarations validate as they would in a
+/// Whether a property that parses also does something. Those listed here are kept as
+/// declarations for CSSOM, but style, layout and paint ignore them; a page asking about
+/// them must get `false` so that it uses its fallback.
+fn has_effect(property: &str) -> bool {
+    let name = property.trim().to_ascii_lowercase();
+    let name = name.strip_prefix("-webkit-").unwrap_or(&name);
+    !(name.starts_with("transition")
+        || name.starts_with("animation")
+        || name.starts_with("container")
+        || name.starts_with("column-rule")
+        || matches!(
+            name,
+            "columns"
+                | "column-count"
+                | "column-width"
+                | "column-span"
+                | "column-fill"
+                | "backdrop-filter"
+                | "mix-blend-mode"
+                | "view-transition-name"
+        ))
+}
+
+/// [`Supports`], answering for what the engine renders and not only what it parses.
+struct PageSupports;
+
+impl wega_css_supports::SupportsContext for PageSupports {
+    fn declaration(&self, property: &str, value: &str) -> bool {
+        has_effect(property) && Supports.declaration(property, value)
+    }
+    fn selector(&self, selector: &str) -> bool {
+        Supports.selector(selector)
+    }
+}
+
+/// What the grammar accepts: declarations validate as they would in a
 /// style attribute, and `selector()` takes one complex selector.
 pub(super) struct Supports;
 

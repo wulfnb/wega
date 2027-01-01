@@ -186,9 +186,19 @@ impl Drop for Server {
 }
 
 pub fn engine() -> Engine {
+    engine_with(Limits::default())
+}
+/// `engine()` with the media, WebGL and capture state models visible to pages.
+pub fn simulated_engine() -> Engine {
+    engine_with(Limits {
+        simulations: true,
+        ..Limits::default()
+    })
+}
+fn engine_with(limits: Limits) -> Engine {
     let limits = Limits {
         script_time: Duration::from_secs(3),
-        ..Limits::default()
+        ..limits
     };
     if std::env::var_os("WEGA_TEST_BROKER").is_some() {
         let directory = tempfile::tempdir().unwrap();
