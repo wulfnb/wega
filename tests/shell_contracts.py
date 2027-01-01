@@ -59,7 +59,9 @@ def main():
         log = f"with open({str(calls)!r},'a') as f: f.write(json.dumps([Path(sys.argv[0]).name,sys.argv[1:]])+'\\n')\n"
         # cargo-about is a port too: `--version` probes it, `generate` writes the notices.
         program('cargo', log + "if sys.argv[1:3] == ['about', '--version'] and os.environ.get('FAKE_NO_CARGO_ABOUT'): sys.exit(1)\n"
-                "if sys.argv[1:3] == ['about', 'generate'] and not os.environ.get('FAKE_EMPTY_NOTICES') and not (os.environ.get('FAKE_EMPTY_WORKER_NOTICES') and 'engines/wega/Cargo.toml' in ' '.join(sys.argv)): Path(sys.argv[sys.argv.index('--output-file') + 1]).write_text('<html>notices</html>')\n")
+                "if sys.argv[1:3] == ['about', 'generate'] and not os.environ.get('FAKE_EMPTY_NOTICES') and not (os.environ.get('FAKE_EMPTY_WORKER_NOTICES') and 'engines/wega/Cargo.toml' in ' '.join(sys.argv)): Path(sys.argv[sys.argv.index('--output-file') + 1]).write_text('<html>notices</html>')\n"
+                # A tool from a module repository is built, then run from its target directory.
+                "if '--target-dir' in sys.argv:\n tool=Path(sys.argv[sys.argv.index('--target-dir')+1],'debug',sys.argv[sys.argv.index('--bin')+1]);tool.parent.mkdir(parents=True,exist_ok=True);tool.unlink(missing_ok=True);tool.symlink_to(Path(__file__).resolve())\n")
         program('git', "print('0123456789abcdef0123456789abcdef01234567')\n")
         program('python3', log + "if 'scripts/build-wega-engine.py' in sys.argv:\n for folder in ['debug','release']:\n  p=Path.cwd()/'target'/folder/'wega-engine';p.parent.mkdir(parents=True,exist_ok=True);p.write_text('engine worker');p.chmod(0o755)\n")
         program('codesign', log)
@@ -148,6 +150,8 @@ def main():
         commands = [json.loads(line) for line in calls.read_text().splitlines()]
         assert ['cargo', ['build', '--locked', '--release']] in commands
         assert ['cargo', ['build', '--locked', '--features', 'desktop']] in commands
+        for profile in ['release', 'debug']:
+            assert ['wega-content-bundle', [f'target/{profile}/wega-engine', str(checkout / 'target/Wega.app')]] in commands
         assert any(name == 'python3' and arguments[0] == 'scripts/bundle-macos-media.py' for name, arguments in commands)
         # The gateway bootstrap is already tested against real encryption/storage.
         # Here its process boundary is recorded, while shell credential scrubbing,

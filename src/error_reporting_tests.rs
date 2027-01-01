@@ -231,13 +231,14 @@ fn identity_is_private_stable_and_never_silently_replaced() {
         );
     }
     let body = b"report";
-    let signature = first.sign("123", "nonce", body);
+    let nonce = std::process::id().to_string();
+    let signature = first.sign("123", &nonce, body);
     assert!(error_auth::verify(
         &error_auth::public_key(&first.seed),
         &signature,
         &first.client_id,
         "123",
-        "nonce",
+        &nonce,
         body
     ));
     assert!(!error_auth::verify(
@@ -245,7 +246,7 @@ fn identity_is_private_stable_and_never_silently_replaced() {
         &signature,
         &first.client_id,
         "123",
-        "nonce",
+        &nonce,
         b"tampered"
     ));
     fs::write(&path, b"corrupt identity").unwrap();
