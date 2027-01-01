@@ -10,6 +10,10 @@
   const file = load("ext:deno_web/09_file.js");
   const base64 = load("ext:deno_web/05_base64.js");
   const perf = load("ext:deno_web/15_performance.js");
+  perf.setTimeOrigin();
+  const fileReader = load("ext:deno_web/10_filereader.js");
+  const compression = load("ext:deno_web/14_compression.js");
+  const geometry = load("ext:deno_web/17_geometry.js");
   const messages = load("ext:deno_web/13_message_port.js");
   const timers = load("ext:deno_web/02_timers.js");
   const headers = load("ext:deno_fetch/20_headers.js");
@@ -29,6 +33,7 @@
   };
   internals.__telemetryUtil = {};
   const fetch = load("ext:deno_fetch/26_fetch.js");
+  const eventSource = load("ext:deno_fetch/27_eventsource.js");
   const storage = load("ext:deno_webstorage/01_webstorage.js");
   const crypto = load("ext:deno_crypto/00_crypto.js");
   const location = load("ext:deno_web/12_location.js");
@@ -84,6 +89,22 @@
     CryptoKey: crypto.CryptoKey,
     crypto: crypto.crypto,
     performance: perf.performance,
+    Performance: perf.Performance,
+    PerformanceEntry: perf.PerformanceEntry,
+    PerformanceMark: perf.PerformanceMark,
+    PerformanceMeasure: perf.PerformanceMeasure,
+    PerformanceObserver: perf.PerformanceObserver,
+    PerformanceObserverEntryList: perf.PerformanceObserverEntryList,
+    FileReader: fileReader.FileReader,
+    EventSource: eventSource.EventSource,
+    CompressionStream: compression.CompressionStream,
+    DecompressionStream: compression.DecompressionStream,
+    DOMMatrix: geometry.DOMMatrix,
+    DOMMatrixReadOnly: geometry.DOMMatrixReadOnly,
+    DOMPoint: geometry.DOMPoint,
+    DOMPointReadOnly: geometry.DOMPointReadOnly,
+    DOMQuad: geometry.DOMQuad,
+    reportError: event.reportError,
     structuredClone: messages.structuredClone,
     atob: base64.atob,
     btoa: base64.btoa,

@@ -520,7 +520,9 @@ impl wega_adapter_v8::NativeHost for WorkerHost {
         };
         match text(0) {
             "url" => Ok(json!(self.script_url.as_str())),
-            "limits" => Ok(json!({ "resourceBytes": self.limits.resource_bytes })),
+            "limits" => Ok(
+                json!({ "resourceBytes": self.limits.resource_bytes, "simulations": self.limits.simulations }),
+            ),
             "now" => Ok(json!(self.start.elapsed().as_secs_f64() * 1000.0)),
             "log" => {
                 (self.sink)(

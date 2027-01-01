@@ -171,6 +171,15 @@ pub fn scalar(style: &ComputedStyle, property: &str) -> Option<String> {
         .into(),
         "line-height" => format!("{}px", style.line_height),
         "opacity" => style.opacity.to_string(),
+        "white-space" => match style.white_space {
+            WhiteSpace::Normal => "normal",
+            WhiteSpace::NoWrap => "nowrap",
+            WhiteSpace::Pre => "pre",
+            WhiteSpace::PreWrap => "pre-wrap",
+            WhiteSpace::PreLine => "pre-line",
+            WhiteSpace::BreakSpaces => "break-spaces",
+        }
+        .into(),
         "visibility" => if style.visible { "visible" } else { "hidden" }.into(),
         "pointer-events" => if style.pointer_events { "auto" } else { "none" }.into(),
         "overflow-x" => format!("{:?}", style.overflow_x).to_ascii_lowercase(),

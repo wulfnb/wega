@@ -40,6 +40,7 @@ input[type="hidden" i] { display: none !important; }
 textarea { white-space: pre-wrap; width: 180px; height: 32px; }
 iframe { border: 2px inset #767676; width: 300px; height: 150px; }
 dialog[open] { position: absolute; left: 0; right: 0; margin: auto; border: 1.5px solid black; padding: 1em; background-color: white; color: black; width: fit-content; }
+dialog[open][wega-modal] { position: fixed; top: 0; bottom: 0; height: fit-content; z-index: 2147483647; }
 hr { margin: 0.5em 0; border: 1px inset #9a9a9a; height: 0; }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove #c0c0c0; }
 h1 { margin: 0.67em 0; font-size: 2em; font-weight: bold; }

@@ -2797,6 +2797,8 @@
         }
         return this._context2d;
       }
+      // Shaders do not run yet; null lets a page use its non-WebGL fallback.
+      if (/webgl/.test(type) && !host("limits").simulations) return null;
       if (type === "webgl" || type === "experimental-webgl") {
         if (this._context2d) return null;
         if (!this._webglId) {
@@ -3197,7 +3199,7 @@
         this.load();
       }
       if (this._error) {
-        return Promise.reject(new Error(this._error.message));
+        return Promise.reject(new DOMException(this._error.message, "NotSupportedError"));
       }
       try {
         host("mediaPlay", String(this._mediaId));
@@ -3565,6 +3567,9 @@
         if (!needAudio && !needVideo) {
           return reject(new TypeError("At least one audio or video constraint is required"));
         }
+        // No native capture backend: report missing hardware, not silent placeholder tracks.
+        if (!host("limits").simulations)
+          return reject(new DOMException("No capture device is available", "NotFoundError"));
         try {
           const res = host("deviceGetUserMedia", String(needAudio), String(needVideo));
           const list = typeof res === "string" ? JSON.parse(res) : res;
@@ -5659,5 +5664,6 @@ return {
       return Reflect.construct(classes[name], args, newTarget);
     },
     wrap,
+    list: nodeList,
   }});
 })();
