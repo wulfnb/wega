@@ -281,6 +281,10 @@ fn open_with_fonts(css: &'static str) -> (support::Server, Engine, View) {
             support::Reply::ok("font/otf", FONT)
         }
         "/font.otf" => support::Reply::ok("font/otf", FONT),
+        // Later than the other fonts, so that its second source is a request of its own.
+        "/missing.woff2" => support::Reply::ok("text/html", "missing")
+            .status("404 Not Found")
+            .delay(Duration::from_millis(150)),
         _ => support::Reply::ok("text/html", "missing").status("404 Not Found"),
     });
     let engine = support::engine();
