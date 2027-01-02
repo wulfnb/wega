@@ -10,18 +10,18 @@ incremental = false
 # Cargo applies patches only from this top-level workspace, so the forks kept in the
 # module repositories are selected again here. Use the same tag as the modules.
 [patch.crates-io]
-deno_core = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_ops = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-serde_v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_net = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_fetch = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_websocket = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_webstorage = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
-deno_crypto = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
+deno_core = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_ops = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+serde_v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_net = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_fetch = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_websocket = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_webstorage = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
+deno_crypto = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
 
-anyrender_skia = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
-skia-bindings = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
+anyrender_skia = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.2" }
+skia-bindings = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.2" }
 
 blitz-dom = { path = "vendor/blitz/blitz-dom" }
 blitz-paint = { path = "vendor/blitz/blitz-paint" }
