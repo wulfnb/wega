@@ -29,7 +29,7 @@ wega-adapter-v8 = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.2" }
 wega-dom = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.2" }
 wega-html = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.2" }
 wega-platform = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.2"}
-anyrender = "=0.14.0"
+anyrender = "=0.16.0"
 usvg = "=0.48.1"
 cssparser = "=0.38.0"
 parley = { version = "=0.12.0", features = ["system", "complex-scripts"] }
