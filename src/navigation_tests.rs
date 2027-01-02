@@ -199,3 +199,13 @@ fn navigation_port_defaults_and_completion_update() {
     assert_eq!(hist.traverse(true), Some("https://b.test/"));
     assert_eq!(hist.traverse(true), None);
 }
+#[test]
+fn the_address_bar_does_not_show_a_user_name_as_the_site() {
+    assert_eq!(
+        display_address("https://bank.example:pw@evil.test/a?b#c"),
+        "https://evil.test/a?b#c"
+    );
+    for same in ["https://evil.test/a@b", "file:///a@b", "about:blank", ""] {
+        assert_eq!(display_address(same), same);
+    }
+}

@@ -301,7 +301,7 @@ pub fn safe_filename(name: &str) -> String {
     let mut name: String = name
         .chars()
         .map(|c| {
-            if c.is_control() || "/\\<>:\"|?*".contains(c) {
+            if c.is_control() || is_invisible(c) || "/\\<>:\"|?*".contains(c) {
                 '_'
             } else {
                 c
@@ -312,6 +312,7 @@ pub fn safe_filename(name: &str) -> String {
     while name.len() > 180 {
         name.pop();
     }
+    name.truncate(name.trim_end_matches([' ', '.']).len());
     if name.is_empty() {
         return "download.bin".into();
     }
@@ -319,14 +320,27 @@ pub fn safe_filename(name: &str) -> String {
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
-    let stem = Path::new(&name)
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy();
+    // Windows opens the device for "CON.tar.gz" too, and ignores spaces before the dot.
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
     if RESERVED.iter().any(|&r| stem.eq_ignore_ascii_case(r)) {
         name = format!("_{name}");
     }
+    // File managers hide these endings or run them without a question.
+    const SHORTCUTS: &[&str] = &["lnk", "url", "scf", "local", "desktop"];
+    let shortcut = Path::new(&name)
+        .extension()
+        .is_some_and(|e| SHORTCUTS.iter().any(|s| e.eq_ignore_ascii_case(s)));
+    if shortcut {
+        name.push_str(".download");
+    }
     name
+}
+/// Characters that change how a name reads without being seen: with a right-to-left override,
+/// "report\u{202e}fdp.exe" looks like "reportexe.pdf". The joiners U+200C and U+200D stay:
+/// Malayalam, Persian and emoji need them.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 fn decode(value: &str) -> String {
     let bytes = value.as_bytes();

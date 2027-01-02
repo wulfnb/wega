@@ -570,3 +570,15 @@ fn mark_of_the_web_metadata_and_program_detection() {
         assert!(!opens_as_program(Path::new(name)), "{name}");
     }
 }
+#[test]
+fn a_file_name_cannot_hide_what_the_file_is() {
+    assert_eq!(safe_filename("report\u{202e}fdp.exe"), "report_fdp.exe");
+    assert_eq!(safe_filename("a\u{200b}b\u{2066}c.txt"), "a_b_c.txt");
+    assert_eq!(safe_filename("അവന്\u{200d}.pdf"), "അവന്\u{200d}.pdf");
+    assert_eq!(safe_filename("invoice.pdf.LNK"), "invoice.pdf.LNK.download");
+    assert_eq!(safe_filename("site.url"), "site.url.download");
+    assert_eq!(safe_filename("CON.tar.gz"), "_CON.tar.gz");
+    assert_eq!(safe_filename("com1 .txt"), "_com1 .txt");
+    let cut = safe_filename(&format!("{}.. x", "a".repeat(178)));
+    assert!(!cut.ends_with('.'), "{cut}");
+}
