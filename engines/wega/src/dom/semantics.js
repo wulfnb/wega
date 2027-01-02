@@ -370,6 +370,7 @@
   // Before replacing all children: forget them as connected, and wrap them only
   // when a MutationObserver needs removedNodes (wrappers keep nodes alive).
   function detachChildren(parent) {
+    if (liveIterators.size) for (const child of [...parent.childNodes]) leaveIterators(child);
     const old = mutationObservers.size ? [...parent.childNodes] : [];
     for (const id of host("subtree", parent._id))
       if (id !== parent._id) connected.delete(id);
@@ -3893,6 +3894,7 @@
     return a[0].compareDocumentPosition(b[0]) & 4 ? -1 : 1;
   }
   function removedRangeNode(node) {
+    if (liveIterators.size) leaveIterators(node);
     if (!liveRanges.size) return;
     const parent = node.parentNode, index = nodeIndex(node);
     eachRange((range) => {
@@ -4509,6 +4511,72 @@
   }
   Object.defineProperty(TreeWalker.prototype, Symbol.toStringTag, { value: "TreeWalker" });
 
+  // Iterators that still exist, so that removing a node can move their position.
+  const liveIterators = new Set();
+  function following(node, root, inside = true) {
+    if (inside && node.firstChild) return node.firstChild;
+    for (let at = node; at && at !== root; at = at.parentNode)
+      if (at.nextSibling) return at.nextSibling;
+    return null;
+  }
+  function lastInside(node) {
+    while (node.lastChild) node = node.lastChild;
+    return node;
+  }
+  function leaveIterators(node) {
+    for (const entry of liveIterators) {
+      const iterator = weak ? entry.deref() : entry;
+      if (!iterator) { liveIterators.delete(entry); continue; }
+      const state = iteratorData.get(iterator);
+      if (!node.contains(state.reference) || node.contains(state.root)) continue;
+      if (state.before) {
+        const next = following(node, state.root, false);
+        if (next) { state.reference = next; continue; }
+        state.before = false;
+      }
+      state.reference = node.previousSibling ? lastInside(node.previousSibling) : node.parentNode;
+    }
+  }
+  const iteratorData = new WeakMap();
+  class NodeIterator {
+    constructor(token, root, whatToShow, filter) {
+      if (token !== internalToken) throw new TypeError("Illegal constructor");
+      if (!(root instanceof Node)) throw new TypeError("Expected a Node");
+      const walker = new TreeWalker(root, whatToShow, filter);
+      iteratorData.set(this, { root, walker, filter: filter ?? null, reference: root, before: true, active: false });
+      liveIterators.add(weak ? new WeakRef(this) : this);
+    }
+    get root() { return iteratorData.get(this).root; }
+    get whatToShow() { return iteratorData.get(this).walker.whatToShow; }
+    get filter() { return iteratorData.get(this).filter; }
+    get referenceNode() { return iteratorData.get(this).reference; }
+    get pointerBeforeReferenceNode() { return iteratorData.get(this).before; }
+    nextNode() { return step(this, true); }
+    previousNode() { return step(this, false); }
+    detach() {}
+  }
+  function step(iterator, forward) {
+    const state = iteratorData.get(iterator);
+    if (state.active) fail("InvalidStateError", "The iterator is already running its filter");
+    let node = state.reference, before = state.before;
+    while (true) {
+      if (before !== forward) {
+        node = forward ? following(node, state.root)
+          : node === state.root ? null
+          : node.previousSibling ? lastInside(node.previousSibling) : node.parentNode;
+        if (!node) return null;
+      } else before = !forward;
+      state.active = true;
+      let result;
+      try { result = state.walker._accept(node); } finally { state.active = false; }
+      if (result === NodeFilter.FILTER_ACCEPT) break;
+    }
+    state.reference = node;
+    state.before = before;
+    return node;
+  }
+  Object.defineProperty(NodeIterator.prototype, Symbol.toStringTag, { value: "NodeIterator", configurable: true });
+
   class DataTransfer {
     constructor() {
       this._data = new Map();
@@ -4616,7 +4684,7 @@
       return new TreeWalker(root, whatToShow, filter);
     }
     createNodeIterator(root, whatToShow = NodeFilter.SHOW_ALL, filter = null) {
-      return new TreeWalker(root, whatToShow, filter);
+      return new NodeIterator(internalToken, root, whatToShow, filter);
     }
     execCommand(command, showUI = false, value = "") {
       const cmd = String(command).toLowerCase();
@@ -5666,6 +5734,7 @@ return {
     Notification, MediaStream, MediaStreamTrack, PermissionStatus, WakeLockSentinel, ScreenOrientation };
   globalThis.Selection = Selection;
   globalThis.TreeWalker = TreeWalker;
+  Object.defineProperty(globalThis, "NodeIterator", { value: NodeIterator, configurable: true, writable: true });
   globalThis.DataTransfer = DataTransfer;
   globalThis.DragEvent = DragEvent;
   globalThis.ClipboardEvent = ClipboardEvent;

@@ -121,8 +121,7 @@ impl Browser {
         };
         if !proceed {
             if matches!(action, Action::Navigate(key, _) if key == self.tab().key) {
-                self.chrome.address = self.tab().url();
-                self.chrome.last_url = self.chrome.address.clone();
+                self.show_address(self.tab().url());
             }
             return;
         }

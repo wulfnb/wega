@@ -389,6 +389,9 @@ impl Browser {
         connections: usize,
         cookies: String,
     ) -> Result<(), String> {
+        self.downloads
+            .policy
+            .clone_from(&self.application.profile().policy);
         self.application
             .start_download(&mut self.downloads, url, filename, connections, cookies)
     }
@@ -597,6 +600,10 @@ impl Browser {
     pub(crate) fn wega_mut(&mut self) -> Option<&mut crate::wega_page::Page> {
         let active = self.session.active();
         self.session.tabs_mut()[active].wega.as_mut()
+    }
+    pub(crate) fn show_address(&mut self, url: String) {
+        self.chrome.address = wega::navigation::display_address(&url);
+        self.chrome.last_url = url;
     }
     /// Engine resources of the selected tab, which is always loaded.
     #[cfg_attr(not(feature = "test-harness"), allow(dead_code))]
@@ -835,8 +842,7 @@ impl Browser {
             }
         }
         self.chrome.page_focused = false;
-        self.chrome.address = self.tab().url();
-        self.chrome.last_url = self.chrome.address.clone();
+        self.show_address(self.tab().url());
         self.sync_window_title();
         self.changed();
     }
@@ -1081,8 +1087,7 @@ impl Browser {
                 }
                 let active = self.session.active();
                 self.session.tabs_mut()[active].crash = None;
-                self.chrome.address = url.to_string();
-                self.chrome.last_url = self.chrome.address.clone();
+                self.show_address(url.to_string());
                 self.chrome.page_focused = true;
                 self.status = None;
                 self.changed();
@@ -1102,8 +1107,7 @@ impl Browser {
             return;
         }
         tab.crash = None;
-        self.chrome.address = url.to_string();
-        self.chrome.last_url = self.chrome.address.clone();
+        self.show_address(url.to_string());
         self.chrome.page_focused = true;
         self.status = None;
         self.window.request_redraw();
@@ -1197,7 +1201,7 @@ impl Browser {
                     .memory(|m| m.has_focus(egui::Id::unique("address")))
             });
             if !editing {
-                self.chrome.address = url;
+                self.chrome.address = wega::navigation::display_address(&url);
             }
         }
         self.sync_window_title();

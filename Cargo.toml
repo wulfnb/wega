@@ -31,13 +31,13 @@ surfman = { version = "=0.14.0", features = ["sm-angle-default", "sm-angle-built
 # Follows egui_glow, which passes its own context type.
 glow = { version = "=0.17.0", optional = true }
 sha2 = "=0.11.3"
-wega-protocol = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.1" }
-wega-diagnostics = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.1", features = ["signing"] }
+wega-protocol = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.2" }
+wega-diagnostics = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.2", features = ["signing"] }
 # 0.13 replaces the bundled certificate authorities with those of the system.
 reqwest = {version="0.13",default-features=false,features=["blocking","rustls-no-provider"],optional=true}
 log = {version="0.4",optional=true}
-wega-platform = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.1",optional=true}
-wega-network = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.1",optional=true}
+wega-platform = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.2",optional=true}
+wega-network = {git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.2",optional=true}
 rfd = { version = "=0.18.0", optional = true }
 accesskit = { version = "=0.25.2", features = ["serde"], optional = true }
 egui-winit = { version = "=0.38.1", features = ["accesskit"], optional = true }

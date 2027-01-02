@@ -144,7 +144,7 @@ dependencies = [
 [[package]]
 name = "anyrender_skia"
 version = "0.12.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "anyrender",
  "ash",
@@ -1354,7 +1354,7 @@ dependencies = [
 [[package]]
 name = "deno_core"
 version = "0.413.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1394,7 +1394,7 @@ dependencies = [
 [[package]]
 name = "deno_crypto"
 version = "0.274.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1484,7 +1484,7 @@ dependencies = [
 [[package]]
 name = "deno_fetch"
 version = "0.284.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "async-compression",
  "base64 0.22.1",
@@ -1595,7 +1595,7 @@ dependencies = [
 [[package]]
 name = "deno_net"
 version = "0.252.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "deno_core",
  "deno_error",
@@ -1625,7 +1625,7 @@ dependencies = [
 [[package]]
 name = "deno_ops"
 version = "0.289.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "indexmap",
  "proc-macro2",
@@ -1766,7 +1766,7 @@ dependencies = [
 [[package]]
 name = "deno_v8"
 version = "0.5.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "v8",
  "v8x",
@@ -1807,7 +1807,7 @@ dependencies = [
 [[package]]
 name = "deno_websocket"
 version = "0.265.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "bytes",
  "deno_core",
@@ -1830,7 +1830,7 @@ dependencies = [
 [[package]]
 name = "deno_webstorage"
 version = "0.255.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "deno_core",
  "deno_error",
@@ -5211,7 +5211,7 @@ dependencies = [
 [[package]]
 name = "serde_v8"
 version = "0.322.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "deno_error",
  "deno_v8",
@@ -5417,7 +5417,7 @@ dependencies = [
 [[package]]
 name = "skia-bindings"
 version = "0.153.3"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "bindgen 0.72.1",
  "cc",
@@ -6860,7 +6860,7 @@ dependencies = [
 [[package]]
 name = "wega-adapter-v8"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.1#b6e28bd55a43cc36c7ad4959f5cb594dffbbd48a"
+source = "git+https://github.com/wulfnb/wega-js?tag=v0.1.2#3131ead2b58ae757cb47f6e6a43866be94f49e6e"
 dependencies = [
  "deno_core",
  "deno_crypto",
@@ -6887,7 +6887,7 @@ dependencies = [
 [[package]]
 name = "wega-cookies"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "cookie_store",
  "publicsuffix",
@@ -7044,7 +7044,7 @@ dependencies = [
 [[package]]
 name = "wega-diagnostics"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "serde",
  "serde_json",
@@ -7053,7 +7053,7 @@ dependencies = [
 [[package]]
 name = "wega-display-list"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -7145,7 +7145,7 @@ dependencies = [
 [[package]]
 name = "wega-image"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -7162,7 +7162,7 @@ dependencies = [
 [[package]]
 name = "wega-layout"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7176,7 +7176,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-block"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-layout-core",
@@ -7186,7 +7186,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-core"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "anyrender",
  "kurbo",
@@ -7203,7 +7203,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-flex"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7214,7 +7214,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-grid"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7226,7 +7226,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-inline"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-dom",
@@ -7238,7 +7238,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-table"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7250,7 +7250,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-text"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
  "anyrender",
  "kurbo",
@@ -7264,7 +7264,7 @@ dependencies = [
 [[package]]
 name = "wega-network"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -7291,7 +7291,7 @@ dependencies = [
 [[package]]
 name = "wega-permissions"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "url",
  "wega-network",
@@ -7301,7 +7301,7 @@ dependencies = [
 [[package]]
 name = "wega-platform"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -7313,7 +7313,7 @@ dependencies = [
 [[package]]
 name = "wega-protocol"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "serde",
  "serde_json",
@@ -7323,7 +7323,7 @@ dependencies = [
 [[package]]
 name = "wega-security"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "serde",
  "sha2 0.11.3",
@@ -7333,7 +7333,7 @@ dependencies = [
 [[package]]
 name = "wega-storage"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "rusqlite",
  "serde",

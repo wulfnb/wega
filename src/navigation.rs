@@ -56,6 +56,22 @@ pub fn content_navigation_allowed(target: &url::Url, current: Option<&url::Url>)
     }
 }
 
+/// The address bar text for a committed URL. A user name can look like the site
+/// (`https://bank.example@evil.test/`), so it is left out, as in other browsers.
+pub fn display_address(address: &str) -> String {
+    match url::Url::parse(address) {
+        Ok(mut url)
+            if matches!(url.scheme(), "http" | "https")
+                && (!url.username().is_empty() || url.password().is_some()) =>
+        {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.into()
+        }
+        _ => address.into(),
+    }
+}
+
 /// Completion is evaluated against the engine snapshot after its event batch.
 /// An old completion or unrelated history callback cannot finish a new load.
 pub struct Completion {

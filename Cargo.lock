@@ -4813,7 +4813,7 @@ dependencies = [
 [[package]]
 name = "wega-cookies"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "cookie_store",
  "publicsuffix",
@@ -4824,7 +4824,7 @@ dependencies = [
 [[package]]
 name = "wega-diagnostics"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "ed25519-dalek",
  "serde",
@@ -4835,7 +4835,7 @@ dependencies = [
 [[package]]
 name = "wega-network"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -4862,7 +4862,7 @@ dependencies = [
 [[package]]
 name = "wega-platform"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -4874,7 +4874,7 @@ dependencies = [
 [[package]]
 name = "wega-protocol"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "serde",
  "serde_json",
@@ -4884,7 +4884,7 @@ dependencies = [
 [[package]]
 name = "wega-security"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "serde",
  "sha2",
@@ -4894,7 +4894,7 @@ dependencies = [
 [[package]]
 name = "wega-storage"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.1#98e2e4f91a95b1db2895a51163ad6464bad15880"
+source = "git+https://github.com/wulfnb/wega-foundation?tag=v0.1.2#b0bc064e4b46055d898971c4ec7e54df8de9291d"
 dependencies = [
  "rusqlite",
  "serde",
