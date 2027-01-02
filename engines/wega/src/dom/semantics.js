@@ -4207,36 +4207,47 @@
       this.selectNode(newParent);
     }
     getBoundingClientRect() {
-      if (this.collapsed) {
-        const node = this.startContainer.nodeType === 1 ? this.startContainer : this.startContainer.parentElement;
-        return node?.getBoundingClientRect?.() || new DOMRect();
+      const rects = this.getClientRects().filter((r) => r.width || r.height);
+      if (!rects.length) {
+        const node = this.startContainer;
+        return this.collapsed && node.nodeType === 1 ? node.getBoundingClientRect() : new DOMRect();
       }
-      const rects = this.getClientRects();
-      if (!rects.length) return new DOMRect();
-      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-      for (const r of rects) {
-        left = Math.min(left, r.left);
-        top = Math.min(top, r.top);
-        right = Math.max(right, r.right);
-        bottom = Math.max(bottom, r.bottom);
-      }
+      const left = Math.min(...rects.map((r) => r.left)), top = Math.min(...rects.map((r) => r.top));
+      const right = Math.max(...rects.map((r) => r.right)), bottom = Math.max(...rects.map((r) => r.bottom));
       return new DOMRect(left, top, right - left, bottom - top);
     }
     getClientRects() {
-      const rects = [];
-      const common = this.commonAncestorContainer;
-      const walk = (node) => {
-        if (this.intersectsNode(node)) {
-          if (node.nodeType === 1) {
-            const r = node.getBoundingClientRect?.();
-            if (r && (r.width > 0 || r.height > 0)) rects.push(r);
-          }
-          for (const child of node.childNodes) walk(child);
+      const rects = [], [start, from] = this._start, [end, to] = this._end;
+      const add = (node, inSelected) => {
+        if (node.nodeType === 3) {
+          rects.push(...textRects(node, node === start ? from : 0, node === end ? to : node.length));
+          return;
         }
+        const parent = node.parentNode;
+        const selected = inSelected || (parent && node.nodeType === 1 && (() => {
+          const index = nodeIndex(node);
+          return comparePoints([parent, index], this._start) >= 0 && comparePoints([parent, index + 1], this._end) <= 0;
+        })());
+        if (selected && !inSelected) rects.push(...node.getClientRects());
+        for (const child of node.childNodes) if (selected || this.intersectsNode(child)) add(child, selected);
       };
-      if (common) walk(common);
+      add(this.commonAncestorContainer, false);
       return rects;
     }
+  }
+  // Layout does not keep the place of each character: a part of a text is estimated from its
+  // share of the characters, which is exact for a whole text node.
+  function textRects(node, from, to) {
+    const lines = host("clientRects", node._id);
+    const width = lines.reduce((sum, r) => sum + r.width, 0), unit = width / (node.length || 1);
+    let passed = 0;
+    const rects = [];
+    for (const r of lines) {
+      const a = Math.max(from * unit - passed, 0), b = Math.min(to * unit - passed, r.width);
+      passed += r.width;
+      if (b > a || (from === to && b === a)) rects.push(new DOMRect(r.x + a, r.y, b - a, r.height));
+    }
+    return rects;
   }
   for (
     const [name, value] of Object.entries({

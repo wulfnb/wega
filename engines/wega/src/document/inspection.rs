@@ -337,6 +337,9 @@ impl DocumentView for DocumentRead<'_> {
     fn elements_named(&self, name: &str) -> Vec<NodeKey> {
         self.doc.elements_named(name)
     }
+    fn is_filled(&self, key: NodeKey) -> bool {
+        self.doc.is_filled(key)
+    }
     fn version(&self) -> Option<u64> {
         self.doc.version()
     }

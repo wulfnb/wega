@@ -172,6 +172,7 @@ impl WegaDocument {
             font.status = Status::Failed;
             return;
         };
+        font.status = Status::Loading;
         drop(fonts);
         // Rules often share a file: each weight of a variable font names the same one.
         let mut requests = self.font_requests.borrow_mut();

@@ -102,3 +102,28 @@ fn a_node_cannot_be_put_into_itself() {
         "##,
     );
 }
+
+#[test]
+fn a_range_has_the_rectangles_of_its_text() {
+    compare(
+        "<body style='margin:0;font:20px monospace'><div id=a style='width:600px'>abcd<b id=b>efgh</b></div><div id=e style='width:50px;height:30px'></div>",
+        r##"
+        ...(() => {
+            const text = $("#a").firstChild, bold = $("#b").getBoundingClientRect(), inside = $("#b").firstChild;
+            const box = (r) => [r.left, r.right].map(Math.round), width = Math.round(bold.left);
+            const all = range(text, 0, text, 4).getBoundingClientRect(), caret = range(text, 2, text, 2).getClientRects();
+            return [
+                ["seen", width > 20, true],
+                ["an inline element", $("#b").getClientRects().length, 1],
+                ["a whole text", [box(all), all.height > 0], [[0, width], true]],
+                ["half of it", box(range(text, 2, text, 4).getBoundingClientRect()), [Math.round(width / 2), width]],
+                ["text in an element", box(range(inside, 0, inside, 4).getBoundingClientRect()), box(bold)],
+                ["a caret", [caret.length, box(caret[0])], [1, [Math.round(width / 2), Math.round(width / 2)]]],
+                ["text and an element", box(range(text, 0, $("#a"), 2).getBoundingClientRect()), [0, Math.round(bold.right)]],
+                ["an empty element", box(range(document.body, 1, document.body, 2).getBoundingClientRect()), [0, 50]],
+                ["inside an empty element", box(range($("#e"), 0, $("#e"), 0).getBoundingClientRect()), [0, 50]],
+            ];
+        })(),
+        "##,
+    );
+}

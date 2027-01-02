@@ -202,3 +202,20 @@ fn a_tree_walker_skips_what_its_filter_rejects() {
         "##,
     );
 }
+
+#[test]
+fn a_placeholder_shows_while_nothing_is_typed() {
+    compare(
+        "<style>input:placeholder-shown{width:50px}input{width:90px;padding:0;border:0}</style><input id=i placeholder=Name><textarea id=t placeholder=x></textarea>",
+        r##"
+        const i = $("#i"), t = $("#t"), state = () => [i.matches(":placeholder-shown"), i.offsetWidth];
+        is("empty", state(), [true, 50]);
+        i.value = "Ann";
+        is("filled by script", [state(), i.hasAttribute("value")], [[false, 90], false]);
+        i.value = "";
+        is("emptied", state(), [true, 50]);
+        t.value = "x";
+        is("textarea", t.matches(":placeholder-shown"), false);
+        "##,
+    );
+}
