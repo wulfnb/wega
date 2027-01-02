@@ -5,6 +5,10 @@
   off              return to the pinned tags
   status           show what is in use
 
+A named module may ask for newer tags of the modules it uses than this repository pins, as it
+does between its release and ours. Those are downloaded to target/modules and used as well, so
+that only one version of each is built.
+
 "on" writes the untracked .cargo/modules.toml, which .cargo/config.toml includes, and
 both commands refresh the two lockfiles. Do not commit the lockfiles while it is on;
 scripts/check-module-versions.py rejects them.
@@ -13,7 +17,7 @@ import argparse
 import subprocess
 import sys
 
-from wega_modules import MODULES, OWNER, ROOT, WORKSPACES, packages
+from wega_modules import MODULES, OWNER, PIN, ROOT, WORKSPACES, packages, pinned_files, pins
 
 CONFIG = ROOT / '.cargo/modules.toml'
 
@@ -33,6 +37,21 @@ def configuration(directories):
     if forks:
         lines += ['\n[patch.crates-io]', *forks]
     return '\n'.join(lines) + '\n'
+
+
+def newer_dependencies(directories, pinned):
+    """{module: tag} that the checkouts ask for and that differ from what is pinned here."""
+    return {module: tag for directory in directories.values() for module, tag in pins(directory).items()
+            if module not in directories and pinned.get(module) != tag}
+
+
+def download(module, tag):
+    directory = ROOT / 'target/modules' / f'{module}-{tag}'
+    if not directory.exists():
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', tag,
+                        f'{OWNER}/{module}', str(directory)], check=True)
+    return directory
 
 
 def refresh():
@@ -62,9 +81,15 @@ def main(argv=None):
     missing = [module for module in wanted if not (ROOT.parent / module / '.git').exists()]
     if missing or not wanted:
         parser.error(f'not checked out in {ROOT.parent}: {", ".join(missing or MODULES)}')
-    CONFIG.write_text(configuration({module: ROOT.parent / module for module in wanted}), encoding='utf-8')
+    directories = {module: ROOT.parent / module for module in wanted}
+    pinned = {module: tag for path in pinned_files() for _, module, tag, _ in PIN.findall(path.read_text(encoding='utf-8'))}
+    newer = newer_dependencies(directories, pinned)
+    directories |= {module: download(module, tag) for module, tag in newer.items()}
+    CONFIG.write_text(configuration(directories), encoding='utf-8')
     refresh()
     print('Using local checkouts: ' + ', '.join(wanted))
+    if newer:
+        print('With the tags they ask for: ' + ', '.join(f'{module} {tag}' for module, tag in newer.items()))
     return 0
 
 
