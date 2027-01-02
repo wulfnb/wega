@@ -387,6 +387,7 @@ fn invalid_ranges_and_changed_validators_fall_back_to_verified_single_transfer()
 fn stored_job(phase: Phase) -> Arc<Job> {
     Arc::new(Job {
         url: "http://127.0.0.1/retained.bin".into(),
+        policy: Default::default(),
         progress: Mutex::new(Progress {
             phase,
             filename: "retained.bin".into(),
@@ -510,6 +511,7 @@ fn published_files_are_marked_and_leave_no_temporary_files() {
 fn a_poisoned_progress_lock_does_not_panic_readers() {
     let job = Arc::new(Job {
         url: "https://example.com/".into(),
+        policy: Default::default(),
         progress: Mutex::new(Progress {
             phase: Phase::Downloading,
             filename: "a".into(),
@@ -581,4 +583,81 @@ fn a_file_name_cannot_hide_what_the_file_is() {
     assert_eq!(safe_filename("com1 .txt"), "_com1 .txt");
     let cut = safe_filename(&format!("{}.. x", "a".repeat(178)));
     assert!(!cut.ends_with('.'), "{cut}");
+}
+
+/// Answers `/file` with a body when the cookie of the redirect came along, and every other
+/// path with a redirect to it.
+fn redirecting_server() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    thread::spawn(move || {
+        for stream in socket.incoming() {
+            let mut stream = stream.unwrap();
+            count.fetch_add(1, Ordering::Relaxed);
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                request.push(byte[0]);
+            }
+            let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            let (path, body) = (text.split(' ').nth(1).unwrap_or_default(), "saved");
+            let answer = if path != "/file" {
+                "HTTP/1.1 302 Found\r\nSet-Cookie: pass=1; Path=/\r\nLocation: /file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else if !text.contains("cookie: pass=1") {
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else {
+                let sent = if text.starts_with("head") { "" } else { body };
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sent}",
+                    body.len()
+                )
+            };
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    (address, requests)
+}
+
+#[test]
+fn a_redirect_is_followed_with_its_cookies() {
+    let (address, _) = redirecting_server();
+    let (mut manager, root) = manager();
+    manager
+        .start(&format!("http://{address}/start"), "", 1, String::new())
+        .unwrap();
+    let progress = finished(&manager.jobs()[0]);
+    assert_eq!(progress.phase, Phase::Complete, "{}", progress.message);
+    assert_eq!(fs::read(progress.path.unwrap()).unwrap(), b"saved");
+    drop(manager);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn every_address_of_a_download_follows_the_rules() {
+    let list = |ips: &[&str]| -> Vec<SocketAddr> {
+        ips.iter()
+            .map(|ip| SocketAddr::new(ip.parse().unwrap(), 80))
+            .collect()
+    };
+    assert!(check_addresses(false, &list(&["93.184.216.34", "2606:2800:220:1::1"])).is_ok());
+    for private in ["127.0.0.1", "192.168.1.1", "::1", "::ffff:10.0.0.1"] {
+        assert!(check_addresses(false, &list(&["93.184.216.34", private])).is_err());
+        assert!(check_addresses(true, &list(&[private])).is_ok());
+    }
+
+    // A host that the user blocked stays blocked when a redirect leads to it.
+    let (address, requests) = redirecting_server();
+    let (mut manager, root) = manager();
+    manager.policy.blocked_hosts = "127.0.0.1".into();
+    manager
+        .start(&format!("http://{address}/file"), "", 1, String::new())
+        .unwrap();
+    let progress = finished(&manager.jobs()[0]);
+    assert_eq!(progress.phase, Phase::Failed);
+    assert!(progress.message.contains("blocked"), "{}", progress.message);
+    assert_eq!(requests.load(Ordering::Relaxed), 0);
+    drop(manager);
+    let _ = fs::remove_dir_all(root);
 }

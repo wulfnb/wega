@@ -389,6 +389,9 @@ impl Browser {
         connections: usize,
         cookies: String,
     ) -> Result<(), String> {
+        self.downloads
+            .policy
+            .clone_from(&self.application.profile().policy);
         self.application
             .start_download(&mut self.downloads, url, filename, connections, cookies)
     }

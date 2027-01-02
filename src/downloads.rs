@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -13,6 +14,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use wega_protocol::address::is_private_host;
 
 const SEGMENT: u64 = 2 * 1024 * 1024;
 /// Prefix of in-progress files in the download folder (hidden on Unix).
@@ -51,6 +53,7 @@ pub struct Progress {
 }
 pub struct Job {
     pub url: String,
+    policy: crate::model::Policy,
     pub progress: Mutex<Progress>,
     command: AtomicU8,
     completed: AtomicU64,
@@ -127,6 +130,8 @@ pub struct Manager {
     work: PathBuf,
     next: u64,
     pub marker: Option<Marker>,
+    /// The browsing rules for new downloads and every address they are redirected to.
+    pub policy: crate::model::Policy,
 }
 impl Manager {
     pub fn new(profile: &Path) -> Self {
@@ -142,6 +147,7 @@ impl Manager {
             work: profile.join("download-work"),
             next: 0,
             marker: None,
+            policy: Default::default(),
         }
     }
     pub fn jobs(&self) -> Vec<Arc<Job>> {
@@ -219,6 +225,7 @@ impl Manager {
         }
         let job = Arc::new(Job {
             url: url.to_string(),
+            policy: self.policy.clone(),
             progress: Mutex::new(Progress {
                 phase: Phase::Connecting,
                 filename: if filename.is_empty() {
@@ -380,6 +387,10 @@ impl Meta {
     fn length(&self) -> Option<u64> {
         self.headers.get("content-length")?.parse().ok()
     }
+    fn redirect(&self) -> Option<&str> {
+        matches!(self.status, 301 | 302 | 303 | 307 | 308)
+            .then(|| self.headers.get("location").map(String::as_str))?
+    }
     fn validator(&self) -> Option<String> {
         self.headers
             .get("etag")
@@ -538,6 +549,10 @@ pub fn opens_as_program(path: &Path) -> bool {
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| RISKY.iter().any(|risky| ext.eq_ignore_ascii_case(risky)))
 }
+/// Transfers the download and follows its redirects. Every address is looked up once, checked,
+/// and curl may connect to nothing else: a web site must not send the browser into a private
+/// network. Only a download whose own URL names a private address may use one, and sites that
+/// the user allows by name.
 fn curl(
     job: &Job,
     work: &Path,
@@ -547,20 +562,95 @@ fn curl(
     slot: usize,
     abort: &AtomicBool,
 ) -> Result<Meta, String> {
-    let (body, header) = files;
+    let mut url = validate_url(&job.url)?;
+    let local =
+        url.host_str().is_some_and(is_private_host) || !job.policy.allowed_hosts.trim().is_empty();
+    let jar = files.0.with_extension("cookies");
+    let mut cookies = work.join("cookies");
+    for _ in 0..=10 {
+        if !job.policy.permits(&url) {
+            return Err("This download is blocked by your offline/host settings.".into());
+        }
+        // curl ignores the pinned address of a name that ends with a dot.
+        if let Some(host) = url.host_str().and_then(|host| host.strip_suffix('.')) {
+            let host = host.to_owned();
+            url.set_host(Some(&host)).map_err(|e| e.to_string())?;
+        }
+        let addresses = lookup(job, &url, abort)?;
+        check_addresses(local, &addresses)?;
+        let meta = request(
+            job,
+            (&url, &addresses),
+            (&cookies, &jar),
+            files,
+            head,
+            range,
+            slot,
+            abort,
+        )?;
+        let Some(next) = meta.redirect() else {
+            return Ok(meta);
+        };
+        url = validate_url(url.join(next).map_err(|e| e.to_string())?.as_str())?;
+        cookies.clone_from(&jar);
+    }
+    Err("Too many redirects.".into())
+}
+fn check_addresses(local: bool, addresses: &[SocketAddr]) -> Result<(), String> {
+    if !local
+        && addresses
+            .iter()
+            .any(|a| is_private_host(&a.ip().to_string()))
+    {
+        return Err("Blocked: the site sent this download to a private network address.".into());
+    }
+    Ok(())
+}
+fn interrupted(job: &Job, abort: &AtomicBool) -> bool {
+    job.command.load(Ordering::Relaxed) != RUN || abort.load(Ordering::Relaxed)
+}
+/// A lookup can hang for long, so it has its own thread and the download stays cancellable.
+fn lookup(job: &Job, url: &url::Url, abort: &AtomicBool) -> Result<Vec<SocketAddr>, String> {
+    let (host, url) = (url.host_str().unwrap_or_default().to_owned(), url.clone());
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::Builder::new()
+        .name("download-lookup".into())
+        .spawn(move || {
+            let _ = send.send(url.socket_addrs(|| None));
+        })
+        .map_err(|e| e.to_string())?;
+    loop {
+        match receive.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok(addresses)) if !addresses.is_empty() => return Ok(addresses),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !interrupted(job, abort) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err("Interrupted".into()),
+            _ => return Err(format!("Cannot find the address of {host}.")),
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn request(
+    job: &Job,
+    (url, addresses): (&url::Url, &[SocketAddr]),
+    (cookies, jar): (&Path, &Path),
+    (body, header): (&Path, &Path),
+    head: bool,
+    range: Option<(u64, u64, &str)>,
+    slot: usize,
+    abort: &AtomicBool,
+) -> Result<Meta, String> {
     let error = body.with_extension("error");
+    // Nothing of an earlier answer may be taken for this one.
+    let _ = fs::remove_file(body);
+    File::create(header).map_err(|e| e.to_string())?;
     let mut command = Command::new(curl_program().ok_or(
         "curl was not found in the system directories; it is required for secure streaming downloads.",
     )?);
     command
         .args([
             "--disable",
-            "--location",
-            "--max-redirs",
-            "10",
+            "--globoff",
             "--proto",
-            "=http,https",
-            "--proto-redir",
             "=http,https",
             "--connect-timeout",
             "15",
@@ -571,15 +661,29 @@ fn curl(
             "Accept-Encoding: identity",
             "--cookie",
         ])
-        .arg(work.join("cookies"))
+        .arg(cookies)
+        .arg("--cookie-jar")
+        .arg(jar)
         .arg("--dump-header")
         .arg(header)
         .arg("--output")
         .arg(body)
         .arg("--url")
-        .arg(&job.url)
+        .arg(url.as_str())
         .stdout(Stdio::null())
         .stderr(File::create(&error).map_err(|e| e.to_string())?);
+    if let Some(url::Host::Domain(host)) = url.host() {
+        let list: Vec<_> = addresses
+            .iter()
+            .map(|address| match address {
+                SocketAddr::V4(a) => a.ip().to_string(),
+                SocketAddr::V6(a) => format!("[{}]", a.ip()),
+            })
+            .collect();
+        command
+            .arg("--resolve")
+            .arg(format!("{host}:{}:{}", addresses[0].port(), list.join(",")));
+    }
     if head {
         command.arg("--head").args(["--max-time", "30"]);
     }
@@ -596,7 +700,7 @@ fn curl(
         .spawn()
         .map_err(|e| format!("Cannot start curl: {e}"))?;
     loop {
-        if job.command.load(Ordering::Relaxed) != RUN || abort.load(Ordering::Relaxed) {
+        if interrupted(job, abort) {
             let _ = child.kill();
             let _ = child.wait();
             return Err("Interrupted".into());
@@ -610,6 +714,10 @@ fn curl(
         match child.try_wait() {
             Ok(Some(status)) => {
                 let meta = headers(header)?;
+                // The text of a redirect may be larger than the range that was asked for.
+                if meta.redirect().is_some() {
+                    return Ok(meta);
+                }
                 if !status.success() {
                     let mut message = String::new();
                     if let Ok(file) = File::open(&error) {
