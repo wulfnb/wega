@@ -404,6 +404,8 @@ pub struct View {
     pub rendering_backend: crate::native_engine::RenderingBackend,
     pub native_document: Option<Rc<RefCell<crate::native_engine::NativeDocument>>>,
     native_hover: Option<NodeKey>,
+    /// The open list of a `<select>`.
+    popup: Option<crate::select_popup::SelectPopup>,
     native_down: Option<NodeKey>,
     last_down: Option<(Instant, f32, f32)>,
     click_count: u32,
@@ -523,6 +525,7 @@ impl View {
             rendering_backend: crate::native_engine::RenderingBackend::from_env(),
             native_document,
             native_hover: None,
+            popup: None,
             native_down: None,
             last_down: None,
             click_count: 0,
@@ -839,6 +842,7 @@ impl View {
         self.host.script_count = 0;
         self.host.encoding = encoding;
         self.native_hover = None;
+        self.popup = None;
         self.native_down = None;
         self.last_down = None;
         self.click_count = 0;
@@ -1438,6 +1442,10 @@ impl View {
             let doc = self.document.borrow();
             return serde_json::to_string(&crate::native_engine::accessibility::build(
                 &native,
+                &|key| {
+                    doc.text_input(key)
+                        .map(|input| input.editor.text().to_string())
+                },
                 &*doc,
                 doc.focused(),
             ))
@@ -2042,6 +2050,135 @@ impl View {
             self.control_click(target);
         }
     }
+    /// Arrow keys, Home, End and letters choose an option of a focused drop-down list.
+    fn select_key(&mut self, target: NodeKey, key: &str) -> bool {
+        let option = {
+            let doc = self.document.borrow();
+            let list = doc.node(target).filter(|n| {
+                n.element_name().is_some_and(|name| name.local == "select")
+                    && n.attr("multiple").or(n.attr("disabled")).is_none()
+            });
+            if list.is_none() {
+                return false;
+            }
+            doc.option_after_key(target, key)
+        };
+        option.is_some_and(|option| self.choose_option(target, option))
+    }
+    /// Shows the options of a list. False if `target` is no list that can be opened.
+    fn open_select(&mut self, target: NodeKey) -> bool {
+        let Some(native) = self.native_document.clone() else {
+            return false;
+        };
+        let doc = self.document.borrow();
+        let usable = doc.node(target).is_some_and(|n| {
+            n.element_name().is_some_and(|name| name.local == "select")
+                && n.attr("disabled").is_none()
+        });
+        let size = native.borrow().find_box(target).map(|b| b.style.font_size);
+        if let Some(size) = size.filter(|_| usable) {
+            let fonts = self.network.fonts.clone();
+            self.popup = crate::select_popup::SelectPopup::open(&doc, target, size, fonts);
+        }
+        drop(doc);
+        self.place_popup();
+        self.frame.invalidate();
+        self.popup.is_some()
+    }
+    /// Keeps the open list at its select, or closes it when that is gone or has changed.
+    fn place_popup(&mut self) {
+        let Some(popup) = &mut self.popup else {
+            return;
+        };
+        let native = self.native_document.as_ref();
+        let rect = native.and_then(|native| native.borrow().bounding_rect(popup.select).ok());
+        match rect {
+            Some(rect) if popup.is_current(&self.document.borrow()) => {
+                popup.place(rect, &self.viewport);
+            }
+            _ => self.popup = None,
+        }
+    }
+    /// The pointer belongs to the open list; pressing outside of it only closes it.
+    fn popup_pointer(&mut self, pointer: &Pointer) -> bool {
+        use crate::select_popup::Answer;
+        let (x, y) = (f64::from(pointer.x), f64::from(pointer.y));
+        let Some(inside) = self.popup.as_ref().map(|popup| popup.contains(x, y)) else {
+            return false;
+        };
+        match pointer.kind {
+            PointerKind::Down if !inside => self.popup = None,
+            PointerKind::Move if inside => self.popup_answer(|popup, page| {
+                popup.hover(page, x, y);
+                Answer::Stay
+            }),
+            PointerKind::Wheel if inside => self.popup_answer(|popup, _| {
+                popup.wheel(pointer.delta_y);
+                Answer::Stay
+            }),
+            PointerKind::Up if inside && pointer.button == 0 => {
+                self.popup_answer(|popup, page| popup.release(page, x, y));
+            }
+            // The release of the press that opened the list still belongs to the page.
+            PointerKind::Up if self.native_down.is_some() => return false,
+            _ => {}
+        }
+        self.frame.invalidate();
+        true
+    }
+    fn popup_answer(
+        &mut self,
+        ask: impl FnOnce(
+            &mut crate::select_popup::SelectPopup,
+            &WegaDocument,
+        ) -> crate::select_popup::Answer,
+    ) {
+        use crate::select_popup::Answer;
+        let Some(mut popup) = self.popup.take() else {
+            return;
+        };
+        let answer = ask(&mut popup, &self.document.borrow());
+        let select = popup.select;
+        match answer {
+            Answer::Stay => self.popup = Some(popup),
+            Answer::Close => {}
+            Answer::Choose(option) => {
+                let doc = self.document.borrow();
+                let many = doc
+                    .node(select)
+                    .is_some_and(|n| n.attr("multiple").is_some());
+                let chosen = doc.option_selected(option);
+                drop(doc);
+                self.native_down = None;
+                if many || !chosen {
+                    self.choose_option(select, option);
+                }
+            }
+        }
+        self.frame.invalidate();
+    }
+    /// The user chose `option`: pages hear of it through `input` and `change`.
+    pub fn choose_option(&mut self, select: NodeKey, option: NodeKey) -> bool {
+        {
+            let mut doc = self.document.borrow_mut();
+            if doc.select_of(option) != Some(select) || doc.option_disabled(option) {
+                return false;
+            }
+            // In a list with several choices each click changes one of them.
+            let many = doc
+                .node(select)
+                .is_some_and(|n| n.attr("multiple").is_some());
+            let chosen = !many || !doc.option_selected(option);
+            doc.set_checked(option, chosen);
+        }
+        let source = script_all(&[
+            NativeEvent::new("input", select),
+            NativeEvent::new("change", select),
+        ]);
+        self.run(&source, "wega:native-select");
+        self.frame.invalidate();
+        true
+    }
     fn control_click(&mut self, target: NodeKey) {
         let (kind, checked) = {
             let doc = self.document.borrow();
@@ -2240,6 +2377,13 @@ impl View {
         if pressed {
             self.activate();
         }
+        if self.popup.is_some() {
+            if pressed {
+                let key = event.key.to_string();
+                self.popup_answer(|popup, page| popup.key(page, &key));
+            }
+            return;
+        }
         let options = serde_json::json!({"key":event.key.to_string(),"code":event.code.to_string(),"repeat":event.is_auto_repeating,"isComposing":event.is_composing,"shiftKey":event.modifiers.contains(Modifiers::SHIFT),"ctrlKey":event.modifiers.contains(Modifiers::CONTROL),"altKey":event.modifiers.contains(Modifiers::ALT),"metaKey":event.modifiers.contains(Modifiers::META)});
         // Script sees key events on the focused element, else on <body>; Blitz's own editing
         // and navigation defaults keep using the fallback target (the root element).
@@ -2329,6 +2473,12 @@ impl View {
             }
             if key == "Enter" && self.implicit_submission(target) {
                 self.frame.invalidate();
+                return;
+            }
+            if !is_ctrl_or_meta && self.select_key(target, &key) {
+                return;
+            }
+            if (key == " " || key == "Space") && self.open_select(target) {
                 return;
             }
             if key == " " || key == "Space" {
@@ -2668,12 +2818,31 @@ impl View {
                 child_scenes.push((key, scene));
             }
         }
-        let scene = self
+        let mut scene = self
             .native_document
             .as_ref()
             .ok_or("Native layout is unavailable")?
             .borrow_mut()
             .record_scene_with_children(&viewport, child_scenes);
+        self.place_popup();
+        if let Some(popup) = &mut self.popup {
+            use anyrender::PaintScene;
+            let rect = popup.rect();
+            let at =
+                kurbo::Affine::translate(((rect.x * device).round(), (rect.y * device).round()));
+            let (w, h) = (
+                (rect.width * device).round(),
+                (rect.height * device).round(),
+            );
+            let frame = kurbo::Rect::new(0.0, 0.0, w, h);
+            let list = popup.record();
+            scene.push_clip_layer(peniko::Fill::NonZero, at, &frame);
+            scene.append_scene(list, at);
+            scene.pop_layer();
+            let border = kurbo::Stroke::new(device.max(1.0));
+            let line = peniko::Color::from_rgba8(0x77, 0x77, 0x77, 255);
+            scene.stroke(&border, at, line, None, &frame);
+        }
 
         self.frame.recorded(another_frame || frames_animating);
         if self.accessibility_enabled {
@@ -2826,7 +2995,7 @@ impl Drop for View {
         }
     }
 }
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -3184,6 +3353,9 @@ impl View {
                 y: pointer.y as f64,
             })
         };
+        if self.popup_pointer(&pointer) {
+            return;
+        }
         let previous = self.native_hover;
         self.native_hover = hovered;
         self.document.borrow_mut().set_hover(hovered);
@@ -3255,6 +3427,9 @@ impl View {
                                     .move_to_point(rel_x, rel_y);
                             });
                         }
+                    }
+                    if pointer.button == 0 {
+                        self.open_select(target);
                     }
                 }
             }

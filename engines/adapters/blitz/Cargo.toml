@@ -8,12 +8,12 @@ publish = false
 description = "Wega's Blitz adapter: the Blitz document behind the wega-dom contract"
 
 [dependencies]
-wega-css-parser = { git = "https://github.com/wulfnb/wega-css", tag = "v0.1.1" }
-wega-image = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.1" }
-wega-layout = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.1.1" }
-wega-dom = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.0" }
+wega-css-parser = { git = "https://github.com/wulfnb/wega-css", tag = "v0.2.1" }
+wega-image = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
+wega-layout = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
+wega-dom = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.2" }
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false }
-wega-html = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.0" }
+wega-html = { git = "https://github.com/wulfnb/wega-dom", tag = "v0.1.2" }
 blitz-paint = { version = "=0.3.0-beta.4", features = ["scrollbars"] }
 anyrender = "=0.14.0"
 kurbo = "0.13"

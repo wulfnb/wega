@@ -87,6 +87,14 @@ fn clip_path_and_compound_transform_share_pixels_and_hit_testing() {
         .unwrap(),
         "[\"top\",\"under\"]"
     );
+    assert_eq!(
+        view.evaluate_json(
+            "[[50,40],[150,140],[-1,0]].map(([x,y])=>document.elementsFromPoint(x,y).map(e=>e.id||e.localName))"
+        )
+        .unwrap(),
+        // The body has no height: its children are positioned.
+        "[[\"top\",\"under\",\"html\"],[\"under\",\"html\"],[]]"
+    );
     assert_eq!(view.evaluate_json("(()=>{let r=document.getElementById('top').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()").unwrap(),"[40,30,120,120]");
 }
 #[test]

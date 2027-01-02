@@ -334,6 +334,15 @@ impl DocumentView for DocumentRead<'_> {
     fn element_by_id(&self, id: &str) -> Option<NodeKey> {
         self.doc.element_by_id(id)
     }
+    fn elements_named(&self, name: &str) -> Vec<NodeKey> {
+        self.doc.elements_named(name)
+    }
+    fn is_filled(&self, key: NodeKey) -> bool {
+        self.doc.is_filled(key)
+    }
+    fn version(&self) -> Option<u64> {
+        self.doc.version()
+    }
 }
 impl MutationClock for DocumentRead<'_> {
     fn mutation_epoch(&self) -> MutationEpoch {

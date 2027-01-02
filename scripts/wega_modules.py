@@ -66,11 +66,26 @@ def package_directory(name, root=ROOT):
 
 
 def packages(module_directory):
-    """Package name -> directory for every crate and fork in a module checkout."""
+    """Package name -> directory for every crate and fork in a module checkout.
+
+    `fuzz` is a workspace of its own that nothing depends on."""
     found = {}
     listed = subprocess.check_output(['git', '-C', str(module_directory), 'ls-files', '*Cargo.toml'], text=True)
     for line in listed.splitlines():
+        if line.startswith('fuzz/'):
+            continue
         package = tomllib.loads((module_directory / line).read_text(encoding='utf-8')).get('package')
         if package:
             found[package['name']] = (module_directory / line).parent
+    return found
+
+
+def pins(module_directory):
+    """Module -> tag that a module checkout asks for in its own manifests."""
+    found = {}
+    listed = subprocess.check_output(['git', '-C', str(module_directory), 'ls-files', '*Cargo.toml'], text=True)
+    for line in listed.splitlines():
+        if not line.startswith('fuzz/'):
+            for _, module, tag, _ in PIN.findall((module_directory / line).read_text(encoding='utf-8')):
+                found[module] = tag
     return found

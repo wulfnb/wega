@@ -31,7 +31,8 @@ While it is on, the lockfiles describe your computer. Turn it off before committ
 
 Each module's CI calls `.github/workflows/module-check.yml` of this repository. It builds Wega's
 `main` against the module's commit and runs the engine suite, on Linux only, with the other
-modules at the tags pinned here. For a change across several modules, test locally with
+modules at the tags pinned here. Where the module itself asks for a newer tag of another one, that
+tag is used for the whole build. For a change across several modules, test locally with
 `local-modules.py on` and all their names.
 
 When a module and this repository must change together, push a branch here and run the module's

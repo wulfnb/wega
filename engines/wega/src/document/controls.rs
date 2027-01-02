@@ -239,13 +239,6 @@ impl WegaDocument {
         if let Some(input) = self.text_input_mut(key) {
             input.editor.set_text(value);
         }
-        self.mutate()
-            .set_attribute(
-                key,
-                QualName::new(None, html5ever::ns!(), "value".into()),
-                value,
-            )
-            .map_err(|e| e.to_string())?;
         self.record_external_mutation();
         Ok(())
     }
@@ -384,13 +377,10 @@ impl WegaDocument {
         for key in controls {
             let Some(node) = self.node(key) else { continue };
             let default_checked = node.attr("checked").is_some();
-            let value = node.attr("value").map(str::to_owned).unwrap_or_else(|| {
-                if node.element_name().is_some_and(|n| n.local == "textarea") {
-                    wega_dom::content::text_content(self, key).unwrap_or_default()
-                } else {
-                    String::new()
-                }
-            });
+            let value = self.default_value(key);
+            if self.is(key, "select") {
+                self.reset_select(key);
+            }
             if let Some(input) = self.controls.get_mut(&key) {
                 input.editor.set_text(&value);
                 input.dirty_value = false;

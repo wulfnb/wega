@@ -149,7 +149,8 @@ button[type="submit"] {
     );
 
     // 4. Test selection and replacement
-    view.evaluate("document.getElementById('email').setSelectionRange(0, 4)")
+    // Only text has a selection that script can see (HTML §4.10.20), so make it a text field.
+    view.evaluate("document.getElementById('email').type = 'text'; document.getElementById('email').setSelectionRange(0, 4)")
         .unwrap();
     assert_eq!(
         view.evaluate_json("[document.getElementById('email').selectionStart, document.getElementById('email').selectionEnd]").unwrap(),

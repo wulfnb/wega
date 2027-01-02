@@ -3,10 +3,12 @@
 mod controls;
 pub(crate) use controls::EditEvent;
 mod cssom;
+mod fonts;
 mod forms;
 mod inline;
 pub(crate) mod inspection;
 mod resources;
+mod select;
 mod selectors;
 pub use cssom::{CssRuleInfo, CssomError};
 use html5ever::QualName;
@@ -61,6 +63,7 @@ pub struct WegaDocument {
     interaction_generation: u64,
     controls: HashMap<NodeKey, TextInput>,
     checked: HashMap<NodeKey, bool>,
+    selects: select::Selects,
     files: HashMap<NodeKey, Vec<std::path::PathBuf>>,
     /// The document's author stylesheets by owner element.
     sheets: std::collections::BTreeMap<NodeKey, cssom::Sheet>,
@@ -69,8 +72,10 @@ pub struct WegaDocument {
     /// `@import`ed sheets by requested URL: `None` while fetching, then the final URL and
     /// text (`import_pieces`).
     imports: std::cell::RefCell<HashMap<Url, Option<(Url, String)>>>,
-    /// Font URLs already requested by `@font-face` rules.
-    font_requests: std::cell::RefCell<std::collections::HashSet<Url>>,
+    /// The web fonts of `@font-face` rules and of script, in the order they were asked for.
+    web_fonts: std::cell::RefCell<Vec<fonts::WebFont>>,
+    /// Font files on their way, with the `web_fonts` that wait for each.
+    font_requests: std::cell::RefCell<HashMap<Url, Vec<usize>>>,
     stylesheet_generation: u64,
     resource_generation: u64,
     external_epoch: u64,
@@ -105,11 +110,13 @@ impl WegaDocument {
             interaction_generation: 0,
             controls: HashMap::new(),
             checked: HashMap::new(),
+            selects: Default::default(),
             files: HashMap::new(),
             sheets: Default::default(),
             inline_sources: HashMap::new(),
             stylesheet_requests: HashMap::new(),
             imports: Default::default(),
+            web_fonts: Default::default(),
             font_requests: Default::default(),
             stylesheet_generation: 0,
             resource_generation: 0,
@@ -173,20 +180,14 @@ impl WegaDocument {
     pub fn checked(&self, key: NodeKey) -> bool {
         self.node(key).is_some() && self.checked.get(&key).copied().unwrap_or(false)
     }
-    /// An `<option>`'s selectedness: the dirty value set through `option.selected`, or the
-    /// `selected` content attribute (default selectedness) until script changes it.
-    pub fn option_selected(&self, key: NodeKey) -> bool {
-        self.node(key).is_some_and(|n| {
-            self.checked
-                .get(&key)
-                .copied()
-                .unwrap_or_else(|| n.attr("selected").is_some())
-        })
-    }
     pub fn set_checked(&mut self, key: NodeKey, value: bool) {
-        if self.node(key).and_then(NodeView::element_name).is_some() {
-            self.checked.insert(key, value);
-            self.record_external_mutation();
+        match self.node(key).and_then(NodeView::element_name) {
+            Some(name) if name.local == "option" => self.select_option(key, value),
+            Some(_) => {
+                self.checked.insert(key, value);
+                self.record_external_mutation();
+            }
+            None => {}
         }
     }
     pub fn set_hover(&mut self, key: Option<NodeKey>) -> HoverChange {
@@ -219,13 +220,7 @@ impl WegaDocument {
                 )
         {
             let multiline = tag == "textarea";
-            let value = node.attr("value").map(str::to_owned).unwrap_or_else(|| {
-                if multiline {
-                    wega_dom::content::text_content(self, key).unwrap_or_default()
-                } else {
-                    String::new()
-                }
-            });
+            let value = self.default_value(key);
             self.checked.remove(&key);
             let input = self
                 .controls
@@ -288,6 +283,8 @@ impl WegaDocument {
             .retain(|key, _| self.tree.node(*key).is_some());
         self.checked.retain(|key, _| self.tree.node(*key).is_some());
         self.files.retain(|key, _| self.tree.node(*key).is_some());
+        self.selects.retain(|key| self.tree.node(key).is_some());
+        self.forget_empty_selects();
         self.sheets.retain(|key, _| self.tree.node(*key).is_some());
         self.inline_sources
             .retain(|key, _| self.tree.node(*key).is_some());
@@ -318,11 +315,23 @@ impl DocumentView for WegaDocument {
     fn element_by_id(&self, id: &str) -> Option<NodeKey> {
         self.tree.element_by_id(id)
     }
+    fn elements_named(&self, name: &str) -> Vec<NodeKey> {
+        self.tree.elements_named(name)
+    }
+    fn version(&self) -> Option<u64> {
+        self.tree.version()
+    }
     fn ownership_parent(&self, key: NodeKey) -> Option<NodeKey> {
         self.tree.ownership_parent(key)
     }
     fn owned_fragment(&self, key: NodeKey) -> Option<NodeKey> {
         self.tree.owned_fragment(key)
+    }
+    fn is_filled(&self, key: NodeKey) -> bool {
+        match self.text_input(key) {
+            Some(input) => !input.editor.raw_text().is_empty(),
+            None => self.tree.is_filled(key),
+        }
     }
     fn element_state(&self, key: NodeKey) -> wega_dom::input::ElementState {
         let ancestor_of = |mut at: Option<NodeKey>| {

@@ -30,5 +30,21 @@ class ParsingTests(unittest.TestCase):
         self.assertAlmostEqual(rows['a'][0], 10.0)
 
 
+class MeasureTests(unittest.TestCase):
+    def test_two_checkouts_are_measured_alternately_and_kept_apart(self):
+        calls = []
+
+        def run(target, function, directory):
+            calls.append(directory)
+            return {function: (len(calls), 'us')}
+
+        new, old = bench.measure(2, ['new', 'old'], run)
+        count = len(bench.BENCHES)
+        self.assertEqual(calls, ['new', 'old'] * count + ['old', 'new'] * count)
+        first = bench.BENCHES[0][1]
+        self.assertEqual([r[first][0] for r in new], [1, 2 * count + 2])
+        self.assertEqual([r[first][0] for r in old], [2, 2 * count + 1])
+
+
 if __name__ == '__main__':
     unittest.main()

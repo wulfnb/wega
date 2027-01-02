@@ -25,12 +25,15 @@ fn doc(html: &str) -> BlitzDocument {
     BlitzDocument::from_html(html, DocumentSetup::default())
 }
 fn describe(doc: &BlitzDocument, key: NodeKey) -> Result<DomPage, InspectorError> {
-    inspect(
-        doc,
-        stamp(),
-        InspectorCommand::DescribeDomNode,
-        &InspectorArgs::DomNode { node: id(key) },
-    )
+    let read = || {
+        let args = InspectorArgs::DomNode { node: id(key) };
+        inspect(doc, stamp(), InspectorCommand::DescribeDomNode, &args)
+    };
+    // As in `children`: the host may take the processor away for longer than the 10 ms deadline.
+    (0..4)
+        .map(|_| read())
+        .find(|result| !matches!(result, Err(e) if e.code == InspectorErrorCode::Timeout))
+        .unwrap_or_else(read)
 }
 fn children(doc: &BlitzDocument, key: NodeKey, offset: u32, limit: u32) -> DomPage {
     // A cooperative work deadline can expire if the host deschedules this test

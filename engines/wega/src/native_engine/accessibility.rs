@@ -132,6 +132,8 @@ fn role(tag: &str, kind: &str, aria: Option<&str>) -> Role {
 
 pub fn build<D: wega_layout::resources::NativeResources>(
     native: &NativeDocument<D>,
+    // What a text field contains now; its attribute is only the value it started with.
+    typed_value: &dyn Fn(NodeKey) -> Option<String>,
     doc: &D,
     focused: Option<NodeKey>,
 ) -> TreeUpdate {
@@ -384,13 +386,8 @@ pub fn build<D: wega_layout::resources::NativeResources>(
                         })
                         .unwrap_or_default()
                 } else {
-                    n.attr("value").map(str::to_owned).unwrap_or_else(|| {
-                        if tag == "textarea" {
-                            text(doc, key)
-                        } else {
-                            String::new()
-                        }
-                    })
+                    let typed = typed_value(key);
+                    typed.unwrap_or_else(|| n.attr("value").unwrap_or_default().to_owned())
                 };
                 node.set_value(if kind == "password" {
                     "•".repeat(value.chars().count().min(4096))

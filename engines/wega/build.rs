@@ -79,6 +79,9 @@ fn main() {
         ("xhr", "xhr.js"),
         ("forms", "forms.js"),
         ("cssom", "cssom.js"),
+        ("fonts", "fonts.js"),
+        ("html", "html.js"),
+        ("page", "page.js"),
         ("platform", "platform.js"),
         ("worker", "worker.js"),
     ] {

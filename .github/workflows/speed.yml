@@ -1,0 +1,54 @@
+name: Speed comparison
+# By hand, before a release. Builds an older version and the chosen branch in one job and
+# measures them alternately, because times from different GitHub machines cannot be compared.
+# It reports and never fails because of a slower result.
+on:
+  workflow_dispatch:
+    inputs:
+      old:
+        description: Commit, branch or tag of the version to compare with
+        type: string
+        required: true
+      repeats:
+        description: Measurements of each version
+        type: number
+        default: 5
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Speed comparison (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      OLD: ${{ inputs.old }}
+      REPEATS: ${{ inputs.repeats }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: new
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.old }}
+          path: old
+          persist-credentials: false
+      - name: Native libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype6-dev fonts-dejavu-core fonts-liberation
+      - name: Download dependencies
+        run: |
+          (cd new && rustup show active-toolchain && cargo fetch --locked --manifest-path engines/Cargo.toml)
+          (cd old && rustup show active-toolchain && cargo fetch --locked --manifest-path engines/Cargo.toml)
+      - name: Measure both versions alternately
+        shell: bash
+        run: python3 new/scripts/engine-bench.py --repeats "$REPEATS" --against old --output speed.json | tee speed.txt
+      - name: Summary
+        run: |
+          {
+            echo "Change from \`$OLD\` to \`$GITHUB_SHA\`. A star marks a change larger than the spread of the runs."
+            echo '```'; cat speed.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speed
+          path: speed.json
