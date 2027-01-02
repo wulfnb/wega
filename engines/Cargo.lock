@@ -142,11 +142,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyrender"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ead7ef659da41a3b57213b8600e3761ab8f92a009111e1178702ce8671d812fe"
+dependencies = [
+ "image_filters_types",
+ "kurbo",
+ "peniko",
+ "raw-window-handle",
+ "smallvec",
+]
+
+[[package]]
 name = "anyrender_skia"
 version = "0.12.0"
 source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "ash",
  "ash-window",
  "debug_timer",
@@ -172,7 +185,7 @@ version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39327debd1bdca190d086c107825a5dc4c665be31e99e5c0854345a050d08cad"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "image",
  "kurbo",
  "peniko",
@@ -571,7 +584,7 @@ dependencies = [
 name = "blitz-paint"
 version = "0.3.0-beta.4"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "anyrender_svg",
  "blitz-dom",
  "blitz-traits",
@@ -3254,6 +3267,17 @@ checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
 dependencies = [
  "byteorder-lite",
  "quick-error",
+]
+
+[[package]]
+name = "image_filters_types"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9184827780888f6c0f664837d309ac0d2f0adb05f313ab9fed8a00c0bb042f21"
+dependencies = [
+ "kurbo",
+ "peniko",
+ "smallvec",
 ]
 
 [[package]]
@@ -6827,7 +6851,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 name = "wega-adapter-blitz"
 version = "0.1.0"
 dependencies = [
- "anyrender",
+ "anyrender 0.16.0",
  "blitz-dom",
  "blitz-html",
  "blitz-paint",
@@ -6850,7 +6874,7 @@ dependencies = [
 name = "wega-adapter-skia"
 version = "0.1.0"
 dependencies = [
- "anyrender",
+ "anyrender 0.16.0",
  "anyrender_skia",
  "kurbo",
  "skia-safe",
@@ -7055,7 +7079,7 @@ name = "wega-display-list"
 version = "0.1.0"
 source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "anyrender_svg",
  "kurbo",
  "peniko",
@@ -7079,7 +7103,7 @@ name = "wega-engine"
 version = "0.1.0"
 dependencies = [
  "accesskit",
- "anyrender",
+ "anyrender 0.16.0",
  "anyrender_skia",
  "base64 0.23.1",
  "cssparser 0.38.0",
@@ -7147,7 +7171,7 @@ name = "wega-image"
 version = "0.1.0"
 source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "anyrender_svg",
  "flate2",
  "image",
@@ -7188,7 +7212,7 @@ name = "wega-layout-core"
 version = "0.1.0"
 source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "kurbo",
  "parley",
  "peniko",
@@ -7252,7 +7276,7 @@ name = "wega-layout-text"
 version = "0.1.0"
 source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.2#fbef5acfdd86eafc1a4df929955a6163484b603f"
 dependencies = [
- "anyrender",
+ "anyrender 0.14.0",
  "kurbo",
  "parley",
  "wega-css-values",
