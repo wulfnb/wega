@@ -89,6 +89,8 @@ pub(crate) struct Dom {
     // The DOM thread cannot receive parser/input mutations during script. Start
     // a fresh epoch at each host step, then invalidate synchronously on writes.
     revision: Cell<u64>,
+    /// Like `revision`, but attribute and style changes leave it alone.
+    structure: Cell<u64>,
     layout_dirty: Cell<bool>,
 }
 pub fn origin_for_url(url: &url::Url) -> wega_protocol::authority::Origin {
@@ -160,6 +162,7 @@ impl Dom {
             permissions: context.permissions,
             console: context.console,
             revision: Cell::new(0),
+            structure: Cell::new(0),
             layout_dirty: Cell::new(true),
         }
     }
@@ -284,6 +287,11 @@ impl Dom {
         Ok(())
     }
     fn invalidate(&self) {
+        self.structure.set(self.structure.get().wrapping_add(1));
+        self.invalidate_attributes();
+    }
+    /// For changes that cannot add, remove or move a node.
+    fn invalidate_attributes(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
         self.layout_dirty.set(true);
     }
@@ -1144,6 +1152,9 @@ impl Dom {
         if text(0) == "revision" {
             return Ok(json!(self.revision.get()));
         }
+        if text(0) == "structure" {
+            return Ok(json!(self.structure.get()));
+        }
         if matches!(
             text(0),
             "templateContent"
@@ -1159,21 +1170,15 @@ impl Dom {
                 | "createComment"
                 | "createFragment"
                 | "createDocument"
-                | "setAttrNS"
                 | "sheetInsert"
                 | "sheetDelete"
                 | "sheetDisabledSet"
-                | "styleSet"
-                | "styleSetImportant"
                 | "focus"
                 | "blur"
                 | "setChecked"
                 | "setInputValue"
                 | "setSelectionRange"
                 | "setText"
-                | "setAttr"
-                | "removeAttr"
-                | "removeAttrNS"
                 | "create"
                 | "createText"
                 | "append"
@@ -1185,6 +1190,17 @@ impl Dom {
                 | "resetForm"
         ) {
             self.invalidate();
+        }
+        if matches!(
+            text(0),
+            "setAttr"
+                | "setAttrNS"
+                | "removeAttr"
+                | "removeAttrNS"
+                | "styleSet"
+                | "styleSetImportant"
+        ) {
+            self.invalidate_attributes();
         }
         if matches!(text(0), "error" | "rejection") {
             self.console.borrow_mut().exception(
@@ -1596,7 +1612,7 @@ impl Dom {
             "styleSet"|"styleSetImportant"=>{
                 let target=node_id()?;let old=Self::attribute(&*doc,target,"style");
                 let changed=doc.set_inline_property(target,text(2),text(3),text(0)=="styleSetImportant").map_err(Self::mutation_error)?;
-                if changed{let new=Self::attribute(&*doc,target,"style");self.components.borrow_mut().attribute(target.as_u64(),"style",old.as_deref(),new.as_deref(),None);self.invalidate();}
+                if changed{let new=Self::attribute(&*doc,target,"style");self.components.borrow_mut().attribute(target.as_u64(),"style",old.as_deref(),new.as_deref(),None);self.invalidate_attributes();}
                 json!(changed)
             },
             "inputValue"=>json!(doc.input_value(node_id()?).ok_or("Input needs an element")?),
@@ -1604,17 +1620,30 @@ impl Dom {
             "selectionRange"=>{let range=doc.selection_range(node_id()?);json!([range.0,range.1])},
             "setSelectionRange"=>{let target=node_id()?;doc.set_selection_range(target,text(2).parse().unwrap_or(0),text(3).parse().unwrap_or(0));self.invalidate();Value::Null},
             "checked"=>json!(doc.checked(node_id()?)),
+            "optionIndex"=>{let option=node_id()?;json!(doc.select_of(option).and_then(|select|doc.options_of(select).iter().position(|key|*key==option)).unwrap_or(0))},
             "optionSelected"=>json!(doc.option_selected(node_id()?)),
-            "setChecked"=>{let target=node_id()?;doc.set_checked(target,text(2)=="true");Value::Null},
+            "setChecked"=>{let target=node_id()?;{
+                let radio = doc.node(target).is_some_and(|n| {
+                    n.element_name().is_some_and(|name| name.local == "input")
+                        && n.attr("type").is_some_and(|kind| kind.eq_ignore_ascii_case("radio"))
+                });
+                // A checked radio button clears the others of its group.
+                if radio && text(2) == "true" { doc.toggle_radio(target) } else { doc.set_checked(target, text(2) == "true") }
+            };Value::Null},
+            "selectNothing"=>{let target=node_id()?;doc.select_nothing(target);self.invalidate();Value::Null},
+            "clearFiles"=>{let target=node_id()?;doc.set_selected_files(target,Vec::new());self.invalidate();Value::Null},
             "focus"=>{let target=node_id()?;let _=doc.set_focus(target);self.invalidate();Value::Null},
             "blur"=>{doc.clear_focus();self.invalidate();Value::Null},
             "serialize"=>{let mut html=String::new();Self::serialize(&*doc,node_id()?,&mut html);json!(html)},
             "limits" => json!({"resourceBytes":self.limits.resource_bytes, "simulations": self.limits.simulations}),
-            "windowNamed" => json!(wega_dom::preorder(&*doc, doc.root()).filter(|id| {
-                doc.node(*id).is_some_and(|node| node.element_name().is_some_and(|element| {
-                    NodeView::attr(node,"id")==Some(text(1)) || (matches!(element.local,"form"|"img"|"embed"|"object") && NodeView::attr(node,"name")==Some(text(1)))
-                }))
-            }).map(|id|id.as_u64().to_string()).collect::<Vec<_>>()),
+            "windowNamed" => {
+                let has_name = |key: &wega_dom::NodeKey| doc.node(*key).is_some_and(|node| {
+                    let tag = node.element_name().map_or("", |name| name.local);
+                    node.attr("id") == Some(text(1)) || matches!(tag, "form" | "img" | "embed" | "object")
+                });
+                let named = doc.elements_named(text(1));
+                json!(named.iter().filter(|key| has_name(key)).map(|key| key.as_u64().to_string()).collect::<Vec<_>>())
+            }
             "root" => json!(doc.root().as_u64().to_string()),
             "query" => json!(
                 doc.query_selector(text(1))
@@ -1642,6 +1671,11 @@ impl Dom {
                 json!(related.map(|key| key.to_string()))
             },
             "childCount" => json!(doc.node(node_id()?).map_or(0, |node| node.children().len())),
+            "index" => {
+                let key = node_id()?;
+                let parent = doc.node(key).and_then(NodeView::parent).and_then(|parent| doc.node(parent));
+                json!(parent.and_then(|parent| parent.children().position(|child| child == key)))
+            },
             "childAt" => {
                 let index=text(2).parse::<usize>().unwrap_or(usize::MAX);
                 json!(doc.node(node_id()?).and_then(|node| node.child_at(index)).map(|key| key.to_string()))
@@ -2269,6 +2303,7 @@ impl Dom {
                 | "shadowHost"
                 | "sheetOwners"
                 | "elementFromPoint"
+                | "elementsFromPoint"
         );
         if is_node_result {
             match res {
@@ -2304,6 +2339,10 @@ impl Dom {
         if !matches!(
             command,
             "elementFromPoint"
+                | "elementsFromPoint"
+                | "fontList"
+                | "fontLoad"
+                | "fontData"
                 | "media"
                 | "fragment"
                 | "computed"
@@ -2337,6 +2376,34 @@ impl Dom {
                 ]));
             }
             native.ensure_layout();
+            match command {
+                "fontList" => return Ok(native.doc.borrow().web_font_list()),
+                "fontLoad" => {
+                    let (weight, style) = (text(3), text(4));
+                    let document = native.doc.borrow();
+                    return Ok(json!(document.load_web_font(
+                        text(1),
+                        text(2),
+                        weight,
+                        style
+                    )));
+                }
+                "fontData" => {
+                    use base64::Engine;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(text(2))
+                        .map_err(|error| error.to_string())?;
+                    let (weight, style) = (text(3), text(4));
+                    let mut document = native.doc.borrow_mut();
+                    return Ok(json!(document.add_web_font(
+                        text(1),
+                        bytes.into(),
+                        weight,
+                        style
+                    )));
+                }
+                _ => {}
+            }
             if command == "media" {
                 return Ok(json!(wega_css_parser::matches_media(
                     &wega_css_parser::parse_media_query_list(text(1)),
@@ -2400,14 +2467,19 @@ impl Dom {
                 });
                 return Ok(Value::Null);
             }
-            if command == "elementFromPoint" {
+            if matches!(command, "elementFromPoint" | "elementsFromPoint") {
                 let p = Point {
                     x: number(2)?,
                     y: number(3)?,
                 };
                 let v = native.media_context();
+                let all = command == "elementsFromPoint";
                 if p.x < 0.0 || p.y < 0.0 || p.x >= v.viewport_width || p.y >= v.viewport_height {
-                    return Ok(Value::Null);
+                    return Ok(if all { json!([]) } else { Value::Null });
+                }
+                if all {
+                    let keys = native.elements_at(p);
+                    return Ok(keys.iter().map(NodeKey::to_string).collect());
                 }
                 return Ok(json!(native.element_at(p).map(|k| k.to_string())));
             }

@@ -324,7 +324,7 @@
                   : info.nodeType === 3
                     ? Text
                     : info.namespaceURI === "http://www.w3.org/2000/svg"
-                      ? SVGElement
+                      ? svgConstructors[info.localName] || SVGElement
                       : htmlConstructors[info.localName] || HTMLElement;
     let instance;
     constructingNode++;
@@ -387,12 +387,13 @@
     collection = false,
     indexed = null,
     live = collection,
+    clock = "revision",
   ) {
     if (live && !indexed) {
       const query = read;
       let revision = -1, nodes = [];
       const entries = () => {
-        const current = host("revision");
+        const current = host(clock);
         if (revision !== current) {
           // Cache identities, not wrappers: a live collection must not retain
           // removed subtrees and their allocation budget until its next read.
@@ -527,6 +528,40 @@
     collectionData.set(proxy, collectionData.get(target));
     return proxy;
   }
+  /** The live options of a `<select>`, which script may also shorten, extend and replace. */
+  class HTMLOptionsCollection extends HTMLCollection {}
+  function optionsOf(select) {
+    const list = nodeList(() => [...select.getElementsByTagName("option")], true);
+    const own = {
+      add: (element, before) => select.add(element, before),
+      remove: (index) => { list[Number(index) | 0]?.remove(); },
+    };
+    const proxy = new Proxy(list, {
+      get(target, key) {
+        if (key === "selectedIndex") return select.selectedIndex;
+        return Object.hasOwn(own, key) ? own[key] : Reflect.get(target, key);
+      },
+      set(target, key, value) {
+        if (key === "selectedIndex") select.selectedIndex = value;
+        else if (key === "length") {
+          const length = Number(value) >>> 0;
+          for (const option of [...target].slice(length)) option.remove();
+          // Chrome's limit: a mistaken length must not fill the memory.
+          if (length <= 100000)
+            for (let count = target.length; count < length; count++) select.append(select.ownerDocument.createElement("option"));
+        } else if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)) {
+          const index = Number(key), old = target[index];
+          if (value === null) old?.remove();
+          else if (old) old.replaceWith(value);
+          else { proxy.length = Math.min(index, 100000); select.append(value); }
+        } else return Reflect.set(target, key, value);
+        return true;
+      },
+      getPrototypeOf: () => HTMLOptionsCollection.prototype,
+    });
+    collectionData.set(proxy, collectionData.get(list));
+    return proxy;
+  }
   for (const name of ["keys", "values", "entries", "forEach"])
     NodeList.prototype[name] = Array.prototype[name];
   NodeList.prototype[Symbol.iterator] = Array.prototype.values;
@@ -543,7 +578,9 @@
   function insertionValidity(parent, node, child, replaced) {
     const hierarchy = (message) => fail("HierarchyRequestError", message);
     if (![1, 9, 11].includes(parent.nodeType)) hierarchy("Parent cannot have children");
-    for (let n = parent; n; n = n.parentNode || (n.nodeType === 11 ? n.host : null)) {
+    // Most new nodes are empty and can only be their own ancestor.
+    const inhabited = node.firstChild || component("shadowInternal", node._id) !== null;
+    for (let n = parent; n; n = inhabited ? n.parentNode || (n.nodeType === 11 ? n.host : null) : null) {
       if (n === node) hierarchy("Cannot create a DOM cycle");
     }
     if (child && child.parentNode !== parent) fail("NotFoundError", "Reference is not a child");
@@ -637,7 +674,7 @@
         this._children ||
         (this._children = nodeList(
           () => [...this.childNodes].filter((n) => n.nodeType === 1),
-          true,
+          true, null, true, "structure",
         ))
       );
     }
@@ -648,10 +685,14 @@
       return wrap(host("lastChild", this._id), this.ownerDocument || this);
     }
     get firstElementChild() {
-      return this.children[0] || null;
+      let node = this.firstChild;
+      while (node && node.nodeType !== 1) node = node.nextSibling;
+      return node;
     }
     get lastElementChild() {
-      return this.children[this.children.length - 1] || null;
+      let node = this.lastChild;
+      while (node && node.nodeType !== 1) node = node.previousSibling;
+      return node;
     }
     get childElementCount() {
       return this.children.length;
@@ -790,17 +831,20 @@
         return child;
       }
       const oldParent = child.parentNode;
-      const wasConnected = child.isConnected;
+      const wasConnected = !!oldParent && child.isConnected;
       if (child === reference) return child;
       if (oldParent) removedRangeNode(child);
-      const index = reference
-        ? nodeIndex(reference) -
-          Number(oldParent === this && nodeIndex(child) < nodeIndex(reference))
-        : this.childNodes.length - Number(oldParent === this);
-      insertedRangeNode(this, index);
+      if (liveRanges.size) {
+        const index = reference
+          ? nodeIndex(reference) -
+            Number(oldParent === this && nodeIndex(child) < nodeIndex(reference))
+          : this.childNodes.length - Number(oldParent === this);
+        insertedRangeNode(this, index);
+      }
       host("insert", this._id, child._id, reference ? reference._id : "");
       setOwner(child, this.ownerDocument || this);
-      retainTree(child, this.isConnected);
+      const connected = this.isConnected;
+      retainTree(child, connected);
       if (wasConnected) triggerDisconnected(child);
       if (oldParent) {
         notify(oldParent, "childList", {
@@ -809,7 +853,8 @@
         });
       }
       notify(this, "childList", { removedNodes: [], addedNodes: [child] });
-      if (this.getRootNode() === document || this.isConnected) {
+      // Callbacks above may have moved the parent, so this asks again only then.
+      if (wasConnected ? this.isConnected : connected) {
         prepareInserted(child);
         triggerConnected(child);
         if (isScript(this)) prepareScript(this);
@@ -1280,7 +1325,7 @@
       );
     }
     getElementsByTagName(name) {
-      return nodeList(() => [...this.querySelectorAll(String(name))], true);
+      return nodeList(() => [...this.querySelectorAll(String(name))], true, null, true, "structure");
     }
     getElementsByClassName(names) {
       return nodeList(
@@ -1822,7 +1867,19 @@
       return (this.ownerDocument || document).designMode === "on";
     },
   });
-    class SVGElement extends Element {}
+  class SVGElement extends Element {}
+  class SVGGraphicsElement extends SVGElement {}
+  class SVGGeometryElement extends SVGGraphicsElement {}
+  const svgInterfaces = { SVGElement, SVGGraphicsElement, SVGGeometryElement }, svgConstructors = {};
+  for (const [Base, names] of [
+    [SVGGeometryElement, "path rect circle ellipse line polyline polygon"],
+    [SVGGraphicsElement, "svg g a use image text defs symbol switch foreignObject"],
+    [SVGElement, "title desc style script mask pattern marker filter stop linearGradient radialGradient clipPath"],
+  ])
+    for (const tag of names.split(" ")) {
+      const name = `SVG${tag === "svg" ? "SVG" : tag[0].toUpperCase() + tag.slice(1)}Element`;
+      svgInterfaces[name] = svgConstructors[tag] = { [name]: class extends Base {} }[name];
+    }
   for (const key of [
     "title",
     "lang",
@@ -1833,6 +1890,7 @@
     "placeholder",
   ])
     Object.defineProperty(Element.prototype, key, {
+      configurable: true,
       get() {
         return this.getAttribute(key === "htmlFor" ? "for" : key) || "";
       },
@@ -1862,6 +1920,11 @@
     const meta = checkedAttributeName(namespace, name);
     return new Attr(internalToken, { ...meta, value, owner: null, document: ownerDocument });
   }
+  // The parser accepts names that script may not create, such as `@click` and `[value]`.
+  function parsedAttribute(element, { namespaceURI, name, localName, value }) {
+    return new Attr(internalToken, { namespace: namespaceURI || null, name, localName, prefix: null, value,
+      owner: null, document: element.ownerDocument });
+  }
   function attributesFor(element) {
     let cache = attributeCaches.get(element);
     if (!cache) attributeCaches.set(element, cache = new Map());
@@ -1872,11 +1935,12 @@
     const cache = attributesFor(element), key = attributeKey(meta.namespaceURI, meta.localName);
     let attr = cache.get(key);
     if (!attr) {
-      attr = makeAttribute(element.ownerDocument, meta.namespaceURI, meta.name, meta.value);
+      attr = parsedAttribute(element, meta);
       attrData.get(attr).owner = element; cache.set(key, attr);
     }
     const state = attrData.get(attr);
-    state.name = meta.name; state.prefix = meta.name.includes(":") ? meta.name.split(":")[0] : null;
+    state.name = meta.name;
+    state.prefix = meta.namespaceURI && meta.name.includes(":") ? meta.name.split(":")[0] : null;
     return attr;
   }
   function detachAttribute(element, namespace, localName) {
@@ -2197,6 +2261,7 @@
   for (const C of [HTMLInputElement, HTMLTextAreaElement]) {
     Object.defineProperties(C.prototype, {
       selectionStart: {
+        configurable: true,
         get() {
           return host("selectionRange", this._id)[0];
         },
@@ -2206,6 +2271,7 @@
         },
       },
       selectionEnd: {
+        configurable: true,
         get() {
           return host("selectionRange", this._id)[1];
         },
@@ -2215,11 +2281,13 @@
         },
       },
       select: {
+        configurable: true,
         value() {
           this.setSelectionRange(0, (this.value || "").length);
         },
       },
       setSelectionRange: {
+        configurable: true,
         value(start, end) {
           host("setSelectionRange", this._id, String(start), String(end));
         },
@@ -2421,7 +2489,7 @@
     get index() {
       const select = this.closest("select");
       if (!select) return 0;
-      return [...select.options].indexOf(this);
+      return host("optionIndex", this._id);
     }
     get form() {
       return this.closest("select")?.form || null;
@@ -2456,15 +2524,8 @@
         )
       ) {
         host("resetForm", this._id, "");
-        for (const control of this.elements) {
-          if (["checkbox", "radio"].includes(control.type))
-            control.checked = control.defaultChecked;
-          else if (control.localName === "select")
-            for (const option of control.options)
-              option.selected = option.defaultSelected;
-          else if (control.localName !== "select" && "defaultValue" in control)
-            control.value = control.defaultValue;
-        }
+        for (const control of this.elements)
+          if (control.localName === "output") control.value = control.defaultValue;
       }
     }
     get length() {
@@ -2978,7 +3039,15 @@
 
     _syncFromHost() {
       this._ensureLoaded();
-      if (!this._mediaId) return;
+      if (!this._mediaId) {
+        this._paused ??= true;
+        this._ended ??= false;
+        this._readyState ??= 0;
+        this._networkState ??= 0;
+        this._error ??= null;
+        this._buffered ??= new TimeRanges([]);
+        return;
+      }
       try {
         const state = host("mediaGetState", String(this._mediaId));
         if (state) {
@@ -3055,11 +3124,11 @@
     }
 
     get seeking() {
-      return this._seeking;
+      return this._seeking ?? false;
     }
 
     get volume() {
-      return this._volume;
+      return this._volume ?? 1;
     }
     set volume(value) {
       const v = Number(value);
@@ -3073,7 +3142,7 @@
     }
 
     get muted() {
-      return this.hasAttribute("muted") || this._muted;
+      return this.hasAttribute("muted") || !!this._muted;
     }
     set muted(value) {
       this._muted = Boolean(value);
@@ -3088,7 +3157,7 @@
     }
 
     get loop() {
-      return this.hasAttribute("loop") || this._loop;
+      return this.hasAttribute("loop") || !!this._loop;
     }
     set loop(value) {
       this._loop = Boolean(value);
@@ -3099,7 +3168,7 @@
     }
 
     get autoplay() {
-      return this.hasAttribute("autoplay") || this._autoplay;
+      return this.hasAttribute("autoplay") || !!this._autoplay;
     }
     set autoplay(value) {
       this._autoplay = Boolean(value);
@@ -3108,7 +3177,7 @@
     }
 
     get controls() {
-      return this.hasAttribute("controls") || this._controls;
+      return this.hasAttribute("controls") || !!this._controls;
     }
     set controls(value) {
       this._controls = Boolean(value);
@@ -3117,7 +3186,7 @@
     }
 
     get playbackRate() {
-      return this._playbackRate;
+      return this._playbackRate ?? 1;
     }
     set playbackRate(value) {
       this._playbackRate = Number(value) || 1.0;
@@ -3127,7 +3196,7 @@
     }
 
     get defaultPlaybackRate() {
-      return this._defaultPlaybackRate;
+      return this._defaultPlaybackRate ?? 1;
     }
     set defaultPlaybackRate(value) {
       this._defaultPlaybackRate = Number(value) || 1.0;
@@ -3799,7 +3868,7 @@
       else liveRanges.delete(reference);
     }
   }
-  const nodeIndex = (node) => [...node.parentNode.childNodes].indexOf(node);
+  const nodeIndex = (node) => host("index", node._id);
   const nodeLength = (node) =>
     node instanceof CharacterData ? node.length : node.childNodes.length;
   function boundary(node, offset) {
@@ -3865,6 +3934,69 @@
         }
       }
     });
+  }
+  // The node after this one and everything in it.
+  function nodeAfter(node) {
+    for (; node; node = node.parentNode) if (node.nextSibling) return node.nextSibling;
+    return null;
+  }
+  // The first node that begins after a boundary point.
+  const pointNode = (node, offset) =>
+    (node instanceof CharacterData ? null : node.childNodes[offset]) || nodeAfter(node);
+  // DOM "extract" and "clone the contents": `remove` takes the nodes out of the document,
+  // `keep` collects them (or copies) in a fragment.
+  function takeContents(range, remove, keep) {
+    const fragment = keep ? (range.startContainer.ownerDocument || document).createDocumentFragment() : null;
+    if (range.collapsed) return fragment;
+    const [start, from] = range._start, [end, to] = range._end;
+    let after = [start, from];
+    if (!start.contains(end)) {
+      let node = start;
+      while (!node.parentNode.contains(end)) node = node.parentNode;
+      after = [node, null];
+    }
+    takeBetween(start, from, end, to, remove, fragment);
+    if (remove) {
+      if (after[1] === null) after = [after[0].parentNode, nodeIndex(after[0]) + 1];
+      range._start = [...after];
+      range._end = [...after];
+    }
+    return fragment;
+  }
+  function takeBetween(start, from, end, to, remove, into) {
+    const takeText = (node, begin, finish) => {
+      if (into) {
+        const clone = node.cloneNode(false);
+        clone.data = node.data.slice(begin, finish);
+        into.appendChild(clone);
+      }
+      if (remove) node.replaceData(begin, finish - begin, "");
+    };
+    if (start === end && start instanceof CharacterData) return takeText(start, from, to);
+    let common = start;
+    while (!common.contains(end)) common = common.parentNode;
+    const branch = (node) => {
+      if (node === common) return null;
+      while (node.parentNode !== common) node = node.parentNode;
+      return node;
+    };
+    const first = branch(start), last = branch(end);
+    const whole = [];
+    const stop = last || common.childNodes[to] || null;
+    for (let node = first ? first.nextSibling : common.childNodes[from]; node && node !== stop; node = node.nextSibling)
+      whole.push(node);
+    const takePart = (node, a, begin, b, finish) => {
+      if (node instanceof CharacterData) return takeText(node, begin, finish);
+      const clone = into && node.cloneNode(false);
+      if (into) into.appendChild(clone);
+      takeBetween(a, begin, b, finish, remove, clone);
+    };
+    if (first) takePart(first, start, from, first, nodeLength(first));
+    for (const node of whole) {
+      if (into) into.appendChild(remove ? node : node.cloneNode(true));
+      else if (node.parentNode) node.parentNode.removeChild(node);
+    }
+    if (last) takePart(last, last, 0, end, to);
   }
   class Range {
     constructor() {
@@ -4039,114 +4171,32 @@
       return wrap(host("contextualFragment", context._id, String(html)), owner);
     }
     toString() {
-      let result = "";
-      const walk = (node) => {
-        if (node.nodeType === 3) {
-          if (
-            comparePoints([node, node.length], this._start) <= 0 ||
-            comparePoints([node, 0], this._end) >= 0
-          ) return;
-          result += node.data.slice(
-            node === this.startContainer ? this.startOffset : 0,
-            node === this.endContainer ? this.endOffset : node.length,
-          );
-        } else for (const child of node.childNodes) walk(child);
-      };
-      if (!this.collapsed) walk(this.commonAncestorContainer);
-      return result;
+      if (this.collapsed) return "";
+      const [start, from] = this._start, [end, to] = this._end;
+      const isText = (node) => node.nodeType === 3;
+      if (start === end && isText(start)) return start.data.slice(from, to);
+      let result = isText(start) ? start.data.slice(from) : "";
+      const stop = isText(end) ? end : pointNode(end, to);
+      for (let node = pointNode(start, from); node && node !== stop; node = node.firstChild || nodeAfter(node))
+        if (isText(node)) result += node.data;
+      return isText(end) ? result + end.data.slice(0, to) : result;
     }
     deleteContents() {
-      if (this.collapsed) return;
-      const start = this.startContainer;
-      const end = this.endContainer;
-      const startOffset = this.startOffset;
-      const endOffset = this.endOffset;
-      if (start === end && start.nodeType === 3) {
-        start.deleteData(startOffset, endOffset - startOffset);
-        this.collapse(true);
-        return;
-      }
-      if (start === end && (start.nodeType === 1 || start.nodeType === 11)) {
-        const toRemove = [...start.childNodes].slice(startOffset, endOffset);
-        for (const child of toRemove) start.removeChild(child);
-        this.collapse(true);
-        return;
-      }
-      const common = this.commonAncestorContainer;
-      const nodesToRemove = [];
-      const truncateNodes = [];
-      const walk = (node) => {
-        if (node === common) {
-          for (const child of node.childNodes) walk(child);
-          return;
-        }
-        const nodeStart = [node.parentNode, nodeIndex(node)];
-        const nodeEnd = [node.parentNode, nodeIndex(node) + 1];
-        if (comparePoints(nodeStart, this._start) >= 0 && comparePoints(nodeEnd, this._end) <= 0) {
-          nodesToRemove.push(node);
-        } else if (this.intersectsNode(node)) {
-          if (node.nodeType === 3) {
-            truncateNodes.push(node);
-          } else {
-            for (const child of node.childNodes) walk(child);
-          }
-        }
-      };
-      walk(common);
-      for (const node of nodesToRemove) {
-        if (node.parentNode) node.parentNode.removeChild(node);
-      }
-      for (const node of truncateNodes) {
-        if (node === start && node.nodeType === 3) {
-          node.deleteData(startOffset, node.length - startOffset);
-        } else if (node === end && node.nodeType === 3) {
-          node.deleteData(0, endOffset);
-        }
-      }
-      this.collapse(true);
+      takeContents(this, true, false);
     }
     extractContents() {
-      const doc = this.startContainer.ownerDocument || document;
-      const fragment = doc.createDocumentFragment();
-      if (this.collapsed) return fragment;
-      const clone = this.cloneContents();
-      this.deleteContents();
-      return clone;
+      return takeContents(this, true, true);
     }
     cloneContents() {
-      const doc = this.startContainer.ownerDocument || document;
-      const fragment = doc.createDocumentFragment();
-      if (this.collapsed) return fragment;
-      const start = this.startContainer;
-      const end = this.endContainer;
-      const startOffset = this.startOffset;
-      const endOffset = this.endOffset;
-      if (start === end && start.nodeType === 3) {
-        const clone = start.cloneNode(true);
-        clone.data = clone.data.slice(startOffset, endOffset);
-        fragment.appendChild(clone);
-        return fragment;
-      }
-      const common = this.commonAncestorContainer;
-      const walk = (node) => {
-        if (node.nodeType === 3) {
-          if (comparePoints([node, node.length], this._start) <= 0 || comparePoints([node, 0], this._end) >= 0) return;
-          const clone = node.cloneNode(true);
-          const s = node === start ? startOffset : 0;
-          const e = node === end ? endOffset : node.length;
-          clone.data = node.data.slice(s, e);
-          fragment.appendChild(clone);
-        } else {
-          for (const child of node.childNodes) walk(child);
-        }
-      };
-      walk(common);
-      return fragment;
+      return takeContents(this, false, true);
     }
     surroundContents(newParent) {
       if (!(newParent instanceof Node)) throw new TypeError("Expected a Node");
+      const holder = (node) => node.nodeType === 3 ? node.parentNode : node;
+      if (holder(this.startContainer) !== holder(this.endContainer))
+        fail("InvalidStateError", "The range contains a part of an element");
       if (newParent.nodeType === 9 || newParent.nodeType === 11 || newParent.nodeType === 10) {
-        fail("HierarchyRequestError", "Invalid parent node type");
+        fail("InvalidNodeTypeError", "Invalid parent node type");
       }
       const fragment = this.extractContents();
       while (newParent.firstChild) newParent.removeChild(newParent.firstChild);
@@ -4367,40 +4417,39 @@
       if (!this.filter || typeof this.filter.acceptNode !== "function") return NodeFilter.FILTER_ACCEPT;
       return this.filter.acceptNode(node);
     }
+    _enter(node) { this.currentNode = node; return node; }
     nextNode() {
-      let node = this.currentNode;
-      while (node) {
-        let next = node.firstChild;
-        while (!next && node && node !== this.root) {
-          next = node.nextSibling;
-          if (!next) node = node.parentNode;
+      let node = this.currentNode, result = NodeFilter.FILTER_ACCEPT;
+      while (true) {
+        // The descendants of a rejected node are rejected with it.
+        while (result !== NodeFilter.FILTER_REJECT && node.firstChild) {
+          node = node.firstChild;
+          result = this._accept(node);
+          if (result === NodeFilter.FILTER_ACCEPT) return this._enter(node);
         }
-        if (!next || (node === this.root && !next)) return null;
+        let next = null;
+        for (let at = node; at && at !== this.root && !next; at = at.parentNode) next = at.nextSibling;
+        if (!next) return null;
         node = next;
-        const res = this._accept(node);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = node;
-          return node;
-        }
+        result = this._accept(node);
+        if (result === NodeFilter.FILTER_ACCEPT) return this._enter(node);
       }
-      return null;
     }
     previousNode() {
       let node = this.currentNode;
-      while (node && node !== this.root) {
-        let prev = node.previousSibling;
-        if (prev) {
-          while (prev.lastChild) prev = prev.lastChild;
-          node = prev;
-        } else {
-          node = node.parentNode;
+      while (node !== this.root) {
+        for (let sibling = node.previousSibling; sibling; sibling = node.previousSibling) {
+          node = sibling;
+          let result = this._accept(node);
+          while (result !== NodeFilter.FILTER_REJECT && node.lastChild) {
+            node = node.lastChild;
+            result = this._accept(node);
+          }
+          if (result === NodeFilter.FILTER_ACCEPT) return this._enter(node);
         }
-        if (!node) return null;
-        const res = this._accept(node);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = node;
-          return node;
-        }
+        if (node === this.root || !node.parentNode) return null;
+        node = node.parentNode;
+        if (this._accept(node) === NodeFilter.FILTER_ACCEPT) return this._enter(node);
       }
       return null;
     }
@@ -4408,62 +4457,44 @@
       let node = this.currentNode;
       while (node && node !== this.root) {
         node = node.parentNode;
-        if (!node) return null;
-        if (this._accept(node) === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = node;
-          return node;
-        }
+        if (node && this._accept(node) === NodeFilter.FILTER_ACCEPT) return this._enter(node);
       }
       return null;
     }
-    firstChild() {
-      let child = this.currentNode.firstChild;
-      while (child) {
-        const res = this._accept(child);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = child;
-          return child;
+    // A skipped node is replaced by its children.
+    _child(first, next) {
+      let node = this.currentNode[first];
+      while (node) {
+        const result = this._accept(node);
+        if (result === NodeFilter.FILTER_ACCEPT) return this._enter(node);
+        if (result === NodeFilter.FILTER_SKIP && node[first]) { node = node[first]; continue; }
+        while (node && !node[next]) {
+          node = node.parentNode;
+          if (!node || node === this.root || node === this.currentNode) return null;
         }
-        child = child.nextSibling;
+        node = node?.[next];
       }
       return null;
     }
-    lastChild() {
-      let child = this.currentNode.lastChild;
-      while (child) {
-        const res = this._accept(child);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = child;
-          return child;
+    firstChild() { return this._child("firstChild", "nextSibling"); }
+    lastChild() { return this._child("lastChild", "previousSibling"); }
+    _sibling(next, first) {
+      let node = this.currentNode;
+      if (node === this.root) return null;
+      while (true) {
+        let sibling = node[next];
+        while (sibling) {
+          node = sibling;
+          const result = this._accept(node);
+          if (result === NodeFilter.FILTER_ACCEPT) return this._enter(node);
+          sibling = result === NodeFilter.FILTER_REJECT ? node[next] : node[first] || node[next];
         }
-        child = child.previousSibling;
+        node = node.parentNode;
+        if (!node || node === this.root || this._accept(node) === NodeFilter.FILTER_ACCEPT) return null;
       }
-      return null;
     }
-    nextSibling() {
-      let sib = this.currentNode.nextSibling;
-      while (sib) {
-        const res = this._accept(sib);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = sib;
-          return sib;
-        }
-        sib = sib.nextSibling;
-      }
-      return null;
-    }
-    previousSibling() {
-      let sib = this.currentNode.previousSibling;
-      while (sib) {
-        const res = this._accept(sib);
-        if (res === NodeFilter.FILTER_ACCEPT) {
-          this.currentNode = sib;
-          return sib;
-        }
-        sib = sib.previousSibling;
-      }
-      return null;
-    }
+    nextSibling() { return this._sibling("nextSibling", "firstChild"); }
+    previousSibling() { return this._sibling("previousSibling", "lastChild"); }
   }
   Object.defineProperty(TreeWalker.prototype, Symbol.toStringTag, { value: "TreeWalker" });
 
@@ -4512,12 +4543,19 @@
 
   class Document extends Node {
     elementFromPoint(x,y) { return wrap(host("elementFromPoint",this._id,String(Number(x)),String(Number(y)))); }
+    elementsFromPoint(x,y) { 
+      const found = host("elementsFromPoint", this._id, String(Number(x)), String(Number(y))).map((id) => wrap(id));
+      // The root covers the whole viewport, whatever its size.
+      const root = this.documentElement, inside = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+      if (root && inside && found.at(-1) !== root) found.push(root);
+      return found;
+    }
     constructor(id, info) {
       if (id === undefined) return wrap(host("createDocument"));
       super(id, info);
     }
     get documentElement() {
-      return this.children[0] || null;
+      return this.firstElementChild;
     }
     get head() {
       return this.querySelector("head");
@@ -4748,7 +4786,7 @@
       return wrap(host("getById", String(id), this._id), this);
     }
     getElementsByTagName(name) {
-      return nodeList(() => [...this.querySelectorAll(String(name))], true);
+      return nodeList(() => [...this.querySelectorAll(String(name))], true, null, true, "structure");
     }
     getElementsByClassName(names) {
       return nodeList(
@@ -5068,8 +5106,16 @@
     disconnect() { const s = observerData.get(this); s.targets.clear(); s.transient.clear(); s.records = []; mutationObservers.delete(this); }
     takeRecords() { const s = observerData.get(this), records = s.records; s.records = []; return records; }
   }
-  const cssEscape = (value) =>
-    String(value).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
+  // CSSOM "serialize an identifier".
+  const cssEscape = (value) => {
+    const text = String(value);
+    return [...text].map((c, at) => {
+      const code = c.codePointAt(0), digit = c >= "0" && c <= "9";
+      if (!code) return "\ufffd";
+      if (code < 32 || code === 127 || (digit && (at === 0 || (at === 1 && text[0] === "-")))) return `\\${code.toString(16)} `;
+      return code >= 128 || (/[\w-]/.test(c) && text !== "-") ? c : "\\" + c;
+    }).join("");
+  };
   const timers = new Map();
   let timerId = 0;
   function schedule(fn, delay, repeat, args) {
@@ -5178,7 +5224,7 @@
     MutationRecord,
     Element,
     HTMLElement,
-    SVGElement,
+    ...svgInterfaces,
     HTMLIFrameElement,
     DOMTokenList,
     ValidityState,
@@ -5665,5 +5711,6 @@ return {
     },
     wrap,
     list: nodeList,
+    options: optionsOf,
   }});
 })();

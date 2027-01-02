@@ -37,7 +37,27 @@
     }
   }
   class DOMRect extends DOMRectReadOnly {}
-  class KeyboardEvent extends Event {
+  class UIEvent extends Event {
+    constructor(type, options = {}) {
+      super(type, options);
+      Object.defineProperty(this, "detail", { configurable: true, value: Number(options.detail ?? 0) });
+      Object.defineProperty(this, "view", { configurable: true, value: options.view ?? null });
+    }
+  }
+  // The codes that pages still compare with (UI Events, "legacy key codes").
+  const KEY_CODES = { Backspace: 8, Tab: 9, Enter: 13, Shift: 16, Control: 17, Alt: 18, Pause: 19, CapsLock: 20, Escape: 27, " ": 32,
+    PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Insert: 45, Delete: 46, Meta: 91,
+    ContextMenu: 93, Semicolon: 186, Equal: 187, Comma: 188, Minus: 189, Period: 190, Slash: 191, Backquote: 192, BracketLeft: 219,
+    Backslash: 220, BracketRight: 221, Quote: 222, NumpadMultiply: 106, NumpadAdd: 107, NumpadSubtract: 109, NumpadDecimal: 110, NumpadDivide: 111 };
+  function keyCode({ key = "", code = "", isComposing }) {
+    if (isComposing) return 229;
+    if (KEY_CODES[key]) return KEY_CODES[key];
+    const [, kind, rest] = /^(Key|Digit|Numpad|F)([A-Z]|\d+)$/.exec(code) ?? [];
+    if (kind === "Numpad") return 96 + Number(rest);
+    if (kind === "F") return 111 + Number(rest);
+    return (/^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : KEY_CODES[code] ?? rest?.charCodeAt(0)) || 0;
+  }
+  class KeyboardEvent extends UIEvent {
     constructor(type, options = {}) {
       super(type, options);
       for (const key of [
@@ -51,8 +71,7 @@
         "altKey",
         "metaKey",
       ])
-        Object.defineProperty(this, key, {
-          value:
+        Object.defineProperty(this, key, { configurable: true, value:
             options[key] ??
             (["key", "code"].includes(key)
               ? ""
@@ -60,6 +79,11 @@
                 ? 0
                 : false),
         });
+      for (const key of ["keyCode", "charCode"]) Object.defineProperty(this, key, { configurable: true, value: Number(options[key] ?? 0), configurable: true });
+    }
+    get which() { return this.keyCode || this.charCode; }
+    getModifierState(key) {
+      return ({ Shift: this.shiftKey, Control: this.ctrlKey, Alt: this.altKey, Meta: this.metaKey })[key] ?? false;
     }
   }
   class InputEvent extends Event {
@@ -74,13 +98,6 @@
     constructor(type, options = {}) {
       super(type, options);
       this.detail = options.detail ?? null;
-    }
-  }
-  class UIEvent extends Event {
-    constructor(type, options = {}) {
-      super(type, options);
-      Object.defineProperty(this, "detail", { value: Number(options.detail ?? 0) });
-      Object.defineProperty(this, "view", { value: options.view ?? null });
     }
   }
   class MouseEvent extends UIEvent {
@@ -101,8 +118,9 @@
         ["movementY", 0],
         ["relatedTarget", null],
       ])
-        Object.defineProperty(this, key, { value: options[key] ?? fallback });
+        Object.defineProperty(this, key, { configurable: true, value: options[key] ?? fallback });
     }
+    get which() { return this.button + 1; }
     get pageX() {
       return this.clientX + scrollX;
     }
@@ -135,27 +153,27 @@
     constructor(type, options = {}) {
       super(type, options);
       for (const [key, fallback] of [
-        ["pointerId", 1],
-        ["pointerType", "mouse"],
-        ["isPrimary", true],
+        ["pointerId", 0],
+        ["pointerType", ""],
+        ["isPrimary", false],
         ["width", 1],
         ["height", 1],
         ["pressure", 0],
         ["tiltX", 0],
         ["tiltY", 0],
       ])
-        Object.defineProperty(this, key, { value: options[key] ?? fallback });
+        Object.defineProperty(this, key, { configurable: true, value: options[key] ?? fallback });
     }
     getCoalescedEvents() {
-      return [this];
+      return this.isTrusted ? [this] : [];
     }
   }
   class WheelEvent extends MouseEvent {
     constructor(type, options = {}) {
       super(type, options);
       for (const key of ["deltaX", "deltaY", "deltaZ"])
-        Object.defineProperty(this, key, { value: Number(options[key] ?? 0) });
-      Object.defineProperty(this, "deltaMode", { value: Number(options.deltaMode ?? 0) });
+        Object.defineProperty(this, key, { configurable: true, value: Number(options[key] ?? 0) });
+      Object.defineProperty(this, "deltaMode", { configurable: true, value: Number(options.deltaMode ?? 0) });
     }
   }
   for (const [key, value] of [
@@ -167,7 +185,7 @@
   class FocusEvent extends UIEvent {
     constructor(type, options = {}) {
       super(type, options);
-      Object.defineProperty(this, "relatedTarget", { value: options.relatedTarget ?? null });
+      Object.defineProperty(this, "relatedTarget", { configurable: true, value: options.relatedTarget ?? null });
     }
   }
   class SubmitEvent extends Event {
@@ -179,14 +197,14 @@
   class HashChangeEvent extends Event {
     constructor(type, options = {}) {
       super(type, options);
-      Object.defineProperty(this, "oldURL", { value: String(options.oldURL ?? "") });
-      Object.defineProperty(this, "newURL", { value: String(options.newURL ?? "") });
+      Object.defineProperty(this, "oldURL", { configurable: true, value: String(options.oldURL ?? "") });
+      Object.defineProperty(this, "newURL", { configurable: true, value: String(options.newURL ?? "") });
     }
   }
   class PopStateEvent extends Event {
     constructor(type, options = {}) {
       super(type, options);
-      Object.defineProperty(this, "state", { value: options.state ?? null });
+      Object.defineProperty(this, "state", { configurable: true, value: options.state ?? null });
     }
   }
   const mouseTypes = new Set([
@@ -230,6 +248,7 @@
   const markTrusted =
     typeof __wega_web === "object" ? __wega_web.event?.setIsTrusted : null;
   Object.defineProperty(globalThis, "__wega_native_event", {
+    configurable: true,
     value: (type, id, options = {}) => {
       const target = __wega_node(id);
       if (!target) return false;
@@ -244,13 +263,13 @@
         detail: type === "dblclick" ? 2 : type === "click" ? 1 : 0,
       };
       const event = type.startsWith("key")
-        ? new KeyboardEvent(type, init)
+        ? new KeyboardEvent(type, { ...init, keyCode: keyCode(init) })
         : ["input", "beforeinput"].includes(type)
           ? new InputEvent(type, init)
           : type === "wheel"
             ? new WheelEvent(type, init)
             : type.startsWith("pointer")
-              ? new PointerEvent(type, init)
+              ? new PointerEvent(type, { pointerId: 1, pointerType: "mouse", isPrimary: true, ...init })
               : mouseTypes.has(type)
                 ? new MouseEvent(type, init)
                 : ["focus", "blur", "focusin", "focusout"].includes(type)

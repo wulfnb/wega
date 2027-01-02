@@ -56,7 +56,7 @@ fn frame_attributes_remain_native_dom_attributes_without_creating_a_context() {
         f.src = '/child'; f.srcdoc = '<p>Child</p>'; f.name = 'child';
         f.sandbox.add('allow-scripts'); f.sandbox.add('allow-forms');
         f.sandbox.remove('allow-forms');
-        const okay = f.src === '/child' && f.name === 'child' &&
+        const okay = f.src === 'https://example.test/child' && f.name === 'child' &&
             f.sandbox.contains('allow-scripts') && !f.sandbox.contains('allow-forms');
         f.remove();
         return okay && f.contentWindow === null && window.length === 0;

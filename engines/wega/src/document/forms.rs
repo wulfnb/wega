@@ -64,25 +64,9 @@ impl WegaDocument {
                     }
                 }
                 "select" => {
-                    for option in wega_dom::preorder(self, key).skip(1) {
-                        let Some(node) = self.node(option) else {
-                            continue;
-                        };
-                        if node.element_name().is_some_and(|n| n.local == "option")
-                            && self.option_selected(option)
-                            && node.attr("disabled").is_none()
-                        {
-                            push(
-                                name,
-                                EntryValue::String(
-                                    node.attr("value").map(str::to_owned).unwrap_or_else(|| {
-                                        wega_dom::content::text_content(self, option)
-                                            .unwrap_or_default()
-                                            .trim()
-                                            .to_owned()
-                                    }),
-                                ),
-                            );
+                    for option in self.options_of(key) {
+                        if self.option_selected(option) && !self.option_disabled(option) {
+                            push(name, EntryValue::String(self.option_value(option)));
                         }
                     }
                 }
