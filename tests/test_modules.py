@@ -91,7 +91,7 @@ class PinTests(unittest.TestCase):
     def test_local_configuration_covers_crates_and_forks(self):
         with tempfile.TemporaryDirectory() as directory:
             module = Path(directory)
-            for folder, name in (('adapters/v8', 'wega-adapter-v8'), ('vendor/deno/deno_core', 'deno_core'), ('spike', 'v8-spike')):
+            for folder, name in (('adapters/v8', 'wega-adapter-v8'), ('vendor/deno/deno_core', 'deno_core'), ('spike', 'v8-spike'), ('fuzz', 'wega-js-fuzz')):
                 (module / folder).mkdir(parents=True)
                 (module / folder / 'Cargo.toml').write_text(f'[package]\nname = "{name}"\n')
             subprocess.run(['git', 'init', '-q', directory], check=True)
@@ -101,6 +101,20 @@ class PinTests(unittest.TestCase):
         self.assertIn('wega-adapter-v8 = ', crates)
         self.assertIn('deno_core = ', forks)
         self.assertNotIn('v8-spike', text)
+        self.assertNotIn('fuzz', text)
+
+    def test_a_module_brings_the_newer_tags_it_asks_for(self):
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory)
+            (module / 'fuzz').mkdir()
+            pin = lambda name, tag: f'{name}-x = {{ git = "{wega_modules.OWNER}/{name}", tag = "{tag}" }}\n'
+            (module / 'Cargo.toml').write_text('[dependencies]\n' + pin('wega-dom', 'v1.0.1') + pin('wega-css', 'v1.0.0'))
+            (module / 'fuzz/Cargo.toml').write_text('[dependencies]\n' + pin('wega-css', 'v0.9.0'))
+            subprocess.run(['git', 'init', '-q', directory], check=True)
+            subprocess.run(['git', '-C', directory, 'add', '.'], check=True)
+            pinned = {'wega-dom': 'v1.0.0', 'wega-css': 'v1.0.0'}
+            self.assertEqual(local.newer_dependencies({'wega-layout': module}, pinned), {'wega-dom': 'v1.0.1'})
+            self.assertEqual(local.newer_dependencies({'wega-layout': module, 'wega-dom': module}, pinned), {})
 
 
 if __name__ == '__main__':

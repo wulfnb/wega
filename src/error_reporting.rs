@@ -283,7 +283,16 @@ pub struct HttpTransport {
 impl HttpTransport {
     pub fn new(config: Config, profile: &Path) -> Result<Self, String> {
         config.validate()?;
+        // Mozilla's root certificates, so that reporting works where the system has none.
+        let roots: rustls::RootCertStore = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|_| "Cannot initialize TLS for error reports".to_owned())?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         let client = reqwest::blocking::Client::builder()
+            .tls_backend_preconfigured(tls)
             .user_agent(concat!("WegaErrorReporter/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(3))

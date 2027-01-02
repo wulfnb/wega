@@ -552,9 +552,17 @@ impl<D: NativeResources> NativeDocument<D> {
     }
 
     pub fn element_at(&self, point: Point) -> Option<NodeKey> {
-        let key = self.geometry().list.hit_test(point)?;
+        self.element_of(self.geometry().list.hit_test(point)?)
+    }
+    /// Every element painted at `point`, topmost first.
+    pub fn elements_at(&self, point: Point) -> Vec<NodeKey> {
+        let hits = self.geometry().list.hits(point);
+        let mut seen = std::collections::HashSet::new();
+        let elements = hits.into_iter().rev().filter_map(|k| self.element_of(k));
+        elements.filter(|key| seen.insert(*key)).collect()
+    }
+    fn element_of(&self, mut key: NodeKey) -> Option<NodeKey> {
         let d = self.doc.borrow();
-        let mut key = key;
         loop {
             let node = d.node(key)?;
             if node.kind() == NodeKind::Element {

@@ -33,6 +33,7 @@ mod native_event;
 mod network;
 pub mod permissions;
 mod script;
+mod select_popup;
 mod view;
 pub mod webgl;
 pub use native_engine::{NativeDocument, RenderingBackend};

@@ -266,3 +266,92 @@ fn large_documents_are_parsed_and_read_in_reasonable_time() {
         json!([4999, "word word w", true])
     );
 }
+
+const FONT: &[u8] = include_bytes!("../../vendor/blitz/blitz-dom/assets/moz-bullet-font.otf");
+
+/// A server with a font file, and a page whose style sheet is `css`.
+fn open_with_fonts(css: &'static str) -> (support::Server, Engine, View) {
+    let server = support::Server::new(move |request| match request.path.as_str() {
+        "/" => support::Reply::html(&format!(
+            "<style>{css}</style><span id=web style='font:40px Web'>\u{2022}</span>\
+             <span id=two style='font:40px Two'>\u{2022}</span><span id=none style='font:40px None'>\u{2022}</span>"
+        )),
+        "/slow.otf" => {
+            std::thread::sleep(Duration::from_millis(200));
+            support::Reply::ok("font/otf", FONT)
+        }
+        "/font.otf" => support::Reply::ok("font/otf", FONT),
+        _ => support::Reply::ok("text/html", "missing").status("404 Not Found"),
+    });
+    let engine = support::engine();
+    let view = support::open(&engine, &server.url("localhost", "/"));
+    (server, engine, view)
+}
+const WIDTHS: &str = "const w = id => document.getElementById(id).getBoundingClientRect().width;";
+
+#[test]
+fn fonts_ready_waits_for_the_font_files() {
+    let (_server, _engine, mut view) =
+        open_with_fonts("@font-face{font-family:Web;src:url(/slow.otf);font-weight:400}");
+    assert_eq!(
+        run(
+            &mut view,
+            &format!(
+                "{WIDTHS} const events = []; const before = [document.fonts.status, document.fonts.check('40px Web'), w('web') === w('none')];
+                 document.fonts.onloadingdone = e => events.push(e.type, e.fontfaces.length);
+                 const set = await document.fonts.ready; await new Promise(r => setTimeout(r, 20));
+                 const [face] = set;
+                 return [before, set === document.fonts, set.status, set.check('40px Web'), set.size, face.family, face.weight,
+                         face.status, (await face.loaded) === face, w('web') === w('none'), events]"
+            )
+        ),
+        json!([["loading", false, true], true, "loaded", true, 1, "Web", "400", "loaded", true, false, ["loadingdone", 1]])
+    );
+}
+
+#[test]
+fn web_fonts_try_every_source_and_share_files() {
+    let (server, _engine, mut view) = open_with_fonts(
+        "@font-face{font-family:Web;src:url(/missing.woff2) format('woff2'),url(/font.otf)}\
+         @font-face{font-family:Two;src:url(/font.otf)}@font-face{font-family:Bad;src:url(/missing.otf)}",
+    );
+    assert_eq!(
+        run(
+            &mut view,
+            &format!(
+                "{WIDTHS} await document.fonts.ready;
+                 const error = await document.fonts.load('12px Bad').catch(e => e.name);
+                 return [[...document.fonts].map(f => f.status), w('web') === w('none'), w('two') === w('web'), error]"
+            )
+        ),
+        json!([["loaded", "loaded", "error"], false, true, "NetworkError"])
+    );
+    assert_eq!(server.requests("/missing.woff2").len(), 1);
+}
+
+#[test]
+fn script_loads_fonts_from_urls_and_buffers() {
+    let (_server, _engine, mut view) = open_with_fonts("");
+    assert_eq!(
+        run(
+            &mut view,
+            &format!(
+                "{WIDTHS} await document.fonts.ready; const none = w('none'), out = [document.fonts.size, w('web') === none];
+                 const web = new FontFace('Web', 'url(/slow.otf)', {{ weight: '400' }}); out.push(web.status);
+                 const loading = web.load(); out.push(web.status, (await loading) === web, web.status);
+                 document.fonts.add(web); out.push(document.fonts.has(web), w('web') === none);
+                 const bytes = await (await fetch('/font.otf')).arrayBuffer();
+                 const two = await new FontFace('Two', bytes).loaded; out.push(two.status, w('two') === w('web'));
+                 const name = e => e.name;
+                 out.push(await new FontFace('A', 'url(/missing.otf)').load().catch(name),
+                          await new FontFace('B', 'nonsense').load().catch(name),
+                          await new FontFace('C', new ArrayBuffer(8)).loaded.catch(name),
+                          await document.fonts.load('nonsense').catch(name));
+                 document.fonts.delete(web); out.push(document.fonts.size);
+                 return out"
+            )
+        ),
+        json!([0, true, "unloaded", "loading", true, "loaded", true, false, "loaded", true,
+            "NetworkError", "SyntaxError", "NetworkError", "SyntaxError", 0])
+    );
+}

@@ -24,15 +24,20 @@ pub(super) enum Message {
         text: String,
     },
     Image(Url, Image),
-    Font(Bytes, FontOverrides),
+    /// A font file by its requested URL, decoded; empty if it could not be fetched.
+    Font(Url, Bytes),
 }
-struct Handler<F>(F);
+pub(super) struct Handler<F>(pub(super) F);
 impl<F: FnOnce(String, Bytes) + Send + Sync + 'static> NetHandler for Handler<F> {
     fn bytes(self: Box<Self>, url: String, bytes: Bytes) {
         (self.0)(url, bytes);
     }
 }
-fn request(url: Url, signal: Option<&AbortSignal>, destination: &'static str) -> Request {
+pub(super) fn request(
+    url: Url,
+    signal: Option<&AbortSignal>,
+    destination: &'static str,
+) -> Request {
     let mut request = Request::get(url);
     request.signal = signal.cloned();
     request
@@ -42,9 +47,9 @@ fn request(url: Url, signal: Option<&AbortSignal>, destination: &'static str) ->
 }
 #[derive(Clone)]
 pub(super) struct Loader {
-    tx: mpsc::Sender<Message>,
-    doc_id: usize,
-    signal: Option<AbortSignal>,
+    pub(super) tx: mpsc::Sender<Message>,
+    pub(super) doc_id: usize,
+    pub(super) signal: Option<AbortSignal>,
 }
 impl WegaDocument {
     pub(super) fn loader(&self) -> Loader {
@@ -341,23 +346,7 @@ impl WegaDocument {
                 Message::Image(url, image) => {
                     self.images.insert(url, Some(image));
                 }
-                Message::Font(bytes, info) => {
-                    let mut fonts = self
-                        .fonts
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let override_info = parley::fontique::FontInfoOverride {
-                        family_name: info.family_name.as_deref(),
-                        weight: info.weight.map(parley::fontique::FontWeight::new),
-                        style: info.style,
-                        ..Default::default()
-                    };
-                    fonts.collection.register_fonts(
-                        parley::fontique::Blob::new(Arc::new(bytes)),
-                        Some(override_info),
-                    );
-                    wega_layout::text::fonts_changed();
-                }
+                Message::Font(url, bytes) => self.font_arrived(&url, bytes),
             }
         }
     }
@@ -441,100 +430,5 @@ impl WegaDocument {
         for child in &mut b.children {
             self.attach_images(child);
         }
-    }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct FontOverrides {
-    family_name: Option<String>,
-    weight: Option<f32>,
-    style: Option<parley::fontique::FontStyle>,
-}
-impl WegaDocument {
-    /// Download an `@font-face`'s first source in a supported format, once per URL, and
-    /// register it with the font context under the rule's family, weight and style.
-    pub(super) fn fetch_font(&self, face: &wega_css_parser::FontFaceRule, base: &Url) {
-        use parley::fontique::FontStyle;
-        #[derive(Clone, Copy, PartialEq)]
-        enum Format {
-            None,
-            Woff,
-            Woff2,
-            Other,
-        }
-        let Some(net) = &self.net else { return };
-        if face.font_family.is_empty() {
-            return;
-        }
-        let format_of = |name: &str| match name.to_ascii_lowercase().as_str() {
-            "woff2" => Some(Format::Woff2),
-            "woff" => Some(Format::Woff),
-            "truetype" | "ttf" | "opentype" | "otf" | "collection" => Some(Format::Other),
-            "svg" | "embedded-opentype" | "eot" => None,
-            _ => Some(Format::None),
-        };
-        let source = face.src.iter().find_map(|source| {
-            let mut format = format_of(source.format.as_deref().unwrap_or(""))?;
-            if format == Format::None
-                && let Some((_, extension)) = source.url.rsplit_once('.')
-            {
-                format = format_of(extension)?;
-            }
-            Some((base.join(&source.url).ok()?, format))
-        });
-        let Some((url, format)) = source else { return };
-        if !self.font_requests.borrow_mut().insert(url.clone()) {
-            return;
-        }
-        let style = face.font_style.as_deref().and_then(|style| {
-            let mut words = style.split_whitespace();
-            let angle =
-                |w: Option<&str>| w.and_then(|a| a.strip_suffix("deg")?.parse::<f32>().ok());
-            match words.next()?.to_ascii_lowercase().as_str() {
-                "italic" => Some(FontStyle::Italic),
-                "normal" => Some(FontStyle::Normal),
-                "oblique" => {
-                    let min = angle(words.next()).unwrap_or(14.0);
-                    let max = angle(words.next()).unwrap_or(min);
-                    Some(if min == 0.0 && max == 0.0 {
-                        FontStyle::Normal
-                    } else {
-                        FontStyle::Oblique(Some(min))
-                    })
-                }
-                _ => None,
-            }
-        });
-        let overrides = FontOverrides {
-            family_name: Some(face.font_family.clone()),
-            weight: face.font_weight.map(f32::from),
-            style,
-        };
-        let loader = self.loader();
-        net.fetch(
-            loader.doc_id,
-            request(url, loader.signal.as_ref(), "font"),
-            Box::new(Handler(move |_: String, mut bytes: Bytes| {
-                if loader.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                    return;
-                }
-                let format = match (format, bytes.get(..4)) {
-                    (Format::None, Some(b"wOFF")) => Format::Woff,
-                    (Format::None, Some(b"wOF2")) => Format::Woff2,
-                    (Format::None, Some(b"OTTO" | b"\0\x01\0\0" | b"true")) => Format::Other,
-                    (format, _) => format,
-                };
-                let decoded = match format {
-                    Format::Woff => wuff::decompress_woff1(&bytes).ok(),
-                    Format::Woff2 => wuff::decompress_woff2(&bytes).ok(),
-                    Format::None => return,
-                    Format::Other => None,
-                };
-                if let Some(decoded) = decoded {
-                    bytes = Bytes::from(decoded);
-                }
-                let _ = loader.tx.send(Message::Font(bytes, overrides));
-            })),
-        );
     }
 }

@@ -1,5 +1,5 @@
 // Factories are eagerly compiled in build.rs; profile/origin/DOM state is created here.
-for (const name of ["web", "bridge", "canvas", "semantics", "observers", "install", "cache", "bindings", "generated", "xhr", "forms", "cssom", "platform"]) {
+for (const name of ["web", "bridge", "canvas", "semantics", "observers", "install", "cache", "bindings", "generated", "xhr", "forms", "cssom", "platform", "fonts", "html", "page"]) {
   const key = "__wega_bootstrap_" + name;
   globalThis[key]();
   delete globalThis[key];
