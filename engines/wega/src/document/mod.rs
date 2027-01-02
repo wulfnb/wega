@@ -327,6 +327,12 @@ impl DocumentView for WegaDocument {
     fn owned_fragment(&self, key: NodeKey) -> Option<NodeKey> {
         self.tree.owned_fragment(key)
     }
+    fn is_filled(&self, key: NodeKey) -> bool {
+        match self.text_input(key) {
+            Some(input) => !input.editor.raw_text().is_empty(),
+            None => self.tree.is_filled(key),
+        }
+    }
     fn element_state(&self, key: NodeKey) -> wega_dom::input::ElementState {
         let ancestor_of = |mut at: Option<NodeKey>| {
             while let Some(current) = at {

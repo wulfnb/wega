@@ -144,7 +144,7 @@ dependencies = [
 [[package]]
 name = "anyrender_skia"
 version = "0.12.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "anyrender",
  "ash",
@@ -5426,7 +5426,7 @@ dependencies = [
 [[package]]
 name = "skia-bindings"
 version = "0.153.3"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "bindgen 0.72.1",
  "cc",
@@ -6907,7 +6907,7 @@ dependencies = [
 [[package]]
 name = "wega-css-cache"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "wega-css-selectors",
 ]
@@ -6915,7 +6915,7 @@ dependencies = [
 [[package]]
 name = "wega-css-calc"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-syntax",
@@ -6924,7 +6924,7 @@ dependencies = [
 [[package]]
 name = "wega-css-color"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-calc",
@@ -6934,7 +6934,7 @@ dependencies = [
 [[package]]
 name = "wega-css-cssom"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-calc",
@@ -6947,7 +6947,7 @@ dependencies = [
 [[package]]
 name = "wega-css-invalidation"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "wega-css-selectors",
 ]
@@ -6955,7 +6955,7 @@ dependencies = [
 [[package]]
 name = "wega-css-layout-values"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-calc",
@@ -6965,7 +6965,7 @@ dependencies = [
 [[package]]
 name = "wega-css-native-values"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-layout-values",
@@ -6977,7 +6977,7 @@ dependencies = [
 [[package]]
 name = "wega-css-parser"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-cache",
@@ -6988,7 +6988,7 @@ dependencies = [
 [[package]]
 name = "wega-css-queries"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-calc",
@@ -6998,7 +6998,7 @@ dependencies = [
 [[package]]
 name = "wega-css-selectors"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-dom",
@@ -7007,7 +7007,7 @@ dependencies = [
 [[package]]
 name = "wega-css-shapes"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-specified",
@@ -7016,7 +7016,7 @@ dependencies = [
 [[package]]
 name = "wega-css-specified"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "wega-css-calc",
@@ -7028,7 +7028,7 @@ dependencies = [
 [[package]]
 name = "wega-css-supports"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
 ]
@@ -7036,7 +7036,7 @@ dependencies = [
 [[package]]
 name = "wega-css-syntax"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
 ]
@@ -7044,7 +7044,7 @@ dependencies = [
 [[package]]
 name = "wega-css-values"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "cssparser 0.38.0",
  "kurbo",
@@ -7062,7 +7062,7 @@ dependencies = [
 [[package]]
 name = "wega-display-list"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -7077,7 +7077,7 @@ dependencies = [
 [[package]]
 name = "wega-dom"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-dom?tag=v0.1.1#fd9108d7d80d48e29b59cb25887ef3714ce3e545"
+source = "git+https://github.com/wulfnb/wega-dom?tag=v0.1.2#1c77ee6f9fcfe8f1b526498c3eb45580f031cd71"
 dependencies = [
  "html5ever",
  "url",
@@ -7143,7 +7143,7 @@ dependencies = [
 [[package]]
 name = "wega-html"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-dom?tag=v0.1.1#fd9108d7d80d48e29b59cb25887ef3714ce3e545"
+source = "git+https://github.com/wulfnb/wega-dom?tag=v0.1.2#1c77ee6f9fcfe8f1b526498c3eb45580f031cd71"
 dependencies = [
  "html5ever",
  "url",
@@ -7154,7 +7154,7 @@ dependencies = [
 [[package]]
 name = "wega-image"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -7171,7 +7171,7 @@ dependencies = [
 [[package]]
 name = "wega-layout"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7185,7 +7185,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-block"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-layout-core",
@@ -7195,7 +7195,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-core"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "anyrender",
  "kurbo",
@@ -7212,7 +7212,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-flex"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7223,7 +7223,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-grid"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7235,7 +7235,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-inline"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-dom",
@@ -7247,7 +7247,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-table"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "wega-css-values",
  "wega-layout-block",
@@ -7259,7 +7259,7 @@ dependencies = [
 [[package]]
 name = "wega-layout-text"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.0#e3949e7ead67d871392b6ee68a5085cfce6e69e4"
+source = "git+https://github.com/wulfnb/wega-layout?tag=v0.2.1#66eac30e316b6e5648a85e6ce928a614a3141473"
 dependencies = [
  "anyrender",
  "kurbo",
@@ -7354,7 +7354,7 @@ dependencies = [
 [[package]]
 name = "wega-style"
 version = "0.1.0"
-source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.0#114295b9f847f78a721c2e8d3aaac5cbfaa8ee20"
+source = "git+https://github.com/wulfnb/wega-css?tag=v0.2.1#0e11e4d955cf35222adc6a81fdf8fcb66fe9d9b6"
 dependencies = [
  "kurbo",
  "wega-css-cache",

@@ -141,7 +141,7 @@ default-features = false
 
 [dependencies.wega-image]
 git = "https://github.com/wulfnb/wega-layout"
-tag = "v0.2.0"
+tag = "v0.2.1"
 
 [dependencies.keyboard-types]
 version = "0.8"

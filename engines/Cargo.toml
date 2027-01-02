@@ -20,8 +20,8 @@ deno_websocket = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
 deno_webstorage = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
 deno_crypto = { git = "https://github.com/wulfnb/wega-js", tag = "v0.1.1" }
 
-anyrender_skia = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.0" }
-skia-bindings = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.0" }
+anyrender_skia = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
+skia-bindings = { git = "https://github.com/wulfnb/wega-layout", tag = "v0.2.1" }
 
 blitz-dom = { path = "vendor/blitz/blitz-dom" }
 blitz-paint = { path = "vendor/blitz/blitz-paint" }
