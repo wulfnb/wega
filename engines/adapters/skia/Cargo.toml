@@ -8,7 +8,7 @@ publish = false
 description = "Wega's Skia raster backend: paints display lists to RGBA pixels on a dedicated thread"
 
 [dependencies]
-wega-platform = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.0" }
+wega-platform = { git = "https://github.com/wulfnb/wega-foundation", tag = "v0.1.1" }
 anyrender = "=0.14.0"
 anyrender_skia = "=0.12.0"
 skia-safe = "=0.153.3"
